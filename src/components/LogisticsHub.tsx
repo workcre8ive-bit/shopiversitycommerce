@@ -832,20 +832,59 @@ export default function LogisticsHub({
           "Campus Hostel/Department";
         const cleanLogisticsPhone = sanitizeContactPhone(ord.logisticsPhone);
 
-        if (!deliveriesMap.has(jobId)) {
-          let mappedStatus: DeliveryJob["status"] = "pending";
-          if (ord.status === "completed" || ord.status === "Order Delivered" || ord.status === "delivered" || ord.deliveryStatus === "delivered" || ord.logisticsStatus === "delivered") {
-            mappedStatus = "delivered";
-          } else if (ord.status === "cancelled") {
-            mappedStatus = "cancelled";
-          } else if (ord.status === "out_for_delivery" || ord.status === "Out For Delivery" || ord.deliveryStatus === "out_for_delivery" || ord.logisticsStatus === "out_for_delivery") {
-            mappedStatus = "in_transit";
-          } else if (ord.status === "transit" || ord.status === "In Transit" || ord.status === "picked_up" || ord.status === "Order Picked Up" || ord.deliveryStatus === "transit" || ord.deliveryStatus === "picked_up" || ord.logisticsStatus === "transit" || ord.logisticsStatus === "picked_up") {
-            mappedStatus = "picked_up";
-          } else if (ord.logisticsOfferStatus === "accepted" || (ord.logisticsId === companyProfile.id && ord.status === "accepted")) {
-            mappedStatus = "accepted";
-          }
+        const hasSellerHandover = Boolean(
+          ord.productHandedOver ||
+          ord.sellerHandoverVerified ||
+          ord.pickedUpAt ||
+          ord.handedOverBySellerAt ||
+          ord.status === "picked_up" ||
+          ord.status === "Order Picked Up" ||
+          ord.deliveryStatus === "picked_up" ||
+          ord.logisticsStatus === "picked_up"
+        );
+        const isExplicitTransit =
+          (ord.status === "transit" ||
+            ord.status === "In Transit" ||
+            ord.deliveryStatus === "transit" ||
+            ord.logisticsStatus === "transit") &&
+          (hasSellerHandover || (!ord.logisticsAcceptedAt && ord.status !== "logistics_booked" && ord.deliveryStatus !== "booked"));
 
+        let computedStatus: DeliveryJob["status"] = "pending";
+        if (
+          ord.status === "completed" ||
+          ord.status === "Order Delivered" ||
+          ord.status === "delivered" ||
+          ord.deliveryStatus === "delivered" ||
+          ord.logisticsStatus === "delivered" ||
+          Boolean(ord.courierHandedOver) ||
+          Boolean(ord.handoverVerified)
+        ) {
+          computedStatus = "delivered";
+        } else if (ord.status === "cancelled") {
+          computedStatus = "cancelled";
+        } else if (ord.logisticsOfferStatus === "declined" || ord.status === "declined_by_logistics") {
+          computedStatus = "cancelled";
+        } else if (
+          ord.status === "out_for_delivery" ||
+          ord.status === "Out For Delivery" ||
+          ord.deliveryStatus === "out_for_delivery" ||
+          ord.logisticsStatus === "out_for_delivery"
+        ) {
+          computedStatus = "in_transit";
+        } else if (hasSellerHandover || isExplicitTransit) {
+          computedStatus = "picked_up";
+        } else if (
+          ord.logisticsOfferStatus === "accepted" ||
+          ord.status === "logistics_booked" ||
+          ord.deliveryStatus === "booked" ||
+          (ord.logisticsId === companyProfile.id && ord.status === "accepted")
+        ) {
+          computedStatus = "accepted";
+        } else if (ord.logisticsOfferStatus === "pending" || ord.status === "logistics_pending") {
+          computedStatus = "pending";
+        }
+
+        if (!deliveriesMap.has(jobId)) {
           const synthesizedJob: DeliveryJob = {
             id: jobId,
             orderId: orderId,
@@ -861,7 +900,7 @@ export default function LogisticsHub({
             sellerAddress: fullPickup,
             pickupAddress: fullPickup,
             campus: ord.pickupSchool || ord.campus || "General Campus",
-            status: mappedStatus,
+            status: computedStatus,
             logisticsId: ord.logisticsId,
             logisticsName: ord.logisticsName,
             logisticsEmail: ord.logisticsEmail,
@@ -878,19 +917,9 @@ export default function LogisticsHub({
         } else {
           // If already in map, keep status, addresses, and contact fields synchronized with order updates
           const existing = deliveriesMap.get(jobId)!;
-          let mappedStatus = existing.status;
-          if (ord.status === "completed" || ord.status === "Order Delivered" || ord.status === "delivered" || ord.deliveryStatus === "delivered" || ord.logisticsStatus === "delivered") {
-            mappedStatus = "delivered";
-          } else if (ord.status === "cancelled") {
-            mappedStatus = "cancelled";
-          } else if (ord.status === "out_for_delivery" || ord.status === "Out For Delivery" || ord.deliveryStatus === "out_for_delivery" || ord.logisticsStatus === "out_for_delivery") {
-            mappedStatus = "in_transit";
-          } else if (ord.status === "transit" || ord.status === "In Transit" || ord.status === "picked_up" || ord.status === "Order Picked Up" || ord.deliveryStatus === "transit" || ord.deliveryStatus === "picked_up" || ord.logisticsStatus === "transit" || ord.logisticsStatus === "picked_up") {
-            mappedStatus = "picked_up";
-          } else if (ord.logisticsOfferStatus === "accepted" || (ord.logisticsId === companyProfile.id && ord.status === "accepted")) {
-            mappedStatus = "accepted";
-          }
-          existing.status = mappedStatus;
+          existing.status = computedStatus;
+          if (ord.logisticsId !== undefined) existing.logisticsId = ord.logisticsId;
+          if (ord.logisticsName !== undefined) existing.logisticsName = ord.logisticsName;
           if (fullPickup && fullPickup !== "Campus Merchant Store") {
             existing.pickupAddress = fullPickup;
             existing.sellerAddress = fullPickup;
@@ -2027,9 +2056,9 @@ export default function LogisticsHub({
         const newTotalPrice = itemSubtotal + finalDeliveryPrice;
 
         await updateDoc(orderRef, {
-          status: "In Transit",
-          deliveryStatus: "transit",
-          logisticsStatus: "transit",
+          status: "logistics_booked",
+          deliveryStatus: "booked",
+          logisticsStatus: "accepted",
           logisticsOfferStatus: "accepted",
           logisticsAcceptedAt: new Date().toISOString(),
           logisticsId: companyProfile.id,
@@ -2071,8 +2100,8 @@ export default function LogisticsHub({
         if (orderData.buyerId) {
           await addDoc(collection(db, "notifications"), {
             userId: orderData.buyerId,
-            title: "Your Order is On Transit 🚚",
-            message: `Campus Courier ${companyProfile.companyName} (${courierPhone}) has accepted your delivery order! Delivery Day (Set by Seller): ${timeline}.`,
+            title: "Campus Courier Confirmed 🚚",
+            message: `Campus Courier ${companyProfile.companyName} (${courierPhone}) accepted your delivery booking! Delivery Day (Set by Seller): ${timeline}. The courier is heading to the merchant to verify the Handover PIN and collect your package.`,
             type: "order",
             isRead: false,
             createdAt: new Date().toISOString()
@@ -2275,7 +2304,14 @@ export default function LogisticsHub({
   };
 
   // Update Active Delivery Status
-  const handleUpdateStatus = async (jobId: string, currentStatus: string) => {
+  const handleUpdateStatus = async (
+    jobId: string,
+    currentStatus: string,
+    extraFields?: {
+      order?: Record<string, any>;
+      delivery?: Record<string, any>;
+    }
+  ) => {
     if (!companyProfile) return;
     let nextStatus: "picked_up" | "in_transit" | "delivered" = "picked_up";
     let orderStatusLabel = "Order Picked Up";
@@ -2304,12 +2340,22 @@ export default function LogisticsHub({
       const jobItem = allDeliveries.find(j => j.id === jobId || j.orderId === jobId);
       const actualOrderId = jobItem?.orderId || jobId.replace("DLV_", "");
       const deliveryDocId = jobId.startsWith("DLV_") ? jobId : `DLV_${actualOrderId}`;
+      const nowIso = new Date().toISOString();
 
       const jobRef = doc(db, "logistics_deliveries", deliveryDocId);
       await setDoc(jobRef, {
         status: nextStatus,
-        updatedAt: new Date().toISOString()
+        ...(extraFields?.delivery || {}),
+        updatedAt: nowIso
       }, { merge: true });
+
+      setAllDeliveries((prev) =>
+        prev.map((d) =>
+          d.id === jobId || d.id === deliveryDocId || d.orderId === actualOrderId
+            ? { ...d, status: nextStatus, ...(extraFields?.delivery || {}), updatedAt: nowIso }
+            : d
+        )
+      );
 
       // Also update standard order with precise status mapping
       let orderRef = doc(db, "orders", actualOrderId);
@@ -2329,20 +2375,23 @@ export default function LogisticsHub({
           status: orderStatusLabel as any,
           deliveryStatus: mappedDeliveryStatus,
           logisticsStatus: mappedDeliveryStatus,
-          updatedAt: new Date().toISOString()
+          updatedAt: nowIso
         };
         if (nextStatus === "picked_up") {
-          updateData.pickedUpAt = new Date().toISOString();
-          updateData.handedOverBySellerAt = new Date().toISOString();
+          updateData.pickedUpAt = nowIso;
+          updateData.handedOverBySellerAt = nowIso;
           updateData.productHandedOver = true;
-          updateData.productHandedOverAt = new Date().toISOString();
+          updateData.productHandedOverAt = nowIso;
         } else if (nextStatus === "in_transit") {
-          updateData.outForDeliveryAt = new Date().toISOString();
+          updateData.outForDeliveryAt = nowIso;
         } else if (nextStatus === "delivered") {
-          updateData.deliveredAt = new Date().toISOString();
-          updateData.handedOverAt = new Date().toISOString();
+          updateData.deliveredAt = nowIso;
+          updateData.handedOverAt = nowIso;
           updateData.courierHandedOver = true;
-          updateData.courierHandedOverAt = new Date().toISOString();
+          updateData.courierHandedOverAt = nowIso;
+        }
+        if (extraFields?.order) {
+          Object.assign(updateData, extraFields.order);
         }
         await updateDoc(orderRef, updateData);
 
@@ -2502,13 +2551,11 @@ export default function LogisticsHub({
         }
       }
 
-      // Progress status based on verified stage
+      // Progress status based on verified stage atomically
+      const now = new Date().toISOString();
       if (isSeller) {
-        // Move from accepted to picked_up
-        await handleUpdateStatus(otpModalJob.id, "accepted");
-        if (orderSnap.exists()) {
-          const now = new Date().toISOString();
-          await updateDoc(orderRef, {
+        await handleUpdateStatus(otpModalJob.id, "accepted", {
+          order: {
             sellerHandoverVerified: true,
             sellerHandoverVerifiedAt: now,
             productHandedOver: true,
@@ -2518,29 +2565,34 @@ export default function LogisticsHub({
             status: "In Transit",
             deliveryStatus: "transit",
             logisticsStatus: "transit",
-            updatedAt: now
-          });
-        }
-        setSuccessMsg("Seller Handover PIN verified! Order is now picked up and in transit.");
+          },
+          delivery: {
+            sellerHandoverVerified: true,
+            sellerHandoverVerifiedAt: now,
+            productHandedOver: true,
+          }
+        });
+        setSuccessMsg("Seller Handover PIN verified! Order is now picked up and In Transit.");
       } else {
-        // Move from in_transit to delivered
-        await handleUpdateStatus(otpModalJob.id, "in_transit");
-        if (orderSnap.exists()) {
-          const now = new Date().toISOString();
-          await updateDoc(orderRef, {
+        await handleUpdateStatus(otpModalJob.id, "in_transit", {
+          order: {
             courierHandedOver: true,
             courierHandedOverAt: now,
             handoverVerified: true,
             handoverVerifiedAt: now,
-            buyerDeliveryConfirmed: true,
-            buyerDeliveryConfirmedAt: now,
+            deliveredAt: now,
+            handedOverAt: now,
             status: "Order Delivered",
             deliveryStatus: "delivered",
             logisticsStatus: "delivered",
-            updatedAt: now
-          });
-        }
-        setSuccessMsg("Buyer Delivery PIN verified! Package marked as delivered.");
+          },
+          delivery: {
+            courierHandedOver: true,
+            courierHandedOverAt: now,
+            handoverVerified: true,
+          }
+        });
+        setSuccessMsg("Buyer Delivery PIN verified! Package marked as Delivered — awaiting buyer receipt confirmation.");
       }
 
       setOtpModalJob(null);
@@ -2676,26 +2728,30 @@ export default function LogisticsHub({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 font-sans transition-colors duration-300 pb-24">
       {/* Top Banner Header */}
-      <div className="bg-gradient-to-r from-orange-600 to-amber-500 py-6 px-6 text-white flex flex-wrap items-center justify-between gap-4 shadow-md animate-in fade-in slide-in-from-top-4 duration-300">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2.5 bg-white/15 rounded-2xl backdrop-blur-sm border border-white/20 shadow-inner">
-              <Truck className="w-6 h-6 text-white shrink-0" />
-            </div>
+      <div className="bg-white dark:bg-zinc-900 border-b border-slate-200/80 dark:border-zinc-800 py-4 px-4 sm:px-6">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Logo showText={false} />
+            <div className="h-7 w-px bg-slate-200 dark:bg-zinc-800 hidden sm:block" />
             <div>
-              <h1 className="text-lg sm:text-xl font-black tracking-tight uppercase !text-white leading-tight">Shopiversity Logistics</h1>
-              <p className="text-[11px] text-orange-100 font-medium">Campus Delivery Network Partner</p>
+              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-zinc-100 leading-tight flex items-center gap-2">
+                <span>Shopiversity Logistics</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 border border-orange-200/70 dark:border-orange-900/50">
+                  Fleet Portal
+                </span>
+              </h1>
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">Campus Dispatch &amp; Delivery Operations</p>
             </div>
           </div>
+          {(!companyProfile && view === "splash") && (
+            <button
+              onClick={onBackToMarket}
+              className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-xl text-xs font-bold transition-all border border-slate-200 dark:border-zinc-700 cursor-pointer"
+            >
+              Back to Marketplace
+            </button>
+          )}
         </div>
-        {(!companyProfile && view === "splash") && (
-          <button
-            onClick={onBackToMarket}
-            className="px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-xl text-xs font-bold transition-all border border-white/20 cursor-pointer shadow-sm"
-          >
-            Back to Marketplace
-          </button>
-        )}
       </div>
 
       <div className="max-w-7xl mx-auto px-4 mt-6">
@@ -3342,120 +3398,232 @@ export default function LogisticsHub({
 
         {/* 5. LOGISTICS FLEET MANAGER DASHBOARD */}
         {view === "dashboard" && companyProfile && (
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 mt-6">
-            {/* Left Column: Stats Card and Navigation tabs */}
-            <div className="lg:col-span-1 space-y-6">
-              <div className="bg-gradient-to-br from-slate-900 to-zinc-950 p-6 rounded-[2rem] text-white space-y-4 shadow-xl border border-slate-800">
-                <div className="space-y-1">
-                  <span className="text-[10px] font-black tracking-widest uppercase text-orange-400">Active Fleet Manager</span>
-                  <h3 className="text-lg font-black tracking-tight truncate">{companyProfile.companyName}</h3>
-                </div>
-
-                <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
-                  <div>
-                    <p className="text-[10px] font-bold text-slate-400 uppercase">Availability Status</p>
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 mt-1">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      Active / Online
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => {
-                        setActiveTab("profile");
-                        setIsEditingProfile(true);
-                      }}
-                      className="p-2 bg-white/10 hover:bg-orange-500 text-white rounded-xl transition-all cursor-pointer border-none text-[11px] font-bold flex items-center gap-1"
-                      title="Edit Company Profile"
-                    >
-                      <Building className="w-3.5 h-3.5" />
-                      <span>Edit</span>
-                    </button>
-                    <button 
-                      onClick={handleLogout}
-                      className="p-2 bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded-xl transition-all cursor-pointer border-none"
-                      title="Log Out"
-                    >
-                      <LogOut className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Tab Navigation Menu */}
-              <div className="bg-white dark:bg-zinc-900 p-4 rounded-[2rem] border border-slate-200/60 dark:border-zinc-800/60 shadow-sm space-y-1.5">
-                {[
-                  { id: "available-jobs", label: `Available Jobs (${availableJobs.length})`, icon: Package },
-                  { id: "active-deliveries", label: `Active Shipments (${activeDeliveries.length})`, icon: Truck },
-                  { id: "history", label: "Completed Jobs", icon: Clock },
-                  { id: "profile", label: "Company Fleet Profile", icon: Building }
-                ].map((tab, idx) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={`logistics-tab-${tab.id}-${idx}`}
-                      onClick={() => setActiveTab(tab.id as any)}
-                      className={cn(
-                        "w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl text-xs font-bold tracking-tight transition-all text-left cursor-pointer border-none",
-                        isActive
-                          ? "bg-orange-50 dark:bg-orange-950/20 text-orange-700 dark:text-orange-400 border border-orange-500/30 font-extrabold shadow-sm"
-                          : "text-slate-600 dark:text-zinc-400 hover:bg-slate-50 dark:hover:bg-zinc-850"
-                      )}
-                    >
-                      <tab.icon className="w-4 h-4 shrink-0" />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right Column: Dynamic Subview Panel */}
-            <div className="lg:col-span-3 space-y-6">
-              {/* Slideshow Banner for Logistics Partners */}
-              <DashboardSlideshow 
-                role="logistics"
-                onCtaClick={(slideId) => {
-                  if (slideId === "logistics-active") {
-                    setActiveTab("active-deliveries");
-                  } else if (slideId === "logistics-earnings") {
-                    setActiveTab("history");
-                  } else if (slideId === "logistics-profile") {
-                    setActiveTab("profile");
-                  } else {
-                    setActiveTab("available-jobs");
-                  }
-                }}
-              />
-
-              {directOffers.length > 0 && (
-                <div className="p-5 bg-gradient-to-r from-orange-500/10 to-amber-500/10 dark:from-orange-950/20 dark:to-amber-950/20 border-2 border-orange-500/30 dark:border-orange-500/50 rounded-3xl animate-pulse">
-                  <div className="flex items-start gap-4">
-                    <div className="p-3 bg-orange-500 text-white rounded-2xl shrink-0">
-                      <Bell className="w-6 h-6" />
+          <div className="space-y-6 mt-4">
+            {/* Top Orderly KPI Summary Strip */}
+            {(() => {
+              const totalSettledFare = deliveryHistory
+                .filter((j) => j.status === "delivered")
+                .reduce((sum, j) => sum + (j.deliveryPrice || 0), 0);
+              return (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("available-jobs")}
+                    className={cn(
+                      "text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border transition-all cursor-pointer",
+                      activeTab === "available-jobs"
+                        ? "border-orange-500/70 ring-1 ring-orange-500/20"
+                        : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Available Jobs</span>
+                      <Package className="w-4 h-4 text-orange-600 shrink-0" />
                     </div>
-                    <div className="flex-1 space-y-1">
-                      <h4 className="text-sm font-black text-slate-800 dark:text-zinc-100 uppercase tracking-wider flex items-center gap-2">
-                        <span>Direct Logistics Contract Offers Pending!</span>
-                        <span className="px-2 py-0.5 bg-orange-600 text-white rounded-full text-[9px] font-black">{directOffers.length} NEW</span>
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Dispatch contracts have been booked with your company specifically for delivery. Please accept or decline these requests to confirm availability.
-                      </p>
-                      {activeTab !== "available-jobs" && (
-                        <div className="pt-2">
-                          <button
-                            onClick={() => setActiveTab("available-jobs")}
-                            className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
-                          >
-                            Review Offers Now
-                          </button>
+                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                      {availableJobs.length}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      {directOffersCount > 0 ? `${directOffersCount} direct contract${directOffersCount > 1 ? "s" : ""}` : "Ready to accept"}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("active-deliveries")}
+                    className={cn(
+                      "text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border transition-all cursor-pointer",
+                      activeTab === "active-deliveries"
+                        ? "border-orange-500/70 ring-1 ring-orange-500/20"
+                        : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">In Progress</span>
+                      <Truck className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
+                    </div>
+                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                      {activeDeliveries.length}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      {stageAcceptedCount} pickup • {stagePickedUpCount} transit • {stageInTransitCount} doorstep
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("history")}
+                    className={cn(
+                      "text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border transition-all cursor-pointer",
+                      activeTab === "history"
+                        ? "border-orange-500/70 ring-1 ring-orange-500/20"
+                        : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Completed</span>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    </div>
+                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                      {historyDeliveredCount}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      {deliveryHistory.length} total historical logs
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("history")}
+                    className="text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Settled Earnings</span>
+                      <DollarSign className="w-4 h-4 text-emerald-600 shrink-0" />
+                    </div>
+                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                      ₦{totalSettledFare.toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      Base rate: ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()}
+                    </p>
+                  </button>
+                </div>
+              );
+            })()}
+
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
+              {/* Left Column: Fleet Card and Navigation Menu */}
+              <div className="lg:col-span-1 space-y-4 lg:sticky lg:top-4">
+                <div className="bg-slate-900 dark:bg-zinc-900 p-5 rounded-2xl text-white space-y-4 border border-slate-800 dark:border-zinc-800">
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-bold tracking-widest uppercase text-orange-400">Active Fleet Partner</span>
+                    <h3 className="text-base font-black tracking-tight truncate">{companyProfile.companyName}</h3>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Dispatch Status</p>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 mt-0.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                        Online &amp; Active
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("profile");
+                          setIsEditingProfile(true);
+                        }}
+                        className="px-2.5 py-1.5 bg-white/10 hover:bg-orange-600 text-white rounded-lg transition-colors cursor-pointer border-none text-[11px] font-bold flex items-center gap-1"
+                        title="Edit Company Profile"
+                      >
+                        <Building className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="p-1.5 bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
+                        title="Log Out"
+                      >
+                        <LogOut className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tab Navigation Menu */}
+                <nav aria-label="Logistics navigation" className="bg-white dark:bg-zinc-900 p-2 rounded-2xl border border-slate-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1">
+                  {[
+                    { id: "available-jobs", label: "Available Jobs", count: availableJobs.length, icon: Package },
+                    { id: "active-deliveries", label: "Active Shipments", count: activeDeliveries.length, icon: Truck },
+                    { id: "history", label: "Completed Jobs", count: deliveryHistory.length, icon: Clock },
+                    { id: "profile", label: "Fleet Profile", count: null, icon: Building }
+                  ].map((tab, idx) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={`logistics-tab-${tab.id}-${idx}`}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id as any)}
+                        className={cn(
+                          "w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold tracking-tight transition-colors text-left cursor-pointer border",
+                          isActive
+                            ? "bg-orange-50 dark:bg-orange-950/30 text-orange-700 dark:text-orange-400 border-orange-200 dark:border-orange-900/60"
+                            : "text-slate-600 dark:text-zinc-400 border-transparent hover:bg-slate-50 dark:hover:bg-zinc-850"
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <tab.icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{tab.label}</span>
+                        </span>
+                        {tab.count !== null && (
+                          <span className={cn(
+                            "px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums shrink-0",
+                            isActive
+                              ? "bg-orange-600 text-white"
+                              : "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300"
+                          )}>
+                            {tab.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+
+              {/* Right Column: Dynamic Subview Panel */}
+              <div className="lg:col-span-3 space-y-5">
+                {/* Slideshow Banner for Logistics Partners */}
+                <DashboardSlideshow 
+                  role="logistics"
+                  onCtaClick={(slideId) => {
+                    if (slideId === "logistics-active") {
+                      setActiveTab("active-deliveries");
+                    } else if (slideId === "logistics-earnings") {
+                      setActiveTab("history");
+                    } else if (slideId === "logistics-profile") {
+                      setActiveTab("profile");
+                    } else {
+                      setActiveTab("available-jobs");
+                    }
+                  }}
+                />
+
+                {directOffers.length > 0 && (
+                  <div className="p-4 sm:p-5 bg-orange-50/90 dark:bg-orange-950/25 border border-orange-300 dark:border-orange-800/70 rounded-2xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="p-2.5 bg-orange-600 text-white rounded-xl shrink-0">
+                          <Bell className="w-5 h-5" />
                         </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100 flex items-center gap-2 flex-wrap">
+                            <span>Direct Logistics Contract Offers</span>
+                            <span className="px-2 py-0.5 bg-orange-600 text-white rounded-md text-[10px] font-black tabular-nums">
+                              {directOffers.length} PENDING
+                            </span>
+                          </h4>
+                          <p className="text-xs text-slate-600 dark:text-zinc-300">
+                            Sellers have booked your company directly for these dispatches. Review and accept or decline to confirm availability.
+                          </p>
+                        </div>
+                      </div>
+                      {activeTab !== "available-jobs" && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("available-jobs")}
+                          className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border-none shrink-0 whitespace-nowrap"
+                        >
+                          Review Offers
+                        </button>
                       )}
                     </div>
                   </div>
-                </div>
-              )}
+                )}
 
               {/* SUBVIEW 1: AVAILABLE DELIVERY JOBS */}
               {activeTab === "available-jobs" && (
@@ -3534,7 +3702,7 @@ export default function LogisticsHub({
 
               {/* SUBVIEW 4: COMPANY PROFILE & PROFILE EDITOR */}
               {activeTab === "profile" && (
-                <div className="bg-white dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800/60 p-6 sm:p-8 rounded-[2.5rem] shadow-xs space-y-6">
+                <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 p-6 sm:p-8 rounded-2xl space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-zinc-850 pb-6">
                     <div>
                       <h3 className="text-xl font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2">
@@ -3965,6 +4133,7 @@ export default function LogisticsHub({
                   </div>
                 </div>
               )}
+              </div>
             </div>
           </div>
         )}

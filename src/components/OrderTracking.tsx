@@ -26,7 +26,10 @@ import {
   ShieldAlert,
   Phone,
   Edit2,
-  Check
+  Check,
+  Search,
+  ArrowUpDown,
+  Calendar
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn, getOrderDeliveryPin, sanitizeContactPhone, resolveUserPhone, resolveUserDeliveryAddress, formatSellerDeliverySchedule } from "../lib/utils";
@@ -104,6 +107,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
   const [deliveryInfoFeedback, setDeliveryInfoFeedback] = React.useState<
     Record<string, { type: "success" | "error"; text: string }>
   >({});
+  const [orderStatusFilter, setOrderStatusFilter] = React.useState<"all" | "action_needed" | "active" | "completed" | "cancelled">("all");
+  const [orderSearchQuery, setOrderSearchQuery] = React.useState("");
+  const [orderSortBy, setOrderSortBy] = React.useState<"action_first" | "newest" | "oldest">("action_first");
 
   const basePaystackConfig = {
     reference: `ORD_${Date.now()}`,
@@ -1051,37 +1057,53 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
 
     if (sLower === "awaiting_payment") return "awaiting_payment";
 
+    const isDeclinedLogistics = order.logisticsOfferStatus === "declined" || sLower === "declined_by_logistics";
+    const hasPhysicalHandover = Boolean(
+      order.productHandedOver ||
+      order.sellerHandoverVerified ||
+      order.pickedUpAt ||
+      order.handedOverBySellerAt ||
+      sLower === "picked_up" ||
+      s === "Order Picked Up" ||
+      s === "Package Picked Up from Merchant" ||
+      s === "Package Picked Up from Seller" ||
+      s === "Handed Over to Logistics" ||
+      sLower === "handed_over" ||
+      order.deliveryStatus === "picked_up" ||
+      order.logisticsStatus === "picked_up"
+    );
+
     // 5. Out For Delivery stage (Rider on the way / arrived at buyer's doorstep)
     if (
       s === "Out For Delivery" ||
       sLower === "out_for_delivery" ||
       order.deliveryStatus === "out_for_delivery" ||
-      order.logisticsStatus === "out_for_delivery"
+      order.logisticsStatus === "out_for_delivery" ||
+      order.deliveryStatus === "in_transit" ||
+      order.logisticsStatus === "in_transit"
     ) {
       return "out_for_delivery";
     }
 
-    // 4. In Transit stage (Courier accepted dispatch / rider moving en route to buyer)
+    // 4. In Transit stage (ONLY after Courier verifies Seller Handover PIN / physical handover — or external outsourced dispatch)
     if (
-      s === "In Transit" ||
-      sLower === "transit" ||
-      sLower === "in_transit" ||
-      sLower === "picked_up" ||
-      s === "Package Picked Up from Merchant" ||
-      s === "Package Picked Up from Seller" ||
-      s === "Handed Over to Logistics" ||
-      sLower === "handed_over" ||
-      order.deliveryStatus === "transit" ||
-      order.deliveryStatus === "picked_up" ||
-      order.logisticsStatus === "transit" ||
-      order.logisticsStatus === "picked_up" ||
-      (!isPickupOrder && (
-        order.logisticsOfferStatus === "accepted" ||
-        Boolean(order.logisticsAcceptedAt) ||
-        Boolean(order.productHandedOver) ||
-        Boolean(order.sellerHandoverVerified) ||
-        s === "Order Picked Up"
-      ))
+      hasPhysicalHandover ||
+      (
+        !isDeclinedLogistics &&
+        sLower !== "logistics_booked" &&
+        sLower !== "logistics_pending" &&
+        order.deliveryStatus !== "booked" &&
+        order.logisticsOfferStatus !== "pending" &&
+        (order.kwikTrackingUrl === "outsourced" || (!order.logisticsAcceptedAt && order.logisticsOfferStatus !== "accepted")) &&
+        (
+          s === "In Transit" ||
+          sLower === "transit" ||
+          sLower === "in_transit" ||
+          order.deliveryStatus === "transit" ||
+          order.logisticsStatus === "transit" ||
+          (!isPickupOrder && s === "Order Picked Up")
+        )
+      )
     ) {
       return "transit";
     }
@@ -1094,13 +1116,27 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
       return "ready_for_pickup";
     }
 
-    // 3. Logistics booked / pending courier acceptance
+    // 3b. Logistics booked / courier accepted job & heading to merchant to verify Seller Handover PIN
     if (
       !isPickupOrder &&
+      !isDeclinedLogistics &&
+      (
+        order.logisticsOfferStatus === "accepted" ||
+        Boolean(order.logisticsAcceptedAt) ||
+        sLower === "logistics_booked" ||
+        order.deliveryStatus === "booked"
+      )
+    ) {
+      return "logistics_booked";
+    }
+
+    // 3a. Logistics requested / pending courier acceptance
+    if (
+      !isPickupOrder &&
+      !isDeclinedLogistics &&
       (
         order.logisticsOfferStatus === "pending" ||
         sLower === "logistics_pending" ||
-        sLower === "logistics_booked" ||
         order.logisticsId ||
         order.logisticsName ||
         (order.kwikRiderId && order.kwikRiderId.length > 0)
@@ -1110,7 +1146,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     }
 
     // 2. Seller accepted & packaging
-    if (sLower === "accepted" || (!isPickupOrder && (s === "Ready For Pickup" || s === "Ready For Delivery" || sLower === "ready_for_pickup"))) {
+    if (sLower === "accepted" || sLower === "declined_by_logistics" || (!isPickupOrder && (s === "Ready For Pickup" || s === "Ready For Delivery" || sLower === "ready_for_pickup"))) {
       return "accepted";
     }
 
@@ -1144,19 +1180,19 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
         };
       case "logistics_booked":
         return {
-          title: "Campus Courier Booked",
+          title: "Courier Assigned • Awaiting Pickup",
           subtitle: order.logisticsName 
-            ? `${order.logisticsName} assigned. Courier preparing for pickup from merchant.`
-            : "Campus logistics partner booked. Awaiting dispatch pickup."
+            ? `${order.logisticsName} accepted booking and is heading to the merchant to verify the Handover PIN and collect your package.`
+            : "Campus logistics partner accepted delivery and is heading to pickup from merchant."
         };
       case "transit":
         return {
-          title: isPickup ? "En Route to Station" : "On Transit",
+          title: isPickup ? "En Route to Station" : "In Transit",
           subtitle: isPickup 
             ? "Package is en route to your designated campus pickup station." 
             : order.logisticsName 
-              ? `${order.logisticsName} accepted dispatch and is on transit with your order.`
-              : "Logistics courier has accepted dispatch and is on transit with your order."
+              ? `${order.logisticsName} verified pickup from the merchant and is in transit with your order.`
+              : "Logistics courier collected your package from the merchant and is in transit with your order."
         };
       case "ready_for_pickup":
         return {
@@ -1233,6 +1269,108 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     return null;
   };
 
+  const isOrderActionNeeded = React.useCallback((order: Order) => {
+    const eff = getEffectiveStatus(order);
+    if (eff === "completed" || eff === "cancelled" || order.status === "completed" || order.status === "cancelled") {
+      return false;
+    }
+    const isDeliveryOrder = (order.deliveryType || "").toLowerCase() === "delivery";
+    const missingContact = !sanitizeContactPhone(order.buyerPhone) || (isDeliveryOrder && !(order.deliveryAddress || "").trim());
+    return (
+      eff === "awaiting_payment" ||
+      eff === "payment_required" ||
+      eff === "delivered" ||
+      eff === "ready_for_pickup" ||
+      (order.type === "service" && String(order.paymentMethod || "").toLowerCase() === "physical") ||
+      Boolean(stockConflictByOrder[order.id]) ||
+      missingContact
+    );
+  }, [stockConflictByOrder]);
+
+  const orderCounts = React.useMemo(() => {
+    let active = 0;
+    let actionNeeded = 0;
+    let completed = 0;
+    let cancelled = 0;
+    for (const o of orders) {
+      const eff = getEffectiveStatus(o);
+      if (eff === "completed" || o.status === "completed") {
+        completed++;
+      } else if (eff === "cancelled" || o.status === "cancelled") {
+        cancelled++;
+      } else {
+        active++;
+        if (isOrderActionNeeded(o)) {
+          actionNeeded++;
+        }
+      }
+    }
+    return {
+      all: orders.length,
+      active,
+      actionNeeded,
+      completed,
+      cancelled,
+    };
+  }, [orders, isOrderActionNeeded]);
+
+  const arrangedOrders = React.useMemo(() => {
+    const q = orderSearchQuery.trim().toLowerCase();
+    const filtered = orders.filter((order) => {
+      const eff = getEffectiveStatus(order);
+      const isCompleted = eff === "completed" || order.status === "completed";
+      const isCancelled = eff === "cancelled" || order.status === "cancelled";
+
+      if (orderStatusFilter === "action_needed" && !isOrderActionNeeded(order)) return false;
+      if (orderStatusFilter === "active" && (isCompleted || isCancelled)) return false;
+      if (orderStatusFilter === "completed" && !isCompleted) return false;
+      if (orderStatusFilter === "cancelled" && !isCancelled) return false;
+
+      if (q) {
+        const orderRef = ((order as any).uniqueOrderId || order.id || "").toLowerCase();
+        const haystack = [
+          orderRef,
+          orderRef.slice(-6),
+          order.productName || "",
+          order.sellerName || "",
+          order.logisticsName || "",
+          order.deliveryAddress || "",
+          order.pickupStationName || "",
+          order.location || "",
+        ].join(" ").toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (highlightedOrderId) {
+        if (a.id === highlightedOrderId && b.id !== highlightedOrderId) return -1;
+        if (b.id === highlightedOrderId && a.id !== highlightedOrderId) return 1;
+      }
+      const timeA = new Date(a.createdAt || 0).getTime() || 0;
+      const timeB = new Date(b.createdAt || 0).getTime() || 0;
+
+      if (orderSortBy === "oldest") return timeA - timeB;
+      if (orderSortBy === "newest") return timeB - timeA;
+
+      const aAction = isOrderActionNeeded(a) ? 1 : 0;
+      const bAction = isOrderActionNeeded(b) ? 1 : 0;
+      if (aAction !== bAction) return bAction - aAction;
+
+      const effA = getEffectiveStatus(a);
+      const effB = getEffectiveStatus(b);
+      const aActive = effA !== "completed" && effA !== "cancelled" ? 1 : 0;
+      const bActive = effB !== "completed" && effB !== "cancelled" ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+
+      return timeB - timeA;
+    });
+
+    return sorted;
+  }, [orders, orderStatusFilter, orderSearchQuery, orderSortBy, highlightedOrderId, isOrderActionNeeded]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -1304,33 +1442,137 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
           </button>
         </div>
       )}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
           <button 
             onClick={onBack || (() => setActiveTab("market"))}
-            className="p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm hover:scale-105 transition-all text-slate-600 dark:text-slate-400 group"
+            className="p-2.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors text-slate-600 dark:text-slate-300 group cursor-pointer"
             title="Back to Market"
           >
-            <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
+            <ArrowLeft className="w-5 h-5 group-hover:-translate-x-0.5 transition-transform" />
           </button>
           <div>
-            <h2 className="text-2xl font-black text-slate-900 dark:text-white font-display">My Orders</h2>
-            <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Track your purchases and delivery status</p>
+            <h2 className="text-2xl font-black text-slate-900 dark:text-white font-display tracking-tight">My Orders</h2>
+            <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400">Track deliveries, handover PINs, and escrow settlements</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="px-4 py-2 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-sm">
-            <span className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mr-2">Total Orders:</span>
-            <span className="text-sm font-black text-slate-900 dark:text-white">{orders.length}</span>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="px-3.5 py-2 bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-xl flex items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Showing</span>
+            <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">{arrangedOrders.length} / {orders.length}</span>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6">
-        {orders.map((order, oIdx) => {
+      {/* Orderly Organization Toolbar */}
+      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={orderSearchQuery}
+              onChange={(e) => setOrderSearchQuery(e.target.value)}
+              placeholder="Search by order ref (#ABC123), product, merchant, courier, or address..."
+              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
+            />
+            {orderSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setOrderSearchQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
+                aria-label="Clear order search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
+            <select
+              value={orderSortBy}
+              onChange={(e) => setOrderSortBy(e.target.value as any)}
+              className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+            >
+              <option value="action_first">Action Needed First</option>
+              <option value="newest">Newest Orders First</option>
+              <option value="oldest">Oldest Orders First</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto pt-2.5 scrollbar-none border-t border-slate-100 dark:border-zinc-800">
+          {([
+            { id: "all", label: "All Orders", count: orderCounts.all },
+            { id: "action_needed", label: "Needs Attention", count: orderCounts.actionNeeded, accent: "amber" },
+            { id: "active", label: "In Progress", count: orderCounts.active },
+            { id: "completed", label: "Completed", count: orderCounts.completed },
+            { id: "cancelled", label: "Cancelled", count: orderCounts.cancelled },
+          ] as const).map((tab) => {
+            const isSelected = orderStatusFilter === tab.id;
+            return (
+              <button
+                key={`buyer-order-tab-${tab.id}`}
+                type="button"
+                onClick={() => setOrderStatusFilter(tab.id)}
+                className={cn(
+                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border flex items-center gap-1.5 tabular-nums",
+                  isSelected
+                    ? tab.id === "action_needed"
+                      ? "bg-amber-600 text-white border-amber-600"
+                      : "bg-orange-600 text-white border-orange-600"
+                    : "bg-slate-50 dark:bg-zinc-800/70 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                )}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={cn(
+                    "px-1.5 py-0.5 rounded text-[10px] font-black",
+                    isSelected
+                      ? "bg-white/20 text-white"
+                      : tab.id === "action_needed" && tab.count > 0
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                        : "bg-slate-200/80 text-slate-700 dark:bg-zinc-700 dark:text-zinc-300"
+                  )}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {arrangedOrders.length === 0 ? (
+        <div className="bg-white dark:bg-zinc-900 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl p-10 text-center space-y-3">
+          <div className="w-12 h-12 rounded-xl bg-orange-50 dark:bg-orange-950/30 text-orange-600 flex items-center justify-center mx-auto">
+            <ShoppingBag className="w-6 h-6" />
+          </div>
+          <h4 className="font-bold text-sm text-slate-900 dark:text-zinc-100">No orders match your filter</h4>
+          <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto">
+            Try clearing your search or switching back to All Orders.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setOrderSearchQuery("");
+              setOrderStatusFilter("all");
+            }}
+            className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer border-none"
+          >
+            Reset Filters
+          </button>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-5">
+        {arrangedOrders.map((order, oIdx) => {
           const effectiveStatus = getEffectiveStatus(order);
           const remainingTime = formatRemainingTime(order);
           const deliveryPin = getOrderDeliveryPin(order);
+          const shortRef = ((order as any).uniqueOrderId || order.id || "ORDER").slice(-6).toUpperCase();
           
           return (
             <motion.div
@@ -1338,49 +1580,41 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
               ref={(node) => {
                 orderCardRefs.current[order.id] = node;
               }}
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               className={cn(
-                "bg-white dark:bg-slate-900 border rounded-[2.5rem] overflow-hidden shadow-sm hover:shadow-md transition-all",
+                "bg-white dark:bg-zinc-900 border rounded-2xl overflow-hidden transition-colors",
                 highlightedOrderId === order.id
-                  ? "border-[#ff6b00] ring-2 ring-[#ff6b00]/30 shadow-lg shadow-orange-500/10"
-                  : "border-slate-100 dark:border-slate-800"
+                  ? "border-[#ff6b00] ring-2 ring-[#ff6b00]/25"
+                  : "border-slate-200/80 dark:border-zinc-800"
               )}
             >
-              <div className="p-6 sm:p-8">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-                  <div className="flex items-center gap-4">
-                    <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center", getStatusColor(effectiveStatus))}>
-                      {getStatusIcon(effectiveStatus, order.deliveryType)}
-                    </div>
-                    <div>
-                      <p className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-1">
-                        {order.sellerName ? `Merchant: ${order.sellerName}` : (order.deliveryType === "pickup" ? "Self Pickup Station" : "Campus Direct Delivery")}
-                      </p>
-                      {(() => {
-                        const heading = getStatusHeadingInfo(order, effectiveStatus);
-                        return (
-                          <div className="flex flex-col">
-                            <h4 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
-                              <span>{heading.title}</span>
-                              {order.deliveryTime && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 lowercase">
-                                  est: {order.deliveryTime} {Number(order.deliveryTime) === 1 ? (order.deliveryTimeUnit?.toLowerCase().startsWith('hour') ? 'hour' : 'day') : (order.deliveryTimeUnit || 'days')}
-                                </span>
-                              )}
-                            </h4>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-medium leading-relaxed">
-                              {heading.subtitle}
-                            </p>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
+              {/* Top Order Metadata Strip */}
+              <div className="px-5 sm:px-7 py-3 bg-slate-50/70 dark:bg-zinc-800/40 border-b border-slate-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  <span className="font-mono font-black text-slate-900 dark:text-zinc-100 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 px-2 py-0.5 rounded-md tabular-nums">
+                    #{shortRef}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-slate-500 dark:text-zinc-400 font-semibold tabular-nums">
+                    <Calendar className="w-3.5 h-3.5" />
+                    {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : "Recent"}
+                  </span>
+                  {order.sellerName && (
+                    <span className="text-slate-600 dark:text-zinc-300 font-semibold truncate max-w-[200px]">
+                      • {order.sellerName}
+                    </span>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums mr-1">
+                    ₦{order.totalPrice.toLocaleString()}
+                  </span>
                   <span className={cn(
-                    "px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider flex items-center gap-2",
-                    order.deliveryType === "delivery" ? "bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400" : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                    "px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border",
+                    order.deliveryType === "delivery"
+                      ? "bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border-blue-200/70 dark:border-blue-900/50"
+                      : "bg-white dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700"
                   )}>
                     {order.deliveryType === "delivery" ? <Truck className="w-3 h-3" /> : <Package className="w-3 h-3" />}
                     {order.deliveryType}
@@ -1400,16 +1634,16 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                     return (
                       <span
                         className={cn(
-                          "px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider flex items-center gap-2",
+                          "px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border",
                           isUnderReview
-                            ? "bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300"
+                            ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-900/50"
                             : isOnlineFailed
-                            ? "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400"
+                            ? "bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border-red-200/70 dark:border-red-900/50"
                             : isOnlineProcessing
-                            ? "bg-orange-50 dark:bg-orange-900/20 text-[#ff6b00]"
+                            ? "bg-orange-50 dark:bg-orange-950/30 text-[#ff6b00] border-orange-200/70 dark:border-orange-900/50"
                             : isPaidEscrow
-                            ? "bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400"
-                            : "bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400"
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-900/50"
+                            : "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-900/50"
                         )}
                       >
                         {isUnderReview || isOnlineFailed || isOnlineProcessing ? (
@@ -1426,17 +1660,46 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           : isOnlineProcessing
                           ? "Payment Processing"
                           : isPaidEscrow
-                          ? "Paid Online (In Escrow)"
-                          : "Pay on Delivery (Unpaid)"}
+                          ? "Paid (Escrow)"
+                          : "Pay on Delivery"}
                       </span>
                     );
                   })()}
                   {(order.paymentReceipt?.isTestTransaction || order.paymentReceipt?.environment === "test") && (
-                    <span className="px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800">
-                      TEST TRANSACTION
+                    <span className="px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800">
+                      TEST
                     </span>
                   )}
                 </div>
+              </div>
+
+              <div className="p-5 sm:p-7">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <div className="flex items-center gap-3.5">
+                    <div className={cn("w-11 h-11 rounded-xl flex items-center justify-center shrink-0", getStatusColor(effectiveStatus))}>
+                      {getStatusIcon(effectiveStatus, order.deliveryType)}
+                    </div>
+                    <div>
+                      {(() => {
+                        const heading = getStatusHeadingInfo(order, effectiveStatus);
+                        return (
+                          <div className="flex flex-col">
+                            <h4 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                              <span>{heading.title}</span>
+                              {order.deliveryTime && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 lowercase tabular-nums">
+                                  est: {order.deliveryTime} {Number(order.deliveryTime) === 1 ? (order.deliveryTimeUnit?.toLowerCase().startsWith('hour') ? 'hour' : 'day') : (order.deliveryTimeUnit || 'days')}
+                                </span>
+                              )}
+                            </h4>
+                            <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 font-medium leading-relaxed">
+                              {heading.subtitle}
+                            </p>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  </div>
               </div>
 
               {/* 3-Day Protection & Refund Countdown Section */}
@@ -1471,7 +1734,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           </div>
                         ) : getComplaintCountdown(order) !== "expired" ? (
                           <div className="flex flex-col items-end">
-                            <div className="flex items-center gap-1.5 text-[10px] font-black text-amber-600 animate-pulse">
+                            <div className="flex items-center gap-1.5 text-[10px] font-black text-amber-600 tabular-nums">
                               <div className="w-2 h-2 bg-amber-500 rounded-full" />
                               {getComplaintCountdown(order)}
                             </div>
@@ -1659,7 +1922,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                       {order.cheapDataHubPlanId && (
                         <div className="mt-3 p-4 bg-indigo-50/40 dark:bg-indigo-950/20 rounded-2xl border border-indigo-100/30 dark:border-indigo-900/40 max-w-md">
                           <p className="text-[10px] font-black text-indigo-500 dark:text-indigo-400 uppercase tracking-widest mb-2 flex items-center gap-1">
-                            <Zap className="w-3.5 h-3.5 animate-pulse" />
+                            <Zap className="w-3.5 h-3.5" />
                             VTU Delivery Tracker
                           </p>
                           {order.topUpStatus === "success" ? (
@@ -1668,7 +1931,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                               <p className="text-[10px] text-slate-500 font-medium">Your data plan package has been credited to your line. Ref: <span className="font-mono font-bold text-slate-800 dark:text-slate-100 select-all">{order.topUpTransactionId}</span></p>
                             </div>
                           ) : order.topUpStatus === "processing" ? (
-                            <div className="space-y-1 bg-amber-50 dark:bg-amber-900/10 p-2.5 rounded-xl border border-amber-100/40 dark:border-amber-900/20 text-amber-800 dark:text-amber-300 animate-pulse">
+                            <div className="space-y-1 bg-amber-50 dark:bg-amber-900/10 p-2.5 rounded-xl border border-amber-100/40 dark:border-amber-900/20 text-amber-800 dark:text-amber-300">
                               <p className="text-xs font-bold">⚡ Crediting network line...</p>
                               <p className="text-[10px] font-medium">Auto-dispatching data plan via CheapDataHub. This takes less than 2 minutes.</p>
                             </div>
@@ -1688,7 +1951,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
 
                       {/* Campus Dispatch & Courier Tracker */}
                       {(order.kwikRiderId || order.logisticsId || order.logisticsName) && 
-                       (order.status === "Out For Delivery" || order.status === "out_for_delivery" || order.status === "transit" || order.status === "In Transit" || order.status === "accepted" || order.status === "Order Delivered" || order.status === "Order Picked Up") && (
+                       (effectiveStatus === "logistics_pending" || effectiveStatus === "logistics_booked" || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.status === "Out For Delivery" || order.status === "out_for_delivery" || order.status === "transit" || order.status === "In Transit" || order.status === "accepted" || order.status === "Order Delivered" || order.status === "Order Picked Up") && (
                         <div className="mt-3 p-4 bg-orange-50/40 dark:bg-orange-950/20 rounded-2xl border border-orange-100 dark:border-orange-900/40 max-w-md space-y-2">
                           <p className="text-[10px] font-black text-orange-600 dark:text-orange-400 uppercase tracking-widest flex items-center gap-1.5">
                             <Truck className="w-3.5 h-3.5" />
@@ -1697,7 +1960,19 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           <div className="space-y-1">
                             <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
                               {order.logisticsName 
-                                ? `🏍️ ${order.logisticsName} Assigned` 
+                                ? (
+                                  effectiveStatus === "logistics_pending"
+                                    ? `⏳ ${order.logisticsName} Requested (Awaiting Acceptance)`
+                                    : effectiveStatus === "logistics_booked"
+                                      ? `🏍️ ${order.logisticsName} Booked (Heading to Merchant)`
+                                      : effectiveStatus === "transit"
+                                        ? `🚚 ${order.logisticsName} In Transit`
+                                        : effectiveStatus === "out_for_delivery"
+                                          ? `🚀 ${order.logisticsName} Out For Delivery`
+                                          : effectiveStatus === "delivered" || effectiveStatus === "completed"
+                                            ? `✅ ${order.logisticsName} Delivered`
+                                            : `🏍️ ${order.logisticsName} Assigned`
+                                )
                                 : order.kwikRiderId?.startsWith("CAMPUS-") 
                                   ? `🏍️ ${order.kwikRiderId.replace("CAMPUS-", "").replace(/-/g, " ")} Dispatched`
                                   : order.kwikRiderId?.startsWith("OUTSOURCED-") 
@@ -1747,19 +2022,28 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             <span className="text-emerald-600 dark:text-emerald-400 font-bold block">
                               {formatSellerDeliverySchedule(order)}
                             </span>
-                            {!(order.logisticsOfferStatus === "accepted" || order.status === "out_for_delivery" || order.status === "Out For Delivery" || order.status === "transit" || order.status === "delivered" || order.status === "completed") && (
+                            {!(effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed") && (
                               <span className="text-amber-600 dark:text-amber-400 font-semibold text-[11px] inline-flex items-center gap-1">
-                                <Clock className="w-3 h-3 animate-pulse" />
-                                Awaiting courier pickup confirmation
+                                <Clock className="w-3 h-3" />
+                                {effectiveStatus === "logistics_booked"
+                                  ? "Courier booked • Awaiting pickup verification at seller"
+                                  : "Awaiting courier pickup confirmation"}
                               </span>
                             )}
                           </div>
                         )}
                       </div>
-                      {order.logisticsName && (order.logisticsOfferStatus === "accepted" || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery") && (
+                      {order.logisticsName && (effectiveStatus === "logistics_booked" || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery") && (
                         <p className="text-[10px] text-purple-600 dark:text-purple-400 font-bold mt-1 text-center sm:text-left flex items-center justify-center sm:justify-start gap-1">
-                          <Truck className="w-3 h-3 text-purple-500 animate-pulse" />
-                          <span>{order.logisticsName} {order.logisticsPhone ? `(${order.logisticsPhone})` : ""} • On Transit</span>
+                          <Truck className="w-3 h-3 text-purple-500" />
+                          <span>
+                            {order.logisticsName} {order.logisticsPhone ? `(${order.logisticsPhone})` : ""} •{" "}
+                            {effectiveStatus === "logistics_booked"
+                              ? "Heading to Merchant Pickup"
+                              : effectiveStatus === "out_for_delivery"
+                                ? "Out For Delivery"
+                                : "In Transit"}
+                          </span>
                         </p>
                       )}
                     </div>
@@ -1908,13 +2192,13 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                     <div className="p-4 bg-gradient-to-r from-amber-50 to-amber-100/70 dark:from-amber-950/40 dark:to-amber-900/30 border-2 border-amber-300 dark:border-amber-700/60 rounded-2xl space-y-3 animate-in fade-in slide-in-from-top-2">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
-                          <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 animate-bounce" />
+                          <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                           <span className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wide">
                             Active Pay on Delivery Window
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-200 dark:bg-amber-800/70 text-amber-900 dark:text-amber-100 font-mono text-[11px] font-black">
-                          <Clock className="w-3 h-3 text-amber-700 dark:text-amber-300 animate-spin" />
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-200 dark:bg-amber-800/70 text-amber-900 dark:text-amber-100 font-mono text-[11px] font-black tabular-nums">
+                          <Clock className="w-3 h-3 text-amber-700 dark:text-amber-300" />
                           <span>{getPODCountdown(order)}</span>
                         </div>
                       </div>
@@ -2277,7 +2561,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                   stepColor,
                                   step.isActive && "ring-4 ring-indigo-100 dark:ring-indigo-900/40 scale-110"
                                 )}>
-                                  <step.icon className={cn("w-4 h-4", step.isActive && "animate-pulse")} />
+                                  <step.icon className="w-4 h-4" />
                                 </div>
                                 <div className="flex flex-col min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -2359,7 +2643,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                   stepColor,
                                   step.isActive && "ring-4 ring-orange-100 dark:ring-orange-900/40 scale-110"
                                 )}>
-                                  <step.icon className={cn("w-4 h-4", step.isActive && "animate-pulse")} />
+                                  <step.icon className="w-4 h-4" />
                                 </div>
                                 <div className="flex flex-col min-w-0">
                                   <div className="flex items-center gap-2 flex-wrap">
@@ -2382,50 +2666,58 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           });
                         }
 
-                        // Standard Campus Delivery: Exact 5-Stage Lifecycle
-                        // 1. Seller accepts (Vendor Confirmed & Packing)
-                        // 2. Logistics accepts (Courier Assigned & Accepted)
-                        // 3. Product on its way (Package In Transit)
-                        // 4. Product delivered (Customer confirms receipt)
-                        // 5. Order complete (Automatic on delivery for online paid; after settlement for POD)
+                        // Standard Campus Delivery: Strict 6-Stage Sequential Lifecycle
+                        // 1. Seller Accepts (Merchant confirmed & packaging)
+                        // 2. Courier Accepted (Logistics partner accepted booking & heading to pickup)
+                        // 3. Picked Up & In Transit (Courier verified Seller Handover PIN & collected package)
+                        // 4. Out For Delivery (Courier on final leg / arrived at buyer doorstep)
+                        // 5. Product Delivered (Courier verified Buyer Delivery PIN & handed over package)
+                        // 6. Order Complete (Buyer confirmed receipt / POD settled • Escrow released)
 
                         const isStage1Complete = (order.status !== "pending" && order.status !== "Pending Seller Acceptance") || Boolean(order.acceptedAt);
                         const isStage2Complete = isStage1Complete && (
-                          Boolean(order.logisticsAcceptedAt) || 
-                          order.logisticsOfferStatus === "accepted" || 
-                          effectiveStatus === "transit" || 
-                          effectiveStatus === "out_for_delivery" || 
-                          effectiveStatus === "delivered" || 
-                          effectiveStatus === "completed" || 
+                          Boolean(order.logisticsAcceptedAt) ||
+                          order.logisticsOfferStatus === "accepted" ||
+                          effectiveStatus === "logistics_booked" ||
+                          effectiveStatus === "transit" ||
+                          effectiveStatus === "out_for_delivery" ||
+                          effectiveStatus === "delivered" ||
+                          effectiveStatus === "completed" ||
                           effectiveStatus === "payment_required"
                         );
                         const isStage3Complete = isStage2Complete && (
-                          effectiveStatus === "transit" || 
-                          effectiveStatus === "out_for_delivery" || 
-                          effectiveStatus === "delivered" || 
-                          effectiveStatus === "completed" || 
-                          effectiveStatus === "payment_required" || 
-                          Boolean(order.buyerDeliveryConfirmed)
+                          effectiveStatus === "transit" ||
+                          effectiveStatus === "out_for_delivery" ||
+                          effectiveStatus === "delivered" ||
+                          effectiveStatus === "completed" ||
+                          effectiveStatus === "payment_required"
                         );
-                        // Stage 4: Product Delivered - handover verified / customer confirmed delivery
                         const isStage4Complete = isStage3Complete && (
-                          Boolean(order.buyerDeliveryConfirmed) || 
-                          Boolean(order.handoverVerified) ||
+                          effectiveStatus === "out_for_delivery" ||
+                          effectiveStatus === "delivered" ||
+                          effectiveStatus === "completed" ||
+                          effectiveStatus === "payment_required" ||
+                          Boolean(order.outForDeliveryAt)
+                        );
+                        const isStage5Complete = isStage4Complete && (
                           Boolean(order.courierHandedOver) ||
+                          Boolean(order.handoverVerified) ||
                           effectiveStatus === "delivered" ||
                           effectiveStatus === "payment_required" ||
                           effectiveStatus === "completed"
                         );
-                        // Stage 5: Order Complete - for online payment, ticks right after customer confirms product delivered; for POD, ticks after payment
-                        const isStage5Complete = isPod 
+                        const isStage6Complete = isPod
                           ? (order.status === "completed" && (order.paymentStatus === "paid" || Boolean(order.podPaymentVerified)))
-                          : (order.status === "completed" || Boolean(order.buyerDeliveryConfirmed));
+                          : (order.status === "completed" || effectiveStatus === "completed");
 
+                        // Active stage points strictly to the next stage currently in progress (0..5), or 6 when all complete
                         let activeStage = 0;
-                        if (isStage5Complete) activeStage = 4;
-                        else if (isStage4Complete) activeStage = 3;
-                        else if (isStage3Complete) activeStage = 2;
-                        else if (isStage2Complete) activeStage = 1;
+                        if (isStage6Complete) activeStage = 6;
+                        else if (isStage5Complete) activeStage = 5;
+                        else if (isStage4Complete) activeStage = 4;
+                        else if (isStage3Complete) activeStage = 3;
+                        else if (isStage2Complete) activeStage = 2;
+                        else if (isStage1Complete) activeStage = 1;
                         else activeStage = 0;
 
                         const isSeller = order.sellerId === auth.currentUser?.uid || (currentUser?.role === "seller" && order.sellerId === currentUser?.uid);
@@ -2433,72 +2725,84 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         const isBuyer = !isSeller && !isCourier;
 
                         const deliverySteps = [
-                          { 
-                            key: "seller_accepts", 
-                            label: isBuyer ? "Seller Accepts" : (isSeller ? "Order Accepted" : "Seller Ready"), 
-                            desc: isBuyer 
-                              ? "Seller accepts the order & prepares package" 
-                              : (isSeller 
-                                ? "You accepted the customer's order and prepared package" 
-                                : "Seller prepared order and requested campus courier"), 
-                            actor: isBuyer ? "Seller / Vendor" : (isSeller ? "You (Vendor)" : "Seller"), 
+                          {
+                            key: "seller_accepts",
+                            label: isBuyer ? "Seller Accepts" : (isSeller ? "Order Accepted" : "Seller Ready"),
+                            desc: isBuyer
+                              ? "Seller accepts the order & prepares package"
+                              : (isSeller
+                                ? "You accepted the customer's order and prepared package"
+                                : "Seller prepared order and requested campus courier"),
+                            actor: isBuyer ? "Seller / Vendor" : (isSeller ? "You (Vendor)" : "Seller"),
                             icon: CheckCircle,
                             isCompleted: isStage1Complete,
-                            isActive: activeStage === 0 && !isStage1Complete,
+                            isActive: activeStage === 0,
                             activeColor: "bg-blue-600 text-white shadow-md shadow-blue-600/20"
                           },
-                          { 
-                            key: "logistics_accepts", 
-                            label: isBuyer ? "Logistics Accepts" : (isSeller ? "Logistics Accepts" : "Gig Accepted"), 
-                            desc: isBuyer 
-                              ? (order.logisticsName ? `${order.logisticsName} accepted seller's delivery request` : "Logistics company accepts seller's delivery request") 
-                              : (isSeller 
-                                ? (order.logisticsName ? `${order.logisticsName} accepted your dispatch request` : "Logistics company accepted your dispatch request") 
-                                : "You accepted the seller's courier delivery gig"), 
-                            actor: isCourier ? "You (Logistics)" : "Logistics Fleet", 
+                          {
+                            key: "logistics_accepts",
+                            label: isBuyer ? "Courier Accepted" : (isSeller ? "Courier Accepted" : "Gig Accepted"),
+                            desc: isBuyer
+                              ? (order.logisticsName
+                                ? `${order.logisticsName} accepted booking & is heading to merchant`
+                                : "Logistics company accepts seller's delivery request")
+                              : (isSeller
+                                ? (order.logisticsName ? `${order.logisticsName} accepted your dispatch request` : "Logistics company accepted your dispatch request")
+                                : "You accepted the seller's courier delivery gig"),
+                            actor: isCourier ? "You (Logistics)" : "Logistics Fleet",
                             icon: Truck,
                             isCompleted: isStage2Complete,
                             isActive: activeStage === 1,
                             activeColor: "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
                           },
-                          { 
-                            key: "in_transit", 
-                            label: "Product On Its Way", 
-                            desc: isBuyer 
-                              ? "Logistics company informing both buyer and seller (package in transit)" 
-                              : (isSeller 
-                                ? "Logistics company informing both buyer and seller (in transit)" 
-                                : "Package in transit • Informing both buyer and seller"), 
-                            actor: isCourier ? "You ➔ Customer" : "Logistics Courier", 
+                          {
+                            key: "in_transit",
+                            label: "Picked Up & In Transit",
+                            desc: isStage3Complete
+                              ? (order.logisticsName
+                                ? `${order.logisticsName} verified Seller Handover PIN & is carrying package in transit`
+                                : "Courier verified Seller Handover PIN & package is in transit")
+                              : "Courier verifies Seller Handover PIN with merchant before moving into transit",
+                            actor: isCourier ? "You (Handover PIN)" : "Logistics Courier",
                             icon: Truck,
                             isCompleted: isStage3Complete,
                             isActive: activeStage === 2,
                             activeColor: "bg-purple-600 text-white shadow-md shadow-purple-600/20"
                           },
-                          { 
-                            key: "delivered", 
-                            label: "Product Delivered", 
-                            desc: isBuyer 
-                              ? "Buyer presses button to confirm physical package delivery" 
-                              : (isSeller 
-                                ? "Customer receives and inspects package" 
-                                : "Package handed over to customer at campus location"), 
-                            actor: isBuyer ? "You (Buyer)" : "Buyer / Customer", 
-                            icon: Package,
+                          {
+                            key: "out_for_delivery",
+                            label: "Out For Delivery",
+                            desc: isStage4Complete
+                              ? "Rider dispatched on final leg to buyer's campus destination"
+                              : "Courier marks Out For Delivery when heading to your dropoff location",
+                            actor: isCourier ? "You ➔ Customer" : "Doorstep Leg",
+                            icon: MapPin,
                             isCompleted: isStage4Complete,
                             isActive: activeStage === 3,
-                            activeColor: "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+                            activeColor: "bg-orange-600 text-white shadow-md shadow-orange-600/20"
                           },
-                          { 
-                            key: "completed", 
-                            label: "Order Complete", 
-                            desc: isPod 
-                              ? "Automatic after payment for payment on delivery" 
-                              : "Automatic after customer confirms delivery • Escrow released", 
-                            actor: "Escrow Finalized", 
-                            icon: CheckCircle,
+                          {
+                            key: "delivered",
+                            label: "Product Delivered",
+                            desc: isStage5Complete
+                              ? "Courier verified 6-digit Delivery PIN & handed package to buyer"
+                              : "Share your 6-digit Delivery PIN with the courier upon inspection at doorstep",
+                            actor: isBuyer ? "Buyer PIN Check" : "Buyer / Courier",
+                            icon: Package,
                             isCompleted: isStage5Complete,
                             isActive: activeStage === 4,
+                            activeColor: "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
+                          },
+                          {
+                            key: "completed",
+                            label: "Order Complete",
+                            desc: isPod
+                              ? "Completed after buyer confirms receipt & settles POD payment"
+                              : "Buyer confirms receipt • Escrow released to seller & courier",
+                            actor: "Escrow Finalized",
+                            icon: CheckCircle,
+                            isCompleted: isStage6Complete,
+                            isActive: activeStage === 5 || activeStage === 6,
                             activeColor: "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
                           }
                         ];
@@ -2507,31 +2811,33 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           let stepColor = "bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500";
                           if (step.isCompleted) {
                             stepColor = step.activeColor;
+                          } else if (step.isActive) {
+                            stepColor = "bg-orange-100 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 border-2 border-orange-400/80";
                           }
 
                           return (
-                            <div key={`order-5stage-${step.key}-${index}`} className="flex items-start gap-4">
+                            <div key={`order-6stage-${step.key}-${index}`} className="flex items-start gap-4">
                               <div className={cn(
                                 "w-8 h-8 rounded-full flex items-center justify-center z-10 shrink-0 transition-all duration-300",
                                 stepColor,
-                                step.isActive && "ring-4 ring-orange-100 dark:ring-orange-950/50 scale-110"
+                                step.isActive && !step.isCompleted && "ring-4 ring-orange-100 dark:ring-orange-950/50 scale-110"
                               )}>
-                                <step.icon className={cn("w-4 h-4", step.isActive && (step.key === "in_transit" || step.key === "seller_accepts") && "animate-pulse")} />
+                                <step.icon className="w-4 h-4" />
                               </div>
                               <div className="flex flex-col min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className={cn(
                                     "text-xs font-bold transition-colors",
-                                    step.isCompleted ? "text-slate-900 dark:text-white" : "text-slate-400 dark:text-slate-500"
+                                    step.isCompleted ? "text-slate-900 dark:text-white" : (step.isActive ? "text-orange-700 dark:text-orange-300" : "text-slate-400 dark:text-slate-500")
                                   )}>
                                     {step.label}
                                   </span>
                                   <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                                     {step.actor}
                                   </span>
-                                  {step.isActive && (
+                                  {step.isActive && !step.isCompleted && (
                                     <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400 flex items-center gap-1">
-                                      ● Active Stage
+                                      ● Next / Active Stage
                                     </span>
                                   )}
                                 </div>
@@ -2613,7 +2919,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             <span className="text-[10px] font-black uppercase tracking-widest text-blue-600">
                               Arrival Countdown
                             </span>
-                            <span className="text-xs font-mono font-black text-blue-600 animate-pulse">
+                            <span className="text-xs font-mono font-black text-blue-600 tabular-nums">
                               {remainingTime}
                             </span>
                           </div>
@@ -2768,7 +3074,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             disabled={true}
                             className="w-full py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed border border-slate-200/50 dark:border-slate-800"
                           >
-                            <Clock className="w-4 h-4 text-amber-500 animate-spin" />
+                            <Clock className="w-4 h-4 text-amber-500" />
                             Awaiting Logistics Partner Acceptance...
                           </button>
                         </div>
@@ -2792,7 +3098,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                               )}
                             </div>
                             <p className="text-[11px] text-indigo-700 dark:text-indigo-300 leading-relaxed font-medium">
-                              The dispatch rider has been assigned and is heading to the merchant's location to collect your package.
+                              The dispatch rider has accepted the job and is heading to the merchant&apos;s location to verify the Seller Handover PIN and collect your package.
                             </p>
                           </div>
                           <button
@@ -2800,7 +3106,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             className="w-full py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
                           >
                             <Clock className="w-4 h-4 text-slate-400" />
-                            Awaiting Courier Pickup from Merchant...
+                            Awaiting Courier Pickup &amp; Handover PIN at Merchant...
                           </button>
                         </div>
                       ) : effectiveStatus === "transit" ? (
@@ -2808,9 +3114,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           <div className="p-4 bg-purple-50 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-900/40 rounded-2xl space-y-2">
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <Truck className="w-4 h-4 text-purple-600 animate-pulse" />
+                                <Truck className="w-4 h-4 text-purple-600" />
                                 <span className="text-xs font-bold text-purple-900 dark:text-purple-200">
-                                  Package On Transit
+                                  Package Picked Up &amp; In Transit
                                 </span>
                               </div>
                               <span className="text-[10px] font-bold px-2.5 py-0.5 bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 rounded-full">
@@ -2819,8 +3125,8 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             </div>
                             <p className="text-[11px] text-purple-700 dark:text-purple-300 leading-relaxed font-medium">
                               {order.logisticsName 
-                                ? `${order.logisticsName} has accepted the dispatch from the merchant and is on transit with your package.`
-                                : "Logistics courier has accepted the delivery dispatch and is on transit with your package."}
+                                ? `${order.logisticsName} verified pickup from the merchant and is now in transit with your package.`
+                                : "Logistics courier verified pickup from the merchant and is now in transit with your package."}
                             </p>
                             {order.logisticsPhone && (
                               <div className="pt-2 border-t border-purple-200/50 dark:border-purple-900/30 flex items-center justify-between text-xs">
@@ -2838,7 +3144,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             disabled={true}
                             className="w-full py-3.5 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed border border-purple-200 dark:border-purple-800/60"
                           >
-                            <Truck className="w-4 h-4 text-purple-500 animate-pulse" />
+                            <Truck className="w-4 h-4 text-purple-500" />
                             Package On Transit to Your Campus Destination...
                           </button>
                         </div>
@@ -2847,7 +3153,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           <div className="p-5 bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-950/30 dark:to-amber-950/30 border-2 border-orange-300 dark:border-orange-800/80 rounded-2xl space-y-3">
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <MapPin className="w-5 h-5 text-orange-600 animate-bounce" />
+                                <MapPin className="w-5 h-5 text-orange-600" />
                                 <span className="text-xs font-black text-orange-900 dark:text-orange-200 uppercase tracking-wide">
                                   Rider Arrived at Your Location!
                                 </span>
@@ -2886,8 +3192,8 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                               disabled={true}
                               className="w-full py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed border border-slate-200/50 dark:border-slate-800"
                             >
-                              <Clock className="w-4 h-4 text-orange-500 animate-spin" />
-                              Awaiting Courier to Verify Handover PIN...
+                              <Clock className="w-4 h-4 text-orange-500" />
+                              Awaiting Courier to Verify Delivery PIN...
                             </button>
                           </div>
                         </div>

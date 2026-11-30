@@ -91,7 +91,10 @@ import {
   Copy,
   Mail,
   AtSign,
-  FileText
+  FileText,
+  Search,
+  ArrowUpDown,
+  Calendar
 } from "lucide-react";
 import { 
   BarChart, 
@@ -227,11 +230,108 @@ export default function SellerDashboard({
   const [restoringProduct, setRestoringProduct] = React.useState<string | null>(null);
   const [showCompleteProfile, setShowCompleteProfile] = React.useState(false);
   const [productActiveType, setProductActiveType] = React.useState<"all" | "good" | "service" | "drafts" | "event">("all");
+  const [sellerOrderFilter, setSellerOrderFilter] = React.useState<"all" | "action_needed" | "in_delivery" | "completed" | "cancelled">("all");
+  const [sellerOrderSearch, setSellerOrderSearch] = React.useState("");
+  const [sellerOrderSort, setSellerOrderSort] = React.useState<"action_first" | "newest" | "oldest">("action_first");
   const [draftToDelete, setDraftToDelete] = React.useState<string | null>(null);
   const [draftDeleteLoading, setDraftDeleteLoading] = React.useState(false);
   const [draftSavedBanner, setDraftSavedBanner] = React.useState<string | null>(null);
 
   const isDraftProduct = React.useCallback((p: any) => p?.isDraft === true || p?.status === "draft", []);
+
+  const getSellerOrderCategory = React.useCallback((o: Order) => {
+    const raw = (o.status || "").trim().toLowerCase();
+    if (raw === "completed" || raw === "acquired" || (o.deliveryStatus || "").toLowerCase() === "completed") {
+      return "completed" as const;
+    }
+    if (raw === "cancelled" || raw === "rejected") {
+      return "cancelled" as const;
+    }
+    const isPendingSeller = raw === "pending" || raw === "pending seller acceptance";
+    const isDeclinedLogistics = o.logisticsOfferStatus === "declined" || raw === "declined_by_logistics";
+    const isDelivery = (o.deliveryType || "").toLowerCase() === "delivery";
+    const hasCourier = Boolean(o.logisticsId || o.logisticsName || o.kwikRiderId || o.logisticsOfferStatus === "pending" || o.logisticsOfferStatus === "accepted");
+    const needsCourierBooking = !o.isOneDollar && isDelivery && !isPendingSeller && (!hasCourier || isDeclinedLogistics);
+    const needsDisputeAction = o.disputeStatus === "active";
+    if (isPendingSeller || isDeclinedLogistics || needsCourierBooking || needsDisputeAction) {
+      return "action_needed" as const;
+    }
+    return "in_delivery" as const;
+  }, []);
+
+  const sellerOrderCounts = React.useMemo(() => {
+    let actionNeeded = 0;
+    let inDelivery = 0;
+    let completed = 0;
+    let cancelled = 0;
+    for (const o of orders) {
+      const cat = getSellerOrderCategory(o);
+      if (cat === "completed") completed++;
+      else if (cat === "cancelled") cancelled++;
+      else if (cat === "action_needed") actionNeeded++;
+      else inDelivery++;
+    }
+    return {
+      all: orders.length,
+      actionNeeded,
+      inDelivery,
+      completed,
+      cancelled,
+    };
+  }, [orders, getSellerOrderCategory]);
+
+  const arrangedSellerOrders = React.useMemo(() => {
+    const q = sellerOrderSearch.trim().toLowerCase();
+    const filtered = orders.filter((o) => {
+      const cat = getSellerOrderCategory(o);
+      if (sellerOrderFilter === "action_needed" && cat !== "action_needed") return false;
+      if (sellerOrderFilter === "in_delivery" && cat !== "in_delivery") return false;
+      if (sellerOrderFilter === "completed" && cat !== "completed") return false;
+      if (sellerOrderFilter === "cancelled" && cat !== "cancelled") return false;
+
+      if (q) {
+        const ref = ((o as any).uniqueOrderId || o.id || "").toLowerCase();
+        const haystack = [
+          ref,
+          ref.slice(-6),
+          o.productName || "",
+          o.buyerName || "",
+          o.buyerEmail || "",
+          o.logisticsName || "",
+          o.deliveryAddress || "",
+        ].join(" ").toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (highlightedOrderId) {
+        const target = highlightedOrderId.trim().toLowerCase();
+        const aMatch = a.id?.toLowerCase() === target || (a as any).uniqueOrderId?.toLowerCase() === target;
+        const bMatch = b.id?.toLowerCase() === target || (b as any).uniqueOrderId?.toLowerCase() === target;
+        if (aMatch && !bMatch) return -1;
+        if (!aMatch && bMatch) return 1;
+      }
+      const timeA = new Date(a.createdAt || 0).getTime() || 0;
+      const timeB = new Date(b.createdAt || 0).getTime() || 0;
+      if (sellerOrderSort === "oldest") return timeA - timeB;
+      if (sellerOrderSort === "newest") return timeB - timeA;
+
+      const priority: Record<string, number> = {
+        action_needed: 3,
+        in_delivery: 2,
+        completed: 1,
+        cancelled: 0,
+      };
+      const pa = priority[getSellerOrderCategory(a)] ?? 0;
+      const pb = priority[getSellerOrderCategory(b)] ?? 0;
+      if (pa !== pb) return pb - pa;
+      return timeB - timeA;
+    });
+    return sorted;
+  }, [orders, sellerOrderFilter, sellerOrderSearch, sellerOrderSort, highlightedOrderId, getSellerOrderCategory]);
 
   // Inert stubs for deactivated offline receipt modal
   const setShowOfflineReceiptGenerator = (val: boolean) => {};
@@ -1739,39 +1839,133 @@ export default function SellerDashboard({
             exit={{ opacity: 0, y: -10 }}
             className="space-y-4"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white">Order Management</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">View real-time customer purchases and track order deliveries.</p>
+                <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Order Management</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">Accept purchases, assign campus couriers, and track handover PINs.</p>
               </div>
+              {orders.length > 0 && (
+                <div className="px-3.5 py-2 bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-xl flex items-center gap-2 self-start sm:self-auto">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Showing</span>
+                  <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">{arrangedSellerOrders.length} / {orders.length}</span>
+                </div>
+              )}
             </div>
+
+            {orders.length > 0 && (
+              <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl p-3.5 space-y-3">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={sellerOrderSearch}
+                      onChange={(e) => setSellerOrderSearch(e.target.value)}
+                      placeholder="Search by order ref (#ABC123), product, buyer, courier, or address..."
+                      className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
+                    />
+                    {sellerOrderSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setSellerOrderSearch("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
+                        aria-label="Clear seller order search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
+                    <select
+                      value={sellerOrderSort}
+                      onChange={(e) => setSellerOrderSort(e.target.value as any)}
+                      className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                    >
+                      <option value="action_first">Action Needed First</option>
+                      <option value="newest">Newest Orders First</option>
+                      <option value="oldest">Oldest Orders First</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 overflow-x-auto pt-2.5 scrollbar-none border-t border-slate-100 dark:border-zinc-800">
+                  {([
+                    { id: "all", label: "All Orders", count: sellerOrderCounts.all },
+                    { id: "action_needed", label: "Action Needed", count: sellerOrderCounts.actionNeeded },
+                    { id: "in_delivery", label: "In Delivery / Transit", count: sellerOrderCounts.inDelivery },
+                    { id: "completed", label: "Completed", count: sellerOrderCounts.completed },
+                    { id: "cancelled", label: "Cancelled", count: sellerOrderCounts.cancelled },
+                  ] as const).map((tab) => {
+                    const isSelected = sellerOrderFilter === tab.id;
+                    return (
+                      <button
+                        key={`seller-order-tab-${tab.id}`}
+                        type="button"
+                        onClick={() => setSellerOrderFilter(tab.id)}
+                        className={cn(
+                          "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border flex items-center gap-1.5 tabular-nums",
+                          isSelected
+                            ? tab.id === "action_needed"
+                              ? "bg-amber-600 text-white border-amber-600"
+                              : "bg-orange-600 text-white border-orange-600"
+                            : "bg-slate-50 dark:bg-zinc-800/70 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                        )}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={cn(
+                            "px-1.5 py-0.5 rounded text-[10px] font-black",
+                            isSelected
+                              ? "bg-white/20 text-white"
+                              : tab.id === "action_needed" && tab.count > 0
+                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                                : "bg-slate-200/80 text-slate-700 dark:bg-zinc-700 dark:text-zinc-300"
+                          )}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {orders.length === 0 ? (
-              <div className="py-20 text-center bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 transition-colors">
-                <ShoppingBag className="w-16 h-16 text-slate-200 dark:text-slate-800 mx-auto mb-4" />
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white">No orders yet</h3>
+              <div className="py-20 text-center bg-white dark:bg-zinc-900 rounded-2xl border border-dashed border-slate-200 dark:border-zinc-800 transition-colors">
+                <ShoppingBag className="w-14 h-14 text-slate-300 dark:text-zinc-700 mx-auto mb-3" />
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">No orders yet</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">Customer orders for your store items will appear here.</p>
+              </div>
+            ) : arrangedSellerOrders.length === 0 ? (
+              <div className="py-12 text-center bg-white dark:bg-zinc-900 rounded-2xl border border-dashed border-slate-200 dark:border-zinc-800 space-y-3">
+                <p className="text-sm font-bold text-slate-900 dark:text-zinc-100">No orders match your filter</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSellerOrderFilter("all");
+                    setSellerOrderSearch("");
+                  }}
+                  className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold cursor-pointer border-none"
+                >
+                  Reset Filters
+                </button>
               </div>
             ) : (
-              [...orders]
-                .sort((a, b) => {
-                  if (!highlightedOrderId) return 0;
-                  const target = highlightedOrderId.trim().toLowerCase();
-                  const aMatch = a.id?.toLowerCase() === target || (a as any).uniqueOrderId?.toLowerCase() === target;
-                  const bMatch = b.id?.toLowerCase() === target || (b as any).uniqueOrderId?.toLowerCase() === target;
-                  if (aMatch && !bMatch) return -1;
-                  if (!aMatch && bMatch) return 1;
-                  return 0;
-                })
-                .map((order, oIdx) => (
-                  <OrderRow 
-                    key={`full-${order.id || oIdx}-${oIdx}`} 
-                    order={order} 
-                    product={products.find((p) => p.id === order.productId)}
-                    onUpdate={(id, status) => updateOrderStatus(id, status, order)} 
-                    full 
-                    currentTime={currentTime}
-                    currentUser={currentUser}
-                  />
-                ))
+              arrangedSellerOrders.map((order, oIdx) => (
+                <OrderRow 
+                  key={`full-${order.id || oIdx}-${oIdx}`} 
+                  order={order} 
+                  product={products.find((p) => p.id === order.productId)}
+                  onUpdate={(id, status) => updateOrderStatus(id, status, order)} 
+                  full 
+                  currentTime={currentTime}
+                  currentUser={currentUser}
+                />
+              ))
             )}
           </motion.div>
         )}
@@ -3023,6 +3217,15 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-mono font-black px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 tabular-nums">
+                #{((order as any).uniqueOrderId || order.id || "ORD").slice(-6).toUpperCase()}
+              </span>
+              {order.createdAt && (
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 inline-flex items-center gap-1 tabular-nums">
+                  <Calendar className="w-3 h-3" />
+                  {new Date(order.createdAt).toLocaleDateString()}
+                </span>
+              )}
               <p className="text-sm font-bold text-slate-900 dark:text-white break-words">{order.productName}</p>
               {order.isOneDollar && (
                 <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#ff6b00] text-white tabular-nums">
@@ -3049,19 +3252,19 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
               )}
               {effectiveStatus === "transit" && (
                 <span className="flex items-center gap-1 text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50 px-2.5 py-0.5 rounded-full font-bold">
-                  <Truck className="w-3 h-3 text-indigo-600 animate-pulse" />
+                  <Truck className="w-3 h-3 text-indigo-600" />
                   In Transit with {assignedCourierName || "Courier"}
                 </span>
               )}
               {effectiveStatus === "out_for_delivery" && (
                 <span className="flex items-center gap-1 text-[10px] bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-200/60 dark:border-orange-800/50 px-2.5 py-0.5 rounded-full font-bold">
-                  <MapPin className="w-3 h-3 text-orange-600 animate-bounce" />
+                  <MapPin className="w-3 h-3 text-orange-600" />
                   Out For Delivery (Courier en route)
                 </span>
               )}
               {effectiveStatus === "delivered" && (
                 <span className="flex items-center gap-1 text-[10px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/80 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-full font-bold">
-                  <CheckCircle className="w-3 h-3 text-emerald-600 animate-pulse" />
+                  <CheckCircle className="w-3 h-3 text-emerald-600" />
                   Product Handed Over • Courier Verified
                 </span>
               )}
@@ -3153,7 +3356,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
               <div className="mt-4 p-4 bg-indigo-50/40 dark:bg-indigo-950/20 rounded-2xl border border-indigo-100/30 dark:border-indigo-900/40 space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-indigo-500 animate-pulse" />
+                    <Zap className="w-3.5 h-3.5 text-indigo-500" />
                     <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400">CheapDataHub Topup Engine</span>
                   </div>
                   {order.topUpStatus === "success" ? (
@@ -3165,7 +3368,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                       Failed
                     </span>
                   ) : order.topUpStatus === "processing" ? (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/30 text-amber-600 px-2.5 py-1 rounded-full animate-pulse font-mono">
+                    <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/30 text-amber-600 px-2.5 py-1 rounded-full font-mono">
                       Processing...
                     </span>
                   ) : (
@@ -3282,7 +3485,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {order.logisticsOfferStatus === "pending" ? (
-                      <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 px-2.5 py-1 rounded-full animate-pulse flex items-center gap-1">
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 px-2.5 py-1 rounded-full flex items-center gap-1">
                         <Loader2 className="w-3 h-3 animate-spin" /> Offer Sent (Awaiting Acceptance)
                       </span>
                     ) : isLogisticsDeclined ? (
@@ -3294,7 +3497,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                         <CheckCircle className="w-3 h-3" /> Logistics Confirmed
                       </span>
                     ) : order.kwikRiderId ? (
-                      <span className="text-[9px] font-black uppercase tracking-wider bg-orange-100 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 px-2.5 py-1 rounded-full animate-pulse">
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-orange-100 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 px-2.5 py-1 rounded-full">
                         In Transit / Dispatched
                       </span>
                     ) : (
@@ -3477,11 +3680,11 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                           <div className="flex flex-col items-center gap-1">
                             <div className={cn(
                               "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black transition-all",
-                              (effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver || order.productHandedOver)
+                              (effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver || order.productHandedOver || order.sellerHandoverVerified)
                                 ? "bg-emerald-500 text-white shadow-xs"
-                                : "bg-orange-500 text-white animate-pulse shadow-sm"
+                                : "bg-orange-500 text-white shadow-sm"
                             )}>
-                              {(effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver || order.productHandedOver) ? (
+                              {(effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver || order.productHandedOver || order.sellerHandoverVerified) ? (
                                 <Check className="w-3.5 h-3.5" />
                               ) : (
                                 "1"
@@ -3497,7 +3700,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               (effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver)
                                 ? "bg-emerald-500 text-white shadow-xs"
                                 : (effectiveStatus === "transit" || order.productHandedOver || order.sellerHandoverVerified)
-                                  ? "bg-indigo-500 text-white animate-pulse shadow-sm"
+                                  ? "bg-indigo-500 text-white shadow-sm"
                                   : "bg-slate-200 dark:bg-slate-800 text-slate-400"
                             )}>
                               {(effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver) ? (
@@ -3516,7 +3719,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               (effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver)
                                 ? "bg-emerald-500 text-white shadow-xs"
                                 : effectiveStatus === "out_for_delivery"
-                                  ? "bg-orange-500 text-white animate-pulse shadow-sm"
+                                  ? "bg-orange-500 text-white shadow-sm"
                                   : "bg-slate-200 dark:bg-slate-800 text-slate-400"
                             )}>
                               {(effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver) ? (
@@ -3535,7 +3738,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               effectiveStatus === "completed"
                                 ? "bg-emerald-600 text-white shadow-xs"
                                 : (effectiveStatus === "delivered" || order.courierHandedOver)
-                                  ? "bg-emerald-500 text-white animate-pulse shadow-sm"
+                                  ? "bg-emerald-500 text-white shadow-sm"
                                   : "bg-slate-200 dark:bg-slate-800 text-slate-400"
                             )}>
                               {(effectiveStatus === "completed" || effectiveStatus === "delivered" || order.courierHandedOver) ? (
@@ -3570,7 +3773,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                         "p-2.5 rounded-xl border text-[11px] leading-relaxed font-medium",
                         (effectiveStatus === "completed")
                           ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
-                          : (effectiveStatus === "delivered" || order.courierHandedOver || order.productHandedOver)
+                          : (effectiveStatus === "delivered" || order.courierHandedOver)
                             ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 shadow-xs"
                             : effectiveStatus === "out_for_delivery"
                               ? "bg-orange-50 dark:bg-orange-950/30 border-orange-200 dark:border-orange-800 text-orange-900 dark:text-orange-200"
@@ -3583,19 +3786,19 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                             <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             Delivery Complete: Buyer confirmed delivery receipt and escrow payout has been disbursed to your balance.
                           </p>
-                        ) : (effectiveStatus === "delivered" || order.courierHandedOver || order.productHandedOver) ? (
+                        ) : (effectiveStatus === "delivered" || order.courierHandedOver) ? (
                           <p className="flex items-center gap-1.5 font-bold">
-                            <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0 animate-pulse" />
+                            <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             Product Handed Over: Courier confirmed physical handover to the buyer. Status updated! Awaiting buyer receipt confirmation.
                           </p>
                         ) : effectiveStatus === "out_for_delivery" ? (
                           <p className="flex items-center gap-1.5 font-bold">
-                            <MapPin className="w-3.5 h-3.5 text-orange-600 shrink-0 animate-bounce" />
+                            <MapPin className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                             Out for Delivery: Courier has arrived at the buyer's doorstep. Courier will verify the delivery PIN upon physical handover.
                           </p>
                         ) : effectiveStatus === "transit" ? (
                           <p className="flex items-center gap-1.5 font-bold">
-                            <Truck className="w-3.5 h-3.5 text-indigo-600 shrink-0 animate-pulse" />
+                            <Truck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                             In Transit: Courier collected the package from you and is on the move across campus to the buyer.
                           </p>
                         ) : order.logisticsOfferStatus === "pending" ? (
@@ -3642,7 +3845,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                       }}
                       className="w-full py-2.5 px-4 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer active:scale-95"
                     >
-                      <Navigation className="w-4 h-4 animate-pulse" />
+                      <Navigation className="w-4 h-4" />
                       Book Campus Logistics Partner
                     </button>
                   </div>
@@ -3667,7 +3870,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           )}
           {order.disputeStatus === "active" ? (
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-lg text-red-600 bg-red-50 dark:bg-red-900/20 flex items-center gap-2 animate-pulse">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-lg text-red-600 bg-red-50 dark:bg-red-900/20 flex items-center gap-2">
                 <AlertCircle className="w-3 h-3" /> Under Dispute
               </span>
               <button 
@@ -3769,7 +3972,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                     return (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 rounded-xl font-bold text-xs border border-blue-200/80 dark:border-blue-800/60 flex items-center gap-2 shadow-xs select-none">
-                          <Truck className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
+                          <Truck className="w-3.5 h-3.5 text-blue-600" />
                           Courier Assigned ({assignedCourierName || "Courier"}) • Awaiting Courier Pickup
                         </span>
                         {!isCourierHandedOver && (
@@ -3830,7 +4033,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                             setShowCampusLogisticsModal(true);
                             setDeliveryTab("registered");
                           }}
-                          className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 animate-pulse"
+                          className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
                         >
                           <Navigation className="w-3.5 h-3.5" />
                           Choose Another Logistics
@@ -3850,7 +4053,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                       }}
                       className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
                     >
-                      <Truck className="w-3.5 h-3.5 animate-pulse" />
+                      <Truck className="w-3.5 h-3.5" />
                       Assign Logistics / Courier
                     </button>
                   );
@@ -3860,7 +4063,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           ) : effectiveStatus === "delivered" ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 flex items-center gap-2 shadow-xs">
-                <CheckCircle className="w-4 h-4 text-emerald-600 animate-pulse" />
+                <CheckCircle className="w-4 h-4 text-emerald-600" />
                 Product Handed Over • Awaiting Buyer Confirmation
               </span>
             </div>
@@ -3874,14 +4077,14 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           ) : effectiveStatus === "out_for_delivery" ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-orange-600 dark:text-orange-400 flex items-center gap-1.5 bg-orange-50 dark:bg-orange-950/20 px-3 py-1.5 rounded-xl border border-orange-200 dark:border-orange-800 shadow-xs">
-                <MapPin className="w-3.5 h-3.5 animate-bounce" />
+                <MapPin className="w-3.5 h-3.5" />
                 Out for Delivery • Courier en route to Buyer
               </span>
             </div>
           ) : effectiveStatus === "transit" ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/20 px-3 py-1.5 rounded-xl border border-indigo-100/30 dark:border-indigo-900/40 shadow-xs">
-                <Truck className="w-3.5 h-3.5 animate-pulse" />
+                <Truck className="w-3.5 h-3.5" />
                 In Transit ({order.logisticsName || "Courier Dispatch"})
               </span>
             </div>
@@ -3894,7 +4097,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
             </div>
           ) : order.status === "awaiting_payment" ? (
             <div className="flex items-center gap-2">
-              <span className="text-xs font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-3 py-1.5 rounded-xl border border-amber-100/30 dark:border-amber-600/35 flex items-center gap-1.5 animate-pulse">
+              <span className="text-xs font-black uppercase tracking-wider text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 px-3 py-1.5 rounded-xl border border-amber-100/30 dark:border-amber-600/35 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-amber-500" />
                 Awaiting Buyer Payment
               </span>
@@ -3961,7 +4164,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
             <div className="flex items-start justify-between mb-6 pb-4 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 bg-orange-50 dark:bg-orange-950/20 text-orange-600 rounded-2xl flex items-center justify-center">
-                  <Navigation className="w-6 h-6 animate-pulse" />
+                  <Navigation className="w-6 h-6" />
                 </div>
                 <div className="text-left animate-in fade-in">
                   <h3 className="text-lg font-black text-slate-900 dark:text-white uppercase tracking-wider">Logistics & Delivery</h3>
