@@ -1349,6 +1349,7 @@ export default function SellerDashboard({
                         <OrderRow 
                           key={`recent-${order.id || oIdx}-${oIdx}`} 
                           order={order} 
+                          product={products.find((p) => p.id === order.productId)}
                           onUpdate={(id, status) => updateOrderStatus(id, status, order)} 
                           currentTime={currentTime}
                           currentUser={currentUser}
@@ -1764,6 +1765,7 @@ export default function SellerDashboard({
                   <OrderRow 
                     key={`full-${order.id || oIdx}-${oIdx}`} 
                     order={order} 
+                    product={products.find((p) => p.id === order.productId)}
                     onUpdate={(id, status) => updateOrderStatus(id, status, order)} 
                     full 
                     currentTime={currentTime}
@@ -2395,7 +2397,7 @@ function EmptyState({ icon: Icon, message }: any) {
   );
 }
 
-function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
+function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: any) {
   const [showProofUpload, setShowProofUpload] = React.useState(false);
   const [proofUrl, setProofUrl] = React.useState("");
   const [uploadingProof, setUploadingProof] = React.useState(false);
@@ -2421,9 +2423,21 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
 
   // Campus Local Logistics States
   const [showCampusLogisticsModal, setShowCampusLogisticsModal] = React.useState(false);
-  const [sellerDeliveryDayInput, setSellerDeliveryDayInput] = React.useState(() =>
-    formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)")
-  );
+  const resolvedDeliveryTime = order.deliveryTime ?? product?.deliveryTime;
+  const resolvedDeliveryTimeUnit = order.deliveryTimeUnit ?? product?.deliveryTimeUnit;
+  const listingDeliverySchedule = React.useMemo(() => {
+    if (resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null && Number(resolvedDeliveryTime) > 0) {
+      return formatSellerDeliverySchedule(
+        {
+          deliveryTime: resolvedDeliveryTime,
+          deliveryTimeUnit: resolvedDeliveryTimeUnit || "days",
+          createdAt: order.createdAt,
+        },
+        "Within 1 Day (Set by Seller)"
+      );
+    }
+    return formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)");
+  }, [resolvedDeliveryTime, resolvedDeliveryTimeUnit, order]);
   const [logisticsPartners, setLogisticsPartners] = React.useState<any[]>([]);
   const [loadingLogistics, setLoadingLogistics] = React.useState(false);
   const [isHiring, setIsHiring] = React.useState(false);
@@ -2472,10 +2486,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
     setIsHiring(true);
     try {
       const nowIso = new Date().toISOString();
-      const logisticsTimeline = (
-        sellerDeliveryDayInput.trim() ||
-        formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)")
-      ).slice(0, 200);
+      const logisticsTimeline = listingDeliverySchedule.slice(0, 200);
       const pickupAddr = (
         formatProductPickupAddress(order, currentUser) ||
         order.sellerAddress ||
@@ -2530,6 +2541,8 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
           deliveryPrice: logisticsPrice,
           itemSubtotal: itemSubtotal,
           totalPrice: newTotalPrice,
+          ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
+          ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
           logisticsEstimatedDeliveryTimeline: logisticsTimeline,
           logisticsTimeline: logisticsTimeline,
           kwikRiderId: `CAMPUS-${partnerCompanyName.toUpperCase().replace(/\s+/g, "-")}`,
@@ -2565,8 +2578,8 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
         logisticsPhone: partnerPhone,
         deliveryPrice: logisticsPrice,
         estimatedDeliveryTimeline: logisticsTimeline,
-        ...(order.deliveryTime !== undefined && order.deliveryTime !== null ? { deliveryTime: order.deliveryTime } : {}),
-        ...(order.deliveryTimeUnit ? { deliveryTimeUnit: order.deliveryTimeUnit } : {}),
+        ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
+        ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
         ...(existingDeliveryPin ? { deliveryOtp: String(existingDeliveryPin), deliveryPin: String(existingDeliveryPin) } : {}),
         ...(existingSellerPin ? { sellerHandoverPin: String(existingSellerPin), sellerHandoverOtp: String(existingSellerPin) } : {}),
         createdAt: nowIso,
@@ -2666,7 +2679,6 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
   React.useEffect(() => {
     if (showCampusLogisticsModal) {
       setLogisticsModalError(null);
-      setSellerDeliveryDayInput(formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)"));
       fetchCampusLogisticsPartners();
     }
   }, [showCampusLogisticsModal]);
@@ -2824,10 +2836,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
       const cleanBuyerPhone = String(sanitizeContactPhone(order.buyerPhone) || "").trim().slice(0, 60);
       const cleanBuyerAddress = String(order.deliveryAddress || "Outsourced Deliveries").trim().slice(0, 1000) || "Outsourced Deliveries";
 
-      const logisticsTimeline = (
-        sellerDeliveryDayInput.trim() ||
-        formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)")
-      ).slice(0, 200);
+      const logisticsTimeline = listingDeliverySchedule.slice(0, 200);
       const feeNum = Math.max(0, Number(outsourceDeliveryFee) || 0);
       const existingTotal = Number(order.totalPrice);
       const existingFee = Number(order.deliveryFee || 0);
@@ -2854,6 +2863,8 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
           deliveryFee: feeNum,
           deliveryPrice: feeNum,
           logisticsDeliveryPrice: feeNum,
+          ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
+          ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
           logisticsEstimatedDeliveryTimeline: logisticsTimeline,
           logisticsTimeline: logisticsTimeline,
           itemSubtotal: itemSubtotal,
@@ -3031,16 +3042,9 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                 </span>
               )}
               {effectiveStatus === "logistics_booked" && (
-                <span className={cn(
-                  "flex items-center gap-1 text-[10px] border px-2.5 py-0.5 rounded-full font-bold",
-                  order.logisticsOfferStatus === "accepted"
-                    ? "bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200/60 dark:border-blue-800/50"
-                    : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/70 dark:border-amber-800/60"
-                )}>
-                  <Truck className={cn("w-3 h-3", order.logisticsOfferStatus === "accepted" ? "text-blue-600" : "text-amber-600")} />
-                  {order.logisticsOfferStatus === "accepted"
-                    ? `Awaiting ${assignedCourierName || "Courier"} Pickup (Accepted)`
-                    : `Awaiting Delivery Service: ${assignedCourierName || "Logistics"}`}
+                <span className="flex items-center gap-1 text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/50 px-2.5 py-0.5 rounded-full font-bold">
+                  <Truck className="w-3 h-3 text-blue-600" />
+                  Courier Assigned: {assignedCourierName || "Logistics"}
                 </span>
               )}
               {effectiveStatus === "transit" && (
@@ -3278,16 +3282,12 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {order.logisticsOfferStatus === "pending" ? (
-                      <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-full flex items-center gap-1">
-                        <Loader2 className="w-3 h-3 animate-spin" /> Awaiting {assignedCourierName || "Courier"}
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 px-2.5 py-1 rounded-full animate-pulse flex items-center gap-1">
+                        <Loader2 className="w-3 h-3 animate-spin" /> Offer Sent (Awaiting Acceptance)
                       </span>
                     ) : isLogisticsDeclined ? (
                       <span className="text-[9px] font-black uppercase tracking-wider bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 px-2.5 py-1 rounded-full flex items-center gap-1">
-                        Offer Declined (Choose Another)
-                      </span>
-                    ) : order.logisticsOfferStatus === "accepted" && !isCourierHandedOver ? (
-                      <span className="text-[9px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-full flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> Awaiting {assignedCourierName || "Courier"} Pickup
+                        ❌ Offer Declined (Choose Another)
                       </span>
                     ) : order.logisticsOfferStatus === "accepted" ? (
                       <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-full flex items-center gap-1">
@@ -3302,7 +3302,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                         Ready to Assign Courier
                       </span>
                     )}
-                    {hasHiredCourier && !isCourierHandedOver && order.logisticsOfferStatus !== "pending" && (
+                    {hasHiredCourier && !isCourierHandedOver && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -3319,36 +3319,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                   </div>
                 </div>
 
-                {order.logisticsOfferStatus === "pending" ? (
-                  <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-400">
-                    <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/60 rounded-xl text-amber-900 dark:text-amber-200 space-y-1.5">
-                      <p className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
-                        Awaiting Delivery Service: {assignedCourierName || "Courier"} (Pending Acceptance)
-                      </p>
-                      <p className="text-[10px] text-slate-600 dark:text-slate-300 leading-normal">
-                        You have hired <strong>{assignedCourierName || "this courier service"}</strong>. The order is awaiting their acceptance and pickup. If they are unresponsive or you prefer another partner, you can switch courier service right away.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setShowCampusLogisticsModal(true);
-                          setDeliveryTab("registered");
-                        }}
-                        className="mt-1.5 w-full py-2 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer border-none"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        Change Courier Service
-                      </button>
-                    </div>
-                    {order.deliveredWorkNotes && (
-                      <div className="p-2.5 bg-white/50 dark:bg-slate-900/50 rounded-xl border border-slate-100 dark:border-slate-800 text-[10px] text-slate-500 italic">
-                        {order.deliveredWorkNotes}
-                      </div>
-                    )}
-                  </div>
-                ) : (order.logisticsOfferStatus === "declined" || order.status === "declined_by_logistics") ? (
+                {isLogisticsDeclined ? (
                   <div className="space-y-2 text-[11px]">
                     <div className="p-3 bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-300 rounded-xl border border-red-200 dark:border-red-900/40 space-y-2">
                       <div className="flex items-center gap-1.5 font-bold text-red-600 dark:text-red-400">
@@ -3372,8 +3343,33 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                       </button>
                     </div>
                   </div>
-                ) : (order.logisticsOfferStatus === "accepted" || order.kwikRiderId || order.logisticsId || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed") ? (
+                ) : (order.logisticsOfferStatus === "pending" || order.logisticsOfferStatus === "accepted" || order.kwikRiderId || order.logisticsId || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed") ? (
                   <div className="space-y-2.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    {order.logisticsOfferStatus === "pending" && (
+                      <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/60 rounded-xl text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="space-y-0.5">
+                          <p className="font-bold flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
+                            Awaiting Response from {assignedCourierName || "Courier"}
+                          </p>
+                          <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-normal">
+                            Booking request sent. Need another partner? You can switch courier service anytime before handover.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShowCampusLogisticsModal(true);
+                            setDeliveryTab("registered");
+                          }}
+                          className="shrink-0 py-1.5 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-[11px] transition-all flex items-center justify-center gap-1.5 shadow-xs active:scale-95 cursor-pointer border-none"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Choose Another Partner
+                        </button>
+                      </div>
+                    )}
                     <div className="p-3.5 bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-3">
                       {/* Courier Details Header */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-slate-800/80 pb-2.5">
@@ -3383,9 +3379,9 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                           </div>
                           <div>
                             <p className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
-                              {order.logisticsName || (order.kwikRiderId?.startsWith("CAMPUS-") ? order.kwikRiderId.replace("CAMPUS-", "").replace(/-/g, " ") : "Courier Assigned")}
+                              {assignedCourierName || "Courier Assigned"}
                               <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                                ({formatSellerDeliverySchedule(order)})
+                                ({listingDeliverySchedule})
                               </span>
                             </p>
                             <p className="text-[10px] text-slate-500 dark:text-slate-400">
@@ -3602,10 +3598,15 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                             <Truck className="w-3.5 h-3.5 text-indigo-600 shrink-0 animate-pulse" />
                             In Transit: Courier collected the package from you and is on the move across campus to the buyer.
                           </p>
+                        ) : order.logisticsOfferStatus === "pending" ? (
+                          <p className="flex items-center gap-1.5 font-bold">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
+                            Awaiting Courier Acceptance: Offer sent to {assignedCourierName || "Courier"}. Once accepted, courier will arrive to collect the package.
+                          </p>
                         ) : (
                           <p className="flex items-center gap-1.5 font-bold">
                             <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            Awaiting Delivery Service: {assignedCourierName || "Courier"} accepted your booking and will arrive to collect the package from your location.
+                            Courier Assigned ({assignedCourierName || "Courier"}): Booking accepted. Courier will arrive to collect the package from your location.
                           </p>
                         )}
                       </div>
@@ -3769,7 +3770,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 rounded-xl font-bold text-xs border border-blue-200/80 dark:border-blue-800/60 flex items-center gap-2 shadow-xs select-none">
                           <Truck className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-                          Awaiting {assignedCourierName || "Courier"} Pickup
+                          Courier Assigned ({assignedCourierName || "Courier"}) • Awaiting Courier Pickup
                         </span>
                         {!isCourierHandedOver && (
                           <button
@@ -3793,13 +3794,15 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                   if (isPendingLogistics) {
                     return (
                       <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="px-3.5 py-2 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 rounded-xl font-bold text-xs flex items-center gap-1.5 border border-amber-200 dark:border-amber-800/60 select-none"
-                          title="Awaiting the selected logistics partner to accept your delivery request"
+                        <button 
+                          type="button"
+                          disabled
+                          className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-xl font-bold text-xs cursor-not-allowed flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 select-none opacity-80"
+                          title="Dispatch is inactive until the requested logistics partner accepts your delivery booking"
                         >
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
-                          Awaiting Delivery Service: {assignedCourierName || "Courier"}
-                        </span>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                          Awaiting Courier Acceptance
+                        </button>
                         <button 
                           type="button"
                           onClick={(e) => {
@@ -3974,65 +3977,22 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
               </button>
             </div>
 
-            {/* Seller-Set Delivery Day Selector */}
-            <div className="mb-5 p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 space-y-2.5 text-left">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  Delivery Day (Set by Seller)
-                </span>
-                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                  Fixed by you • Courier cannot change
-                </span>
+            {/* Product Listing Delivery Timeframe (Read-only, set when product was listed) */}
+            <div className="mb-5 p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between gap-3 flex-wrap text-left">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                    Delivery Timeframe (From Product Listing)
+                  </p>
+                  <p className="text-xs font-bold text-slate-800 dark:text-white">
+                    {listingDeliverySchedule}
+                  </p>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  "Today (Same Day)",
-                  "Tomorrow",
-                  formatSellerDeliverySchedule({ deliveryTime: order.deliveryTime, deliveryTimeUnit: order.deliveryTimeUnit, createdAt: order.createdAt }, "Within 1 Day (Set by Seller)"),
-                  "Within 2 Days",
-                  "Within 3 Days",
-                ]
-                  .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
-                  .map((preset) => (
-                    <button
-                      key={`seller-day-${preset}`}
-                      type="button"
-                      onClick={() => setSellerDeliveryDayInput(preset)}
-                      className={cn(
-                        "px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all border cursor-pointer",
-                        sellerDeliveryDayInput === preset
-                          ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                          : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-emerald-200 dark:border-emerald-800 hover:border-emerald-500"
-                      )}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={sellerDeliveryDayInput}
-                  onChange={(e) => setSellerDeliveryDayInput(e.target.value)}
-                  placeholder="Enter delivery day or date (e.g. Tomorrow by 4 PM)"
-                  className="flex-1 h-9 px-3 text-xs font-semibold bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-xl outline-none focus:border-emerald-500 text-slate-800 dark:text-white"
-                />
-                <input
-                  type="date"
-                  onChange={(e) => {
-                    if (!e.target.value) return;
-                    const picked = new Date(`${e.target.value}T00:00:00`);
-                    if (!Number.isNaN(picked.getTime())) {
-                      setSellerDeliveryDayInput(
-                        picked.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })
-                      );
-                    }
-                  }}
-                  title="Pick a specific delivery date"
-                  className="h-9 px-2.5 text-xs font-semibold bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-xl outline-none focus:border-emerald-500 text-slate-700 dark:text-slate-200 cursor-pointer"
-                />
-              </div>
+              <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                Set on product listing • Courier cannot change
+              </span>
             </div>
 
             {/* Delivery Option Tabs */}
@@ -4150,7 +4110,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300 flex items-center gap-1">
-                                  📅 <span className="text-slate-500 font-medium">Delivery Day:</span> {sellerDeliveryDayInput.trim() || formatSellerDeliverySchedule(order)} (Set by Seller)
+                                  📅 <span className="text-slate-500 font-medium">Delivery Day:</span> {listingDeliverySchedule} (Set on Listing)
                                 </span>
                               </div>
                               <div className="flex flex-wrap gap-1">
