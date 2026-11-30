@@ -14,9 +14,10 @@ import {
   List, 
   Package,
   AlertCircle,
-  KeyRound
+  KeyRound,
+  Send
 } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn, sanitizeContactPhone, formatSellerDeliverySchedule } from "../../lib/utils";
 import type { DeliveryJob, LogisticsCompany } from "./types";
 
 interface ActiveDeliveriesViewProps {
@@ -39,6 +40,7 @@ interface ActiveDeliveriesViewProps {
   setOtpModalJob?: (job: DeliveryJob) => void;
   setOtpInput: (val: string) => void;
   setOtpError: (val: string | null) => void;
+  onSharePhoneToSeller?: (job: DeliveryJob, phone: string) => Promise<boolean>;
   loading: boolean;
   formatJobTime: (timestamp?: string) => string;
 }
@@ -63,9 +65,83 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
   setOtpModalJob,
   setOtpInput,
   setOtpError,
+  onSharePhoneToSeller,
   loading,
   formatJobTime,
 }) => {
+  const [phoneDrafts, setPhoneDrafts] = React.useState<Record<string, string>>({});
+  const [openPhoneEditorJobId, setOpenPhoneEditorJobId] = React.useState<string | null>(null);
+  const [sendingPhoneJobId, setSendingPhoneJobId] = React.useState<string | null>(null);
+  const [phoneSentNoticeJobId, setPhoneSentNoticeJobId] = React.useState<string | null>(null);
+
+  const renderCourierPhoneShareBox = (job: DeliveryJob) => {
+    const sharedPhone = sanitizeContactPhone(job.logisticsPhone);
+    const isEditorOpen = openPhoneEditorJobId === job.id || !sharedPhone;
+    const draftVal = phoneDrafts[job.id] ?? (sharedPhone || companyProfile.phoneNumber || "");
+    const isSending = sendingPhoneJobId === job.id;
+    const justSent = phoneSentNoticeJobId === job.id;
+
+    return (
+      <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/40 space-y-1.5 text-[11px]">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-300 uppercase tracking-wider flex items-center gap-1">
+            <Phone className="w-3 h-3" />
+            {sharedPhone ? `Sent to Seller: ${sharedPhone}` : "Send Your Phone to Seller"}
+          </span>
+          {sharedPhone && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenPhoneEditorJobId(isEditorOpen ? null : job.id);
+                setPhoneDrafts(prev => ({ ...prev, [job.id]: prev[job.id] ?? (sharedPhone || companyProfile.phoneNumber || "") }));
+              }}
+              className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline bg-transparent border-none cursor-pointer p-0"
+            >
+              {isEditorOpen ? "Cancel" : "Update Number"}
+            </button>
+          )}
+        </div>
+
+        {justSent && (
+          <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+            Phone number sent to merchant successfully.
+          </p>
+        )}
+
+        {isEditorOpen && onSharePhoneToSeller && (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="tel"
+              placeholder="Enter courier phone..."
+              value={draftVal}
+              onChange={(e) => setPhoneDrafts(prev => ({ ...prev, [job.id]: e.target.value }))}
+              className="flex-1 min-w-0 h-8 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800 rounded-lg outline-none focus:border-emerald-500 text-slate-800 dark:text-zinc-100"
+            />
+            <button
+              type="button"
+              disabled={isSending || !draftVal.trim()}
+              onClick={async () => {
+                setSendingPhoneJobId(job.id);
+                const ok = await onSharePhoneToSeller(job, draftVal.trim());
+                setSendingPhoneJobId(null);
+                if (ok) {
+                  setOpenPhoneEditorJobId(null);
+                  setPhoneSentNoticeJobId(job.id);
+                  setTimeout(() => {
+                    setPhoneSentNoticeJobId(curr => (curr === job.id ? null : curr));
+                  }, 3500);
+                }
+              }}
+              className="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border-none disabled:opacity-50 shrink-0"
+            >
+              <Send className="w-3 h-3" />
+              {isSending ? "Sending" : "Send"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
   const renderJobActionBtn = (job: DeliveryJob) => {
     if (job.status === "accepted") {
       return (
@@ -337,12 +413,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                           <span className="text-[10px] font-bold text-slate-400 block">
                             Ref: #{job.orderId.slice(-6).toUpperCase()}
                           </span>
-                          {job.estimatedDeliveryTimeline && (
-                            <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
-                              <Clock className="w-2.5 h-2.5" />
-                              {job.estimatedDeliveryTimeline}
-                            </span>
-                          )}
+                          <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
+                            <Clock className="w-2.5 h-2.5" />
+                            {formatSellerDeliverySchedule(job)}
+                          </span>
                         </div>
                         <h5 className="text-xs font-black text-slate-800 dark:text-zinc-100 line-clamp-1">
                           {job.productName} (x{job.quantity || 1})
@@ -354,31 +428,32 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                     </div>
 
                     <div className="space-y-2 text-[11px]">
-                      <div className="p-2 rounded-xl bg-slate-50 dark:bg-zinc-800/60">
-                        <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase">
-                          <span>Pickup Merchant</span>
-                          {job.sellerPhone && (
-                            <a href={`tel:${job.sellerPhone}`} className="text-orange-600 hover:underline flex items-center gap-1">
-                              <Phone className="w-2.5 h-2.5" /> Call
-                            </a>
-                          )}
-                        </div>
-                        <p className="font-bold text-slate-700 dark:text-zinc-200 truncate">{job.sellerName}</p>
-                        <p className="text-slate-400 text-[10px] truncate">{job.sellerAddress}</p>
+                      <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 space-y-0.5">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">Pickup Merchant</p>
+                        <p className="font-bold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">{job.sellerName}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed break-words whitespace-normal">
+                          {job.pickupAddress || job.sellerAddress || "Merchant pickup address pending"}
+                        </p>
                       </div>
 
-                      <div className="p-2 rounded-xl bg-orange-50/40 dark:bg-orange-950/20 border border-orange-100/40 dark:border-orange-900/20">
-                        <div className="flex items-center justify-between text-[10px] font-bold text-orange-600 uppercase">
+                      <div className="p-2.5 rounded-xl bg-orange-50/40 dark:bg-orange-950/20 border border-orange-100/40 dark:border-orange-900/20 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] font-bold text-orange-600 uppercase">
                           <span>Buyer Destination</span>
-                          {job.buyerPhone && (
-                            <a href={`tel:${job.buyerPhone}`} className="text-orange-600 hover:underline flex items-center gap-1">
-                              <Phone className="w-2.5 h-2.5" /> Call
+                          {sanitizeContactPhone(job.buyerPhone) && (
+                            <a href={`tel:${sanitizeContactPhone(job.buyerPhone)}`} className="text-orange-600 hover:underline flex items-center gap-1">
+                              <Phone className="w-2.5 h-2.5" /> Call ({sanitizeContactPhone(job.buyerPhone)})
                             </a>
                           )}
                         </div>
-                        <p className="font-bold text-slate-700 dark:text-zinc-200 truncate">{job.buyerName}</p>
-                        <p className="text-slate-400 text-[10px] truncate">{job.buyerAddress}</p>
+                        <p className="font-bold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">
+                          {job.buyerName}{sanitizeContactPhone(job.buyerPhone) ? ` • ${sanitizeContactPhone(job.buyerPhone)}` : ""}
+                        </p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed break-words whitespace-normal">
+                          {job.buyerAddress || "Buyer delivery address pending"}
+                        </p>
                       </div>
+
+                      {renderCourierPhoneShareBox(job)}
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 dark:border-zinc-800">
@@ -427,12 +502,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                           <span className="text-[10px] font-bold text-slate-400 block">
                             Ref: #{job.orderId.slice(-6).toUpperCase()}
                           </span>
-                          {job.estimatedDeliveryTimeline && (
-                            <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
-                              <Clock className="w-2.5 h-2.5" />
-                              {job.estimatedDeliveryTimeline}
-                            </span>
-                          )}
+                          <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
+                            <Clock className="w-2.5 h-2.5" />
+                            {formatSellerDeliverySchedule(job)}
+                          </span>
                         </div>
                         <h5 className="text-xs font-black text-slate-800 dark:text-zinc-100 line-clamp-1">
                           {job.productName} (x{job.quantity || 1})
@@ -443,17 +516,31 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="p-2.5 rounded-xl bg-purple-50/40 dark:bg-purple-950/20 border border-purple-100/40 dark:border-purple-900/20 space-y-1 text-[11px]">
-                      <div className="flex items-center justify-between text-[10px] font-bold text-purple-600 uppercase">
-                        <span>Dropoff Destination</span>
-                        {job.buyerPhone && (
-                          <a href={`tel:${job.buyerPhone}`} className="text-purple-600 hover:underline flex items-center gap-1 font-bold">
-                            <Phone className="w-2.5 h-2.5" /> Call Buyer ({job.buyerPhone})
-                          </a>
-                        )}
+                    <div className="space-y-2 text-[11px]">
+                      <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 space-y-0.5">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">Pickup Origin</p>
+                        <p className="font-bold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">{job.sellerName}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed break-words whitespace-normal">
+                          {job.pickupAddress || job.sellerAddress}
+                        </p>
                       </div>
-                      <p className="font-bold text-slate-700 dark:text-zinc-200">{job.buyerName}</p>
-                      <p className="text-slate-500 text-[10px] leading-relaxed">{job.buyerAddress}</p>
+
+                      <div className="p-2.5 rounded-xl bg-purple-50/40 dark:bg-purple-950/20 border border-purple-100/40 dark:border-purple-900/20 space-y-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] font-bold text-purple-600 uppercase">
+                          <span>Dropoff Destination</span>
+                          {sanitizeContactPhone(job.buyerPhone) && (
+                            <a href={`tel:${sanitizeContactPhone(job.buyerPhone)}`} className="text-purple-600 hover:underline flex items-center gap-1 font-bold">
+                              <Phone className="w-2.5 h-2.5" /> Call Buyer ({sanitizeContactPhone(job.buyerPhone)})
+                            </a>
+                          )}
+                        </div>
+                        <p className="font-bold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">{job.buyerName}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed break-words whitespace-normal">
+                          {job.buyerAddress}
+                        </p>
+                      </div>
+
+                      {renderCourierPhoneShareBox(job)}
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 dark:border-zinc-800">
@@ -502,12 +589,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                           <span className="text-[10px] font-bold text-slate-400 block">
                             Ref: #{job.orderId.slice(-6).toUpperCase()}
                           </span>
-                          {job.estimatedDeliveryTimeline && (
-                            <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
-                              <Clock className="w-2.5 h-2.5" />
-                              {job.estimatedDeliveryTimeline}
-                            </span>
-                          )}
+                          <span className="inline-flex items-center gap-1 text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/60">
+                            <Clock className="w-2.5 h-2.5" />
+                            {formatSellerDeliverySchedule(job)}
+                          </span>
                         </div>
                         <h5 className="text-xs font-black text-slate-800 dark:text-zinc-100 line-clamp-1">
                           {job.productName} (x{job.quantity || 1})
@@ -518,17 +603,31 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="p-2.5 rounded-xl bg-orange-50/60 dark:bg-orange-950/30 border border-orange-200/50 dark:border-orange-900/30 space-y-1 text-[11px]">
-                      <div className="flex items-center justify-between text-[10px] font-bold text-orange-600 uppercase">
-                        <span>Buyer Location</span>
-                        {job.buyerPhone && (
-                          <a href={`tel:${job.buyerPhone}`} className="text-orange-600 hover:underline flex items-center gap-1 font-bold">
-                            <Phone className="w-2.5 h-2.5" /> Call Buyer ({job.buyerPhone})
-                          </a>
-                        )}
+                    <div className="space-y-2 text-[11px]">
+                      <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 space-y-0.5">
+                        <p className="text-[10px] font-bold text-slate-400 uppercase">Pickup Origin</p>
+                        <p className="font-bold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">{job.sellerName}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed break-words whitespace-normal">
+                          {job.pickupAddress || job.sellerAddress}
+                        </p>
                       </div>
-                      <p className="font-bold text-slate-800 dark:text-zinc-100">{job.buyerName}</p>
-                      <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed">{job.buyerAddress}</p>
+
+                      <div className="p-2.5 rounded-xl bg-orange-50/60 dark:bg-orange-950/30 border border-orange-200/50 dark:border-orange-900/30 space-y-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-[10px] font-bold text-orange-600 uppercase">
+                          <span>Buyer Location</span>
+                          {sanitizeContactPhone(job.buyerPhone) && (
+                            <a href={`tel:${sanitizeContactPhone(job.buyerPhone)}`} className="text-orange-600 hover:underline flex items-center gap-1 font-bold">
+                              <Phone className="w-2.5 h-2.5" /> Call Buyer ({sanitizeContactPhone(job.buyerPhone)})
+                            </a>
+                          )}
+                        </div>
+                        <p className="font-bold text-slate-800 dark:text-zinc-100 break-words whitespace-normal">{job.buyerName}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[10px] leading-relaxed break-words whitespace-normal">
+                          {job.buyerAddress}
+                        </p>
+                      </div>
+
+                      {renderCourierPhoneShareBox(job)}
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 dark:border-zinc-800">
@@ -573,12 +672,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                     <span className="text-[10px] font-bold text-slate-400">
                       Updated {formatJobTime(job.updatedAt || job.createdAt)}
                     </span>
-                    {job.estimatedDeliveryTimeline && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                        <Clock className="w-2.5 h-2.5" />
-                        Confirmed ETA: {job.estimatedDeliveryTimeline}
-                      </span>
-                    )}
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                      <Clock className="w-2.5 h-2.5" />
+                      Delivery Day (Seller): {formatSellerDeliverySchedule(job)}
+                    </span>
                   </div>
                   <h4 className="text-base font-black text-slate-800 dark:text-zinc-100">
                     {job.productName} (x{job.quantity || 1})
@@ -597,45 +694,41 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-850/50">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider">
-                      Pickup Location (Seller)
-                    </span>
-                    {job.sellerPhone && (
-                      <a
-                        href={`tel:${job.sellerPhone}`}
-                        className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-600 dark:text-orange-400 hover:underline"
-                      >
-                        <Phone className="w-3 h-3" /> Call Seller ({job.sellerPhone})
-                      </a>
-                    )}
-                  </div>
-                  <p className="text-xs font-bold text-slate-800 dark:text-zinc-200">
-                    {job.sellerName} {job.sellerPhone ? `• ${job.sellerPhone}` : ""}
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
+                    Pickup Location (Seller)
+                  </span>
+                  <p className="text-xs font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
+                    {job.sellerName}
                   </p>
-                  <p className="text-xs text-slate-500 leading-relaxed">{job.sellerAddress}</p>
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed break-words whitespace-normal">
+                    {job.pickupAddress || job.sellerAddress || "Merchant pickup address pending"}
+                  </p>
                 </div>
 
                 <div className="space-y-2 p-3.5 rounded-2xl bg-orange-50/50 dark:bg-orange-950/10 border border-orange-100/50 dark:border-orange-900/20">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[10px] font-black text-orange-600 uppercase tracking-wider">
                       Destination (Buyer)
                     </span>
-                    {job.buyerPhone && (
+                    {sanitizeContactPhone(job.buyerPhone) && (
                       <a
-                        href={`tel:${job.buyerPhone}`}
+                        href={`tel:${sanitizeContactPhone(job.buyerPhone)}`}
                         className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-600 hover:underline"
                       >
-                        <Phone className="w-3 h-3" /> Call Buyer ({job.buyerPhone})
+                        <Phone className="w-3 h-3" /> Call Buyer ({sanitizeContactPhone(job.buyerPhone)})
                       </a>
                     )}
                   </div>
-                  <p className="text-xs font-bold text-slate-800 dark:text-zinc-200">
-                    {job.buyerName} {job.buyerPhone ? `(${job.buyerPhone})` : ""}
+                  <p className="text-xs font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
+                    {job.buyerName} {sanitizeContactPhone(job.buyerPhone) ? `(${sanitizeContactPhone(job.buyerPhone)})` : ""}
                   </p>
-                  <p className="text-xs text-slate-500 leading-relaxed">{job.buyerAddress}</p>
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed break-words whitespace-normal">
+                    {job.buyerAddress || "Buyer delivery address pending"}
+                  </p>
                 </div>
               </div>
+
+              {renderCourierPhoneShareBox(job)}
 
               {/* Status Stepper Progression Bar & Primary Action Button */}
               <div className="pt-3 border-t border-slate-100 dark:border-zinc-850 flex items-center justify-between flex-wrap gap-4">

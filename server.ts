@@ -15,6 +15,7 @@ import {
   getEmailTemplateById,
   renderShopiversityEmail,
   getSampleEmailVariables,
+  escapeHtml,
   EmailVariableMap
 } from "./shared/emailTemplates.js";
 
@@ -899,6 +900,9 @@ ${trimmed}
       });
     }
 
+    const websiteOrigin = resolveRequestOrigin(req);
+    const testCtaBlock = buildEmailCtaBlock("Open Shopiversity Website", `${websiteOrigin}/`, "Visit the live Shopiversity marketplace");
+
     const testHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
         <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ff6b00;">
@@ -921,6 +925,7 @@ ${trimmed}
             <li><strong>Timestamp:</strong> ${new Date().toISOString()}</li>
           </ul>
         </div>
+        ${testCtaBlock}
         <div style="text-align: center; color: #64748b; font-size: 12px;">
           <p>Shopiversity uses Brevo for Email Verification, Receipts, Password Resets, Customer Service, and Feedback.</p>
         </div>
@@ -931,7 +936,7 @@ ${trimmed}
       to: targetEmail,
       subject: "Shopiversity: Brevo Email Integration Test",
       htmlContent: testHtml,
-      textContent: `Shopiversity Brevo Integration Test\n\nYour Brevo API key is connected and active.\nSender: ${senderEmail || runtimeBrevoConfig.senderEmail}\nRecipient: ${targetEmail}`,
+      textContent: `Shopiversity Brevo Integration Test\n\nYour Brevo API key is connected and active.\nSender: ${senderEmail || runtimeBrevoConfig.senderEmail}\nRecipient: ${targetEmail}\n\nOpen Shopiversity Website: ${websiteOrigin}/`,
       senderName: senderName || runtimeBrevoConfig.senderName,
       senderEmail: senderEmail || runtimeBrevoConfig.senderEmail,
       customApiKey: testKey,
@@ -1016,6 +1021,9 @@ ${trimmed}
       });
     }
 
+    const websiteOrigin = resolveRequestOrigin(req);
+    const secureTestCta = buildEmailCtaBlock("Open Shopiversity Website", `${websiteOrigin}/`, "Visit Shopiversity Campus Marketplace");
+
     const testHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 24px;">
         <div style="text-align: center; padding-bottom: 24px; border-bottom: 2px solid #ff6b00;">
@@ -1067,6 +1075,8 @@ ${trimmed}
           </p>
         </div>
 
+        ${secureTestCta}
+
         <div style="text-align: center; color: #94a3b8; font-size: 11px; border-top: 1px solid #f1f5f9; padding-top: 20px;">
           <p style="margin: 0;">Shopiversity Campus Marketplace &bull; Multi-Campus Student Commerce &amp; Escrow System</p>
           <p style="margin: 4px 0 0 0;">Need support? Contact <a href="mailto:shopiversitycommerce@gmail.com" style="color: #ff6b00; text-decoration: none; font-weight: 700;">shopiversitycommerce@gmail.com</a></p>
@@ -1080,7 +1090,7 @@ ${trimmed}
       to: recipient,
       subject: "Shopiversity: Brevo Email Delivery Verification",
       htmlContent: testHtml,
-      textContent: `Shopiversity Brevo Delivery Verification\n\nTransactional email delivery is active for ${recipient}.`,
+      textContent: `Shopiversity Brevo Delivery Verification\n\nTransactional email delivery is active for ${recipient}.\n\nOpen Shopiversity Website: ${websiteOrigin}/`,
       senderName: req.body?.senderName || runtimeBrevoConfig.senderName,
       senderEmail: req.body?.senderEmail || runtimeBrevoConfig.senderEmail,
       customApiKey: req.body?.apiKey || req.query?.apiKey,
@@ -1135,6 +1145,10 @@ ${trimmed}
     });
     const verificationToken = createVerificationToken(targetEmail, "email", cleanCode, expiresAt);
 
+    const websiteOrigin = resolveRequestOrigin(req);
+    const verifyCtaUrl = `${websiteOrigin}/?tab=${req.body?.role === "logistics" ? "logistics" : "signup"}`;
+    const verifyCtaBlock = buildEmailCtaBlock("Enter Verification Code on Website", verifyCtaUrl);
+
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff; color: #0f172a;">
         <div style="display:none;max-height:0px;max-width:0px;overflow:hidden;mso-hide:all;">Your Shopiversity 6-digit verification code is ${cleanCode}. Valid for 15 minutes.</div>
@@ -1155,6 +1169,7 @@ ${trimmed}
           </div>
           <p style="color: #64748b; font-size: 11px; margin-top: 16px; margin-bottom: 0;">Code expires in 15 minutes.</p>
         </div>
+        ${verifyCtaBlock}
         <div style="background-color: #f8fafc; padding: 16px; border-radius: 14px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
           <p style="color: #475569; font-size: 12px; line-height: 1.5; margin: 0; text-align: center;">
             This code was requested for <strong>${targetEmail}</strong>. If you did not initiate this request, no action is needed.
@@ -1167,7 +1182,7 @@ ${trimmed}
       </div>
     `;
 
-    const textContent = `Shopiversity Account Verification\n\nWelcome${userName ? ` ${userName}` : ""}!\nYour 6-digit verification code is: ${cleanCode}\n\nThis code expires in 15 minutes.\nRequested for: ${targetEmail}`;
+    const textContent = `Shopiversity Account Verification\n\nWelcome${userName ? ` ${userName}` : ""}!\nYour 6-digit verification code is: ${cleanCode}\n\nThis code expires in 15 minutes.\nRequested for: ${targetEmail}\n\nEnter Verification Code on Website: ${verifyCtaUrl}`;
 
     const dispatchResult = await sendBrevoOrFallbackEmail({
       to: targetEmail,
@@ -1417,6 +1432,10 @@ ${trimmed}
 
     console.log(`[RECEIPT ENGINE] Dispatching official escrow receipt for order ${finalOrderId} to ${targetEmail}`);
 
+    const websiteOrigin = resolveRequestOrigin(req);
+    const receiptCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodeURIComponent(String(finalOrderId))}`;
+    const receiptCtaBlock = buildEmailCtaBlock("View Order & Receipt on Website", receiptCtaUrl);
+
     const receiptHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
         <!-- Header -->
@@ -1490,6 +1509,8 @@ ${trimmed}
           </p>
         </div>
 
+        ${receiptCtaBlock}
+
         <!-- Footer -->
         <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 20px 0;" />
         <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">
@@ -1511,7 +1532,9 @@ ${trimmed}
       `Campus: ${campus}`,
       "",
       "48-Hour Campus Escrow Guarantee: Funds remain protected in escrow until you confirm physical handover or inspection.",
-      "Track live progress inside your Shopiversity Orders tab."
+      "Track live progress inside your Shopiversity Orders tab.",
+      "",
+      `View Order & Receipt on Website: ${receiptCtaUrl}`
     ].join("\n");
 
     const dispatchResult = await sendBrevoOrFallbackEmail({
@@ -1587,6 +1610,10 @@ ${trimmed}
     });
     const verificationToken = createVerificationToken(targetEmail, "password_reset", resetCode, expiresAt);
 
+    const websiteOrigin = resolveRequestOrigin(req);
+    const resetCtaUrl = `${websiteOrigin}/?tab=auth`;
+    const resetCtaBlock = buildEmailCtaBlock("Enter Password Reset Code on Website", resetCtaUrl);
+
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
         <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ef4444;">
@@ -1612,6 +1639,8 @@ ${trimmed}
           </p>
         </div>
 
+        ${resetCtaBlock}
+
         <div style="background-color: #f8fafc; padding: 16px; border-radius: 14px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
           <p style="color: #64748b; font-size: 12px; line-height: 1.5; margin: 0;">
             <strong>Security Notice:</strong> If you did not make this request, you can safely ignore this email.
@@ -1625,7 +1654,7 @@ ${trimmed}
       </div>
     `;
 
-    const textContent = `Shopiversity Password Reset\n\nHello${userName ? ` ${userName}` : ""},\nYour 6-digit password reset security code is: ${resetCode}\n\nThis code expires in 15 minutes.`;
+    const textContent = `Shopiversity Password Reset\n\nHello${userName ? ` ${userName}` : ""},\nYour 6-digit password reset security code is: ${resetCode}\n\nThis code expires in 15 minutes.\n\nEnter Password Reset Code on Website: ${resetCtaUrl}`;
 
     const dispatchResult = await sendBrevoOrFallbackEmail({
       to: targetEmail,
@@ -1844,6 +1873,8 @@ ${trimmed}
     }
 
     // 2. Alert the support team desk
+    const websiteOrigin = resolveRequestOrigin(req);
+    const supportDeskUrl = `${websiteOrigin}/?tab=support`;
     const teamHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px;">
         <h2 style="color: #ff6b00; margin: 0 0 10px 0;">New Support Ticket Submitted</h2>
@@ -1855,6 +1886,7 @@ ${trimmed}
           <strong>Message:</strong><br/>
           ${message ? message.replace(/\n/g, "<br/>") : ""}
         </div>
+        ${buildEmailCtaBlock("Open Support Desk on Website", supportDeskUrl)}
         <p style="font-size: 12px; color: #64748b;">Submitted at ${new Date().toISOString()}</p>
       </div>
     `;
@@ -1863,7 +1895,7 @@ ${trimmed}
       to: teamEmail,
       subject: `[Support Ticket ${refId}] ${category}: ${subject || requesterName}`,
       htmlContent: teamHtml,
-      textContent: `New Support Ticket ${refId}\nFrom: ${requesterName} (${requesterEmail})\nCategory: ${category}\nSubject: ${subject}\n\n${message || ""}`,
+      textContent: `New Support Ticket ${refId}\nFrom: ${requesterName} (${requesterEmail})\nCategory: ${category}\nSubject: ${subject}\n\n${message || ""}\n\nOpen Support Desk on Website: ${supportDeskUrl}`,
       replyTo: requesterEmail ? { email: requesterEmail, name: requesterName } : undefined,
       tags: ["admin-alert", "support-inbox"]
     });
@@ -1882,6 +1914,9 @@ ${trimmed}
     const requesterEmail = (userEmail || "").trim();
     const requesterName = userName || "Student";
     const teamEmail = "shopiversitycommerce@gmail.com";
+    const websiteOrigin = resolveRequestOrigin(req);
+    const marketUrl = `${websiteOrigin}/?tab=market`;
+    const feedbackDeskUrl = `${websiteOrigin}/?tab=feedback-help`;
 
     console.log(`[FEEDBACK ENGINE] User feedback received from ${requesterName} (${requesterEmail})`);
 
@@ -1909,6 +1944,8 @@ ${trimmed}
           </div>
         </div>
 
+        ${buildEmailCtaBlock("Return to Shopiversity Marketplace", marketUrl)}
+
         <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 20px 0;" />
         <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">
           &copy; 2026 Shopiversity Campus Network. All rights reserved.
@@ -1921,7 +1958,7 @@ ${trimmed}
         to: requesterEmail,
         subject: "Thank you for your feedback on Shopiversity",
         htmlContent: thankYouHtml,
-        textContent: `Shopiversity\n\nHi ${requesterName},\nThank you for your feedback (${feedbackType || "General Feedback"}).\n\n${message || ""}`,
+        textContent: `Shopiversity\n\nHi ${requesterName},\nThank you for your feedback (${feedbackType || "General Feedback"}).\n\n${message || ""}\n\nReturn to Shopiversity Marketplace: ${marketUrl}`,
         tags: ["feedback", "user-appreciation"]
       });
     }
@@ -1934,6 +1971,7 @@ ${trimmed}
         <p><strong>Type:</strong> ${feedbackType || "General"}</p>
         <p><strong>Rating:</strong> ${rating || "N/A"}</p>
         <p><strong>Feedback:</strong><br/>${message}</p>
+        ${buildEmailCtaBlock("Open Feedback Portal on Website", feedbackDeskUrl)}
       </div>
     `;
 
@@ -1941,7 +1979,7 @@ ${trimmed}
       to: teamEmail,
       subject: `[Feedback] ${feedbackType || "User Review"} from ${requesterName}`,
       htmlContent: teamNotice,
-      textContent: `User Feedback from ${requesterName} (${requesterEmail || "Anonymous"})\nType: ${feedbackType || "General"}\nRating: ${rating || "N/A"}\n\n${message || ""}`,
+      textContent: `User Feedback from ${requesterName} (${requesterEmail || "Anonymous"})\nType: ${feedbackType || "General"}\nRating: ${rating || "N/A"}\n\n${message || ""}\n\nOpen Feedback Portal on Website: ${feedbackDeskUrl}`,
       tags: ["internal-feedback"]
     });
 
@@ -2092,6 +2130,33 @@ ${trimmed}
     return "https://shopiversity.app";
   }
 
+  function sanitizeEmailCtaUrl(rawUrl: string | undefined, publicOrigin: string): string {
+    const clean = (rawUrl || "").trim();
+    if (!clean) return `${publicOrigin}/`;
+    if (clean.startsWith("/")) return `${publicOrigin}${clean}`;
+    if (!/^https?:\/\//i.test(clean)) return `${publicOrigin}/`;
+    if (!isPreviewOrLocalOrigin(clean)) return clean;
+    try {
+      const parsed = new URL(clean);
+      return `${publicOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return `${publicOrigin}/`;
+    }
+  }
+
+  function buildEmailCtaBlock(ctaLabel: string, ctaUrl: string, subtitle?: string): string {
+    const safeLabel = escapeHtml(ctaLabel || "Open Shopiversity Website");
+    const safeUrl = escapeHtml(ctaUrl || "https://shopiversity.app/");
+    return `
+      <div style="text-align: center; margin: 24px 0 18px 0;">
+        <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #ff6b00; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 800; padding: 14px 28px; border-radius: 14px; letter-spacing: 0.3px;">
+          ${safeLabel}
+        </a>
+        ${subtitle ? `<p style="margin: 10px 0 0 0; font-size: 11px; color: #64748b;">${escapeHtml(subtitle)}</p>` : ""}
+      </div>
+    `;
+  }
+
   function persistEmailPrefsToDisk() {
     const obj: Record<string, UserEmailPreferences> = {};
     for (const [k, v] of emailPreferencesStore.entries()) obj[k] = v;
@@ -2218,6 +2283,40 @@ ${trimmed}
     }
   }
 
+  let cachedAppletFirebaseConfig: { projectId?: string; firestoreDatabaseId?: string } | null = null;
+  function getAppletFirebaseConfig(): { projectId?: string; firestoreDatabaseId?: string } {
+    if (cachedAppletFirebaseConfig) return cachedAppletFirebaseConfig;
+    try {
+      const cfgPath = path.join(process.cwd(), "firebase-applet-config.json");
+      if (fs.existsSync(cfgPath)) {
+        cachedAppletFirebaseConfig = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+        return cachedAppletFirebaseConfig || {};
+      }
+    } catch {}
+    return {};
+  }
+
+  async function fetchPublicFirestoreDocEmail(collectionName: string, docId: string): Promise<string> {
+    if (!docId || !collectionName) return "";
+    const cfg = getAppletFirebaseConfig();
+    if (!cfg.projectId) return "";
+    const databaseId = cfg.firestoreDatabaseId || "(default)";
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+    try {
+      const resp = await axios.get(url, { timeout: 3500 });
+      const fields = resp.data?.fields || {};
+      for (const key of ["email", "companyEmail", "contactEmail", "businessEmail"]) {
+        const val = fields?.[key]?.stringValue;
+        if (typeof val === "string" && val.includes("@")) {
+          return val.trim().toLowerCase();
+        }
+      }
+    } catch {
+      // Document may require auth (e.g. users) or not exist; silently return empty
+    }
+    return "";
+  }
+
   async function dispatchTemplatedEmail(options: {
     templateId: string;
     recipientEmail?: string;
@@ -2244,24 +2343,32 @@ ${trimmed}
     }
 
     let resolvedEmail = (options.recipientEmail || "").trim().toLowerCase();
-    if ((!resolvedEmail || !resolvedEmail.includes("@")) && options.recipientUserId && firebaseAdminDb && isAdminDbAuthorized) {
-      if ((options.recipientRole || template.recipientCategory) === "logistics") {
-        const lSnap = await runAdminDbWithTimeout(
-          () => firebaseAdminDb!.collection("logistics_companies").doc(String(options.recipientUserId)).get(),
-          2000
-        );
-        if (lSnap && lSnap.exists && lSnap.data()?.email) {
-          resolvedEmail = String(lSnap.data()?.email).trim().toLowerCase();
+    if ((!resolvedEmail || !resolvedEmail.includes("@")) && options.recipientUserId) {
+      const role = options.recipientRole || template.recipientCategory;
+      if (firebaseAdminDb && isAdminDbAuthorized) {
+        if (role === "logistics") {
+          const lSnap = await runAdminDbWithTimeout(
+            () => firebaseAdminDb!.collection("logistics_companies").doc(String(options.recipientUserId)).get(),
+            2000
+          );
+          const lData = lSnap?.exists ? lSnap.data() : null;
+          const lEmail = lData?.email || lData?.companyEmail || lData?.contactEmail || lData?.businessEmail;
+          if (typeof lEmail === "string" && lEmail.includes("@")) {
+            resolvedEmail = lEmail.trim().toLowerCase();
+          }
+        }
+        if (!resolvedEmail || !resolvedEmail.includes("@")) {
+          const uSnap = await runAdminDbWithTimeout(
+            () => firebaseAdminDb!.collection("users").doc(String(options.recipientUserId)).get(),
+            2000
+          );
+          if (uSnap && uSnap.exists && uSnap.data()?.email) {
+            resolvedEmail = String(uSnap.data()?.email).trim().toLowerCase();
+          }
         }
       }
-      if (!resolvedEmail || !resolvedEmail.includes("@")) {
-        const uSnap = await runAdminDbWithTimeout(
-          () => firebaseAdminDb!.collection("users").doc(String(options.recipientUserId)).get(),
-          2000
-        );
-        if (uSnap && uSnap.exists && uSnap.data()?.email) {
-          resolvedEmail = String(uSnap.data()?.email).trim().toLowerCase();
-        }
+      if ((!resolvedEmail || !resolvedEmail.includes("@")) && role === "logistics") {
+        resolvedEmail = await fetchPublicFirestoreDocEmail("logistics_companies", String(options.recipientUserId));
       }
     }
 
@@ -2602,11 +2709,17 @@ ${trimmed}
       totalPrice,
       paymentMethod,
       deliveryType,
+      pickupAddress,
+      deliveryAddress,
       status,
       statusTitle,
       statusMessage,
       deliveryOtp,
       pinLabel,
+      pinStage,
+      ctaLabel,
+      ctaUrl,
+      appOrigin,
       idempotencyKey
     } = req.body;
 
@@ -2615,26 +2728,48 @@ ${trimmed}
     }
 
     let resolvedEmail = recipientEmail ? String(recipientEmail).trim().toLowerCase() : "";
-    if ((!resolvedEmail || !resolvedEmail.includes("@")) && recipientUserId && firebaseAdminDb && isAdminDbAuthorized) {
-      try {
-        if (recipientRole === "logistics") {
-          const logSnap = await firebaseAdminDb.collection("logistics_companies").doc(String(recipientUserId)).get();
-          if (logSnap.exists && logSnap.data()?.email) {
-            resolvedEmail = String(logSnap.data()?.email).trim().toLowerCase();
+    if ((!resolvedEmail || !resolvedEmail.includes("@")) && recipientUserId) {
+      if (firebaseAdminDb && isAdminDbAuthorized) {
+        try {
+          if (recipientRole === "logistics") {
+            const logSnap = await firebaseAdminDb.collection("logistics_companies").doc(String(recipientUserId)).get();
+            const lData = logSnap.exists ? logSnap.data() : null;
+            const lEmail = lData?.email || lData?.companyEmail || lData?.contactEmail || lData?.businessEmail;
+            if (typeof lEmail === "string" && lEmail.includes("@")) {
+              resolvedEmail = lEmail.trim().toLowerCase();
+            }
           }
-        }
-        if (!resolvedEmail || !resolvedEmail.includes("@")) {
-          const uSnap = await firebaseAdminDb.collection("users").doc(String(recipientUserId)).get();
-          if (uSnap.exists && uSnap.data()?.email) {
-            resolvedEmail = String(uSnap.data()?.email).trim().toLowerCase();
+          if (!resolvedEmail || !resolvedEmail.includes("@")) {
+            const uSnap = await firebaseAdminDb.collection("users").doc(String(recipientUserId)).get();
+            if (uSnap.exists && uSnap.data()?.email) {
+              resolvedEmail = String(uSnap.data()?.email).trim().toLowerCase();
+            }
           }
+        } catch (lookupErr: any) {
+          console.warn("[ORDER STATUS EMAIL] Admin recipient lookup warning:", lookupErr?.message);
         }
-      } catch (lookupErr: any) {
-        console.warn("[ORDER STATUS EMAIL] Admin recipient lookup warning:", lookupErr?.message);
+      }
+      if ((!resolvedEmail || !resolvedEmail.includes("@")) && recipientRole === "logistics") {
+        resolvedEmail = await fetchPublicFirestoreDocEmail("logistics_companies", String(recipientUserId));
       }
     }
 
     if (!resolvedEmail || !resolvedEmail.includes("@")) {
+      await recordEmailAuditLog({
+        id: `ELG_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+        templateId: `order_lifecycle_${recipientRole || "buyer"}_${String(status || "update").toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        templateCode: recipientRole === "seller" ? "S-ORD" : recipientRole === "logistics" ? "L-ORD" : "B-ORD",
+        templateName: String(statusTitle || "Order Status Updated"),
+        recipientCategory: recipientRole || "buyer",
+        classification: "transactional",
+        recipientEmail: String(recipientUserId || "missing-email"),
+        subject: `Shopiversity Order ${String(orderId)}: ${String(statusTitle || "Order Status Updated")}`,
+        triggerEvent: `order.lifecycle.${String(status || "update").toLowerCase()}`,
+        status: "failed",
+        retryCount: 0,
+        error: "No recipient email address on file for this account.",
+        createdAt: new Date().toISOString()
+      });
       return res.status(200).json({
         success: false,
         skipped: true,
@@ -2691,6 +2826,77 @@ ${trimmed}
       badgeColor = "#ef4444";
     }
 
+    const websiteOrigin = resolveRequestOrigin(req, typeof appOrigin === "string" ? appOrigin : undefined);
+    const encodedOrderId = encodeURIComponent(cleanOrderId);
+    const pinLabelLower = resolvedPinLabel.toLowerCase();
+    const isSellerPinEmail =
+      pinStage === "seller_handover" ||
+      pinLabelLower.includes("seller") ||
+      pinLabelLower.includes("handover");
+    const isBuyerPinEmail =
+      pinStage === "buyer_delivery" ||
+      pinLabelLower.includes("buyer") ||
+      (pinLabelLower.includes("delivery") && !pinLabelLower.includes("seller"));
+
+    let defaultCtaLabel = "View Order on Website";
+    let defaultCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodedOrderId}`;
+
+    if (recipientRole === "logistics") {
+      if (deliveryOtp && isSellerPinEmail) {
+        defaultCtaLabel = "Type In the Handover PIN";
+        defaultCtaUrl = `${websiteOrigin}/?tab=logistics&order=${encodedOrderId}&pinModal=seller`;
+      } else if (deliveryOtp && isBuyerPinEmail) {
+        defaultCtaLabel = "Type In the Delivery PIN";
+        defaultCtaUrl = `${websiteOrigin}/?tab=logistics&order=${encodedOrderId}&pinModal=buyer`;
+      } else if (sLower.includes("cancel")) {
+        defaultCtaLabel = "View Delivery History in Logistics Hub";
+        defaultCtaUrl = `${websiteOrigin}/?tab=logistics`;
+      } else if (sLower.includes("deliver") || sLower.includes("complete")) {
+        defaultCtaLabel = "View Completed Delivery in Hub";
+        defaultCtaUrl = `${websiteOrigin}/?tab=logistics`;
+      } else if (sLower.includes("accept") || sLower.includes("picked_up") || sLower.includes("transit")) {
+        defaultCtaLabel = "Manage Active Delivery on Website";
+        defaultCtaUrl = `${websiteOrigin}/?tab=logistics&order=${encodedOrderId}`;
+      } else {
+        defaultCtaLabel = "Open Delivery Request in Logistics Hub";
+        defaultCtaUrl = `${websiteOrigin}/?tab=logistics&order=${encodedOrderId}`;
+      }
+    } else if (recipientRole === "seller") {
+      if (deliveryOtp && isSellerPinEmail) {
+        defaultCtaLabel = "View Handover PIN in Seller Dashboard";
+        defaultCtaUrl = `${websiteOrigin}/?tab=seller&order=${encodedOrderId}`;
+      } else if (sLower.includes("deliver") || sLower.includes("complete")) {
+        defaultCtaLabel = "View Payout & Order in Dashboard";
+        defaultCtaUrl = `${websiteOrigin}/?tab=seller&order=${encodedOrderId}`;
+      } else {
+        defaultCtaLabel = "Manage Order in Seller Dashboard";
+        defaultCtaUrl = `${websiteOrigin}/?tab=seller&order=${encodedOrderId}`;
+      }
+    } else {
+      if (deliveryOtp) {
+        defaultCtaLabel = "Track Order & View Delivery PIN";
+        defaultCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodedOrderId}`;
+      } else if (sLower.includes("deliver") && !sLower.includes("complete")) {
+        defaultCtaLabel = "Confirm Order Delivery on Website";
+        defaultCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodedOrderId}`;
+      } else {
+        defaultCtaLabel = "View Order on Website";
+        defaultCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodedOrderId}`;
+      }
+    }
+
+    const resolvedCtaLabel =
+      (typeof ctaLabel === "string" && stripEmojis(ctaLabel).trim()) || defaultCtaLabel;
+    const resolvedCtaUrl = sanitizeEmailCtaUrl(
+      typeof ctaUrl === "string" && ctaUrl.trim() ? ctaUrl : defaultCtaUrl,
+      websiteOrigin
+    );
+    const pinCaptionText =
+      recipientRole === "logistics"
+        ? "Enter this exact 6-digit confirmation PIN on Shopiversity to verify handover."
+        : "Share this PIN strictly during physical handover after inspection.";
+    const orderCtaBlock = buildEmailCtaBlock(resolvedCtaLabel, resolvedCtaUrl);
+
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff; color: #0f172a;">
         <div style="display:none;max-height:0px;max-width:0px;overflow:hidden;mso-hide:all;">${cleanStatusTitle} - Order ${cleanOrderId} (${itemTitle}).</div>
@@ -2743,6 +2949,18 @@ ${trimmed}
               <td style="padding: 8px 0; font-weight: 600;">Merchant / Vendor:</td>
               <td style="padding: 8px 0; text-align: right; font-weight: 600; color: #0f172a;">${sName}</td>
             </tr>
+            ${pickupAddress ? `
+            <tr>
+              <td style="padding: 8px 0; font-weight: 600; vertical-align: top;">Pickup Address:</td>
+              <td style="padding: 8px 0; text-align: right; font-weight: 600; color: #0f172a; max-width: 280px;">${String(pickupAddress)}</td>
+            </tr>
+            ` : ""}
+            ${deliveryAddress ? `
+            <tr>
+              <td style="padding: 8px 0; font-weight: 600; vertical-align: top;">Dropoff / Delivery Address:</td>
+              <td style="padding: 8px 0; text-align: right; font-weight: 600; color: #0f172a; max-width: 280px;">${String(deliveryAddress)}</td>
+            </tr>
+            ` : ""}
             ${logisticsName ? `
             <tr>
               <td style="padding: 8px 0; font-weight: 600;">Logistics Partner:</td>
@@ -2760,11 +2978,13 @@ ${trimmed}
                 ${deliveryOtp}
               </span>
               <span style="font-size: 11px; color: #64748b; display: block; margin-top: 6px;">
-                Share this PIN strictly during physical handover after inspection.
+                ${pinCaptionText}
               </span>
             </div>
           ` : ""}
         </div>
+
+        ${orderCtaBlock}
 
         <!-- Escrow Protection Note -->
         <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; padding: 14px 18px; border-radius: 14px; margin-bottom: 22px;">
@@ -2793,8 +3013,12 @@ ${trimmed}
       plainPriceText ? `Amount: ${plainPriceText}` : "",
       deliveryType ? `Fulfillment: ${deliveryType}` : "",
       `Merchant: ${sName}`,
+      pickupAddress ? `Pickup Address: ${String(pickupAddress)}` : "",
+      deliveryAddress ? `Delivery Address: ${String(deliveryAddress)}` : "",
       logisticsName ? `Logistics Partner: ${logisticsName}` : "",
       deliveryOtp ? `\n${resolvedPinLabel}: ${deliveryOtp}` : "",
+      "",
+      `${resolvedCtaLabel}: ${resolvedCtaUrl}`,
       "",
       "Shopiversity Escrow Protection: Funds remain protected until handover verification."
     ].filter(Boolean);
@@ -8493,11 +8717,24 @@ const FALLBACK_BANKS = [
           if (!resolved || !resolved.includes("@")) return;
           const evKey = `order_completed_${orderId}_${roleType}`;
           if (sentEmailEventFingerprints.has(evKey)) return;
+          const websiteOrigin = resolveRequestOrigin(req);
+          const roleCtaLabel =
+            roleType === "seller"
+              ? "View Payout in Seller Dashboard"
+              : roleType === "logistics"
+                ? "View Completed Delivery in Hub"
+                : "View Order & Receipt on Website";
+          const roleCtaUrl =
+            roleType === "seller"
+              ? `${websiteOrigin}/?tab=seller&order=${encodeURIComponent(String(displayOrdId))}`
+              : roleType === "logistics"
+                ? `${websiteOrigin}/?tab=logistics&order=${encodeURIComponent(String(displayOrdId))}`
+                : `${websiteOrigin}/?tab=orders&order=${encodeURIComponent(String(displayOrdId))}`;
           const sendRes = await sendBrevoOrFallbackEmail({
             to: resolved,
             subject: `Shopiversity Order ${displayOrdId}: ${titleVal}`,
-            htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;"><h2 style="color:#ff6b00;margin:0 0 8px 0;">Shopiversity</h2><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${titleVal}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${nameVal},</p><p style="font-size:14px;line-height:1.6;color:#334155;">${msgVal}</p><p style="font-size:12px;color:#64748b;margin-top:16px;">Order Reference: ${displayOrdId} | Product: ${prodName}</p></div>`,
-            textContent: `Shopiversity - ${titleVal}\nOrder: ${displayOrdId}\nHello ${nameVal},\n${msgVal}`,
+            htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;"><h2 style="color:#ff6b00;margin:0 0 8px 0;">Shopiversity</h2><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${titleVal}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${nameVal},</p><p style="font-size:14px;line-height:1.6;color:#334155;">${msgVal}</p>${buildEmailCtaBlock(roleCtaLabel, roleCtaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Order Reference: ${displayOrdId} | Product: ${prodName}</p></div>`,
+            textContent: `Shopiversity - ${titleVal}\nOrder: ${displayOrdId}\nHello ${nameVal},\n${msgVal}\n\n${roleCtaLabel}: ${roleCtaUrl}`,
             tags: ["order-lifecycle", "completed"]
           });
           if (sendRes.success) sentEmailEventFingerprints.add(evKey);

@@ -172,6 +172,17 @@
         "buyerName": { "type": "string" },
         "buyerPhone": { "type": "string" },
         "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "sellerEmail": { "type": "string" },
+        "sellerPhone": { "type": "string" },
+        "sellerAddress": { "type": "string" },
+        "pickupAddress": { "type": "string" },
+        "pickupSchool": { "type": "string" },
+        "pickupState": { "type": "string" },
+        "pickupLga": { "type": "string" },
+        "schoolAddress": { "type": "string" },
+        "schoolLocation": { "type": "string" },
+        "businessAddress": { "type": "string" },
         "productId": { "type": "string" },
         "productName": { "type": "string" },
         "quantity": { "type": "number" },
@@ -200,14 +211,25 @@
         "formResponses": { "type": "object" },
         "logisticsOfferStatus": { "type": "string" },
         "deliveredWorkNotes": { "type": "string" },
+        "deliveredWorkFileUrl": { "type": "string" },
         "confirmOrderPressed": { "type": "boolean" },
         "deliveryFee": { "type": "number" },
         "deliveryPrice": { "type": "number" },
         "logisticsId": { "type": "string" },
         "logisticsName": { "type": "string" },
-        "logisticsPhone": { "type": "string" },
+        "logisticsEmail": { "type": "string" },
+        "logisticsPhone": { "type": "string", "maxLength": 60 },
         "logisticsDeliveryPrice": { "type": "number" },
         "logisticsEstimatedDeliveryTimeline": { "type": "string" },
+        "logisticsTimeline": { "type": "string" },
+        "deliveryTime": { "type": "number" },
+        "deliveryTimeUnit": { "type": "string" },
+        "deliveryPin": { "type": "string" },
+        "deliveryOtp": { "type": "string" },
+        "sellerHandoverPin": { "type": "string" },
+        "sellerHandoverOtp": { "type": "string" },
+        "sellerHandoverVerified": { "type": "boolean" },
+        "sellerHandoverVerifiedAt": { "type": "string", "format": "date-time" },
         "isOneDollar": { "type": "boolean" },
         "oneDollarListingId": { "type": "string" },
         "usdPrice": { "type": "number" },
@@ -412,6 +434,54 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["productId", "sellerId", "sellerName", "productName", "usdPrice", "status", "isActive", "stock", "createdAt", "updatedAt"]
+    },
+    "LogisticsCompany": {
+      "title": "LogisticsCompany",
+      "description": "Registered campus logistics courier company",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "email": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "officeAddress": { "type": "string" },
+        "coveredCampuses": { "type": "array", "items": { "type": "string" } },
+        "vehicleTypes": { "type": "array", "items": { "type": "string" } },
+        "baseDeliveryPrice": { "type": "number" },
+        "isVerified": { "type": "boolean" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["companyName", "phoneNumber"]
+    },
+    "LogisticsDelivery": {
+      "title": "LogisticsDelivery",
+      "description": "Courier dispatch record tied to an order",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "productName": { "type": "string" },
+        "quantity": { "type": "number" },
+        "buyerId": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "buyerPhone": { "type": "string" },
+        "buyerAddress": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "sellerAddress": { "type": "string" },
+        "pickupAddress": { "type": "string" },
+        "campus": { "type": "string" },
+        "status": { "type": "string" },
+        "logisticsId": { "type": "string" },
+        "logisticsName": { "type": "string" },
+        "logisticsEmail": { "type": "string" },
+        "logisticsPhone": { "type": "string" },
+        "deliveryPrice": { "type": "number" },
+        "estimatedDeliveryTimeline": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "buyerId", "sellerId", "status", "logisticsId"]
     }
   },
   "firestore": {
@@ -474,6 +544,14 @@
     "/oneDollarListings/{listingId}": {
       "schema": "OneDollarListing",
       "description": "Admin-moderated One Dollar ($1 USD) product listings"
+    },
+    "/logistics_companies/{companyId}": {
+      "schema": "LogisticsCompany",
+      "description": "Registered campus logistics partners"
+    },
+    "/logistics_deliveries/{deliveryId}": {
+      "schema": "LogisticsDelivery",
+      "description": "Logistics dispatch tracking records"
     }
   }
 }

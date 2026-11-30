@@ -108,7 +108,7 @@ import {
 } from 'recharts';
 
 import { motion, AnimatePresence } from "motion/react";
-import { cn, getOrderSellerHandoverPin } from "../lib/utils";
+import { cn, getOrderSellerHandoverPin, formatProductPickupAddress, sanitizeContactPhone, formatSellerDeliverySchedule, isLegacyCourierPlaceholderTimeline } from "../lib/utils";
 import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType, getFirestoreErrorMessage } from "../lib/firebase-errors";
 import {
   getCachedUserProfile,
@@ -143,6 +143,8 @@ interface SellerDashboardProps {
   initialProductType?: "good" | "service";
   initialEditingProduct?: any;
   onClearEditingProduct?: () => void;
+  initialOrderId?: string | null;
+  onOrderFocused?: () => void;
   userProfile?: UserProfile | null;
   appNotifications?: AppNotification[];
 }
@@ -155,14 +157,25 @@ export default function SellerDashboard({
   initialProductType = "good",
   initialEditingProduct,
   onClearEditingProduct,
+  initialOrderId,
+  onOrderFocused,
   userProfile,
   appNotifications
 }: SellerDashboardProps) {
-  const [activeSubTab, setActiveSubTab] = React.useState(initialSubTab);
+  const [activeSubTab, setActiveSubTab] = React.useState(initialOrderId ? "orders" : initialSubTab);
+  const [highlightedOrderId, setHighlightedOrderId] = React.useState<string | null>(initialOrderId || null);
 
   React.useEffect(() => {
     setActiveSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  React.useEffect(() => {
+    if (initialOrderId) {
+      setHighlightedOrderId(initialOrderId);
+      setActiveSubTab("orders");
+      onOrderFocused?.();
+    }
+  }, [initialOrderId]);
 
   const initialUid = userProfile?.uid || auth.currentUser?.uid;
   const [orders, setOrders] = React.useState<Order[]>(() => getCachedSellerOrders<Order>(initialUid));
@@ -314,7 +327,7 @@ export default function SellerDashboard({
 
     const unsubscribeOrders = onSnapshot(ordersQ, (snapshot) => {
       const ordersData = Array.from(new Map(snapshot.docs.map(doc => {
-        const d = { id: doc.id, ...doc.data() };
+        const d = { ...doc.data(), id: doc.id };
         return [d.id, d];
       })).values())
         .filter((o: any) => !o.hiddenFromSeller)
@@ -327,7 +340,7 @@ export default function SellerDashboard({
 
     const unsubscribeProducts = onSnapshot(productsQ, (snapshot) => {
       const productsData = Array.from(new Map(snapshot.docs.map(doc => {
-        const d = { id: doc.id, ...doc.data() } as Product;
+        const d = { ...doc.data(), id: doc.id } as Product;
         return [d.id, d];
       })).values())
       .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -532,6 +545,11 @@ export default function SellerDashboard({
         updateData.status = "accepted";
         updateData.acceptedAt = nowIso;
         updateData.updatedAt = nowIso;
+        if (!order.logisticsEstimatedDeliveryTimeline || isLegacyCourierPlaceholderTimeline(order.logisticsEstimatedDeliveryTimeline)) {
+          const sellerSchedule = formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)");
+          updateData.logisticsEstimatedDeliveryTimeline = sellerSchedule;
+          updateData.logisticsTimeline = sellerSchedule;
+        }
       } else if (status === "Ready For Pickup" || status === "ready_for_pickup") {
         updateData.status = "Ready For Pickup";
         updateData.deliveryStatus = "ready_for_pickup";
@@ -599,6 +617,38 @@ export default function SellerDashboard({
       }
 
       await updateDoc(doc(db, "orders", orderId), updateData);
+
+      // Sync cancellation to logistics_deliveries & notify courier if cancelled by seller
+      if ((updateData.status || status) === "cancelled" && (order.logisticsId || (order.deliveryType || "").toLowerCase() === "delivery")) {
+        const cancelAt = new Date().toISOString();
+        try {
+          const dlvRef = doc(db, "logistics_deliveries", `DLV_${orderId}`);
+          const dlvSnap = await getDoc(dlvRef);
+          if (dlvSnap.exists()) {
+            await updateDoc(dlvRef, {
+              status: "cancelled",
+              updatedAt: cancelAt
+            });
+          }
+        } catch (dlvErr) {
+          console.warn("Seller cancellation logistics sync note:", dlvErr);
+        }
+
+        if (order.logisticsId && order.logisticsId !== "outsourced") {
+          try {
+            await addDoc(collection(db, "notifications"), {
+              userId: order.logisticsId,
+              title: "Delivery Cancelled by Seller",
+              message: `Seller cancelled order for ${order.productName}. Please stand down on pickup.`,
+              type: "logistics",
+              isRead: false,
+              createdAt: cancelAt
+            });
+          } catch (logNotifErr) {
+            console.warn("Seller cancellation courier notification note:", logNotifErr);
+          }
+        }
+      }
       
       // Notify buyer in Firestore
       await addDoc(collection(db, "notifications"), {
@@ -1700,16 +1750,26 @@ export default function SellerDashboard({
                 <h3 className="text-xl font-bold text-slate-900 dark:text-white">No orders yet</h3>
               </div>
             ) : (
-              orders.map((order, oIdx) => (
-                <OrderRow 
-                  key={`full-${order.id || oIdx}-${oIdx}`} 
-                  order={order} 
-                  onUpdate={(id, status) => updateOrderStatus(id, status, order)} 
-                  full 
-                  currentTime={currentTime}
-                  currentUser={currentUser}
-                />
-              ))
+              [...orders]
+                .sort((a, b) => {
+                  if (!highlightedOrderId) return 0;
+                  const target = highlightedOrderId.trim().toLowerCase();
+                  const aMatch = a.id?.toLowerCase() === target || (a as any).uniqueOrderId?.toLowerCase() === target;
+                  const bMatch = b.id?.toLowerCase() === target || (b as any).uniqueOrderId?.toLowerCase() === target;
+                  if (aMatch && !bMatch) return -1;
+                  if (!aMatch && bMatch) return 1;
+                  return 0;
+                })
+                .map((order, oIdx) => (
+                  <OrderRow 
+                    key={`full-${order.id || oIdx}-${oIdx}`} 
+                    order={order} 
+                    onUpdate={(id, status) => updateOrderStatus(id, status, order)} 
+                    full 
+                    currentTime={currentTime}
+                    currentUser={currentUser}
+                  />
+                ))
             )}
           </motion.div>
         )}
@@ -2361,9 +2421,13 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
 
   // Campus Local Logistics States
   const [showCampusLogisticsModal, setShowCampusLogisticsModal] = React.useState(false);
+  const [sellerDeliveryDayInput, setSellerDeliveryDayInput] = React.useState(() =>
+    formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)")
+  );
   const [logisticsPartners, setLogisticsPartners] = React.useState<any[]>([]);
   const [loadingLogistics, setLoadingLogistics] = React.useState(false);
   const [isHiring, setIsHiring] = React.useState(false);
+  const [logisticsModalError, setLogisticsModalError] = React.useState<string | null>(null);
 
   // Fetch campus logistics partners
   const fetchCampusLogisticsPartners = async () => {
@@ -2372,7 +2436,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
       const qSnap = await getDocs(collection(db, "logistics_companies"));
       const partners: any[] = [];
       qSnap.forEach((doc) => {
-        partners.push({ id: doc.id, ...doc.data() });
+        partners.push({ ...doc.data(), id: doc.id });
       });
       // Deduplicate and filter out deleted/orphaned logistics accounts
       const deduped = await filterActiveLogisticsCompanies(partners);
@@ -2390,97 +2454,169 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
   };
 
   const handleHireLocalLogistics = async (partner: any) => {
+    setLogisticsModalError(null);
+    if (!auth.currentUser) {
+      setLogisticsModalError("Your session has expired. Please sign in again to assign a courier.");
+      return;
+    }
     if (order.status === "pending" || order.status === "Pending Seller Acceptance") {
-      alert("You cannot dispatch this order to a registered logistics partner until you accept the order. Please accept the order first.");
+      setLogisticsModalError("You cannot dispatch this order to a registered logistics partner until you accept the order first.");
       return;
     }
     const logisticsPrice = Number(partner.baseDeliveryPrice) || 0;
     if (logisticsPrice <= 0) {
-      alert("This logistics partner has not configured their delivery fee yet. Please choose another partner or contact them first.");
+      setLogisticsModalError("This logistics partner has not configured their delivery fee yet. Please choose another partner.");
       return;
     }
     setIsHiring(true);
     try {
-      const logisticsTimeline = "To be confirmed by courier upon acceptance";
+      const nowIso = new Date().toISOString();
+      const logisticsTimeline = (
+        sellerDeliveryDayInput.trim() ||
+        formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)")
+      ).slice(0, 200);
+      const pickupAddr = (
+        formatProductPickupAddress(order, currentUser) ||
+        order.sellerAddress ||
+        currentUser?.deliveryAddress ||
+        currentUser?.location ||
+        "Campus Retail Hub"
+      )
+        .toString()
+        .trim()
+        .slice(0, 1000) || "Campus Retail Hub";
+      const cleanBuyerPhone = String(sanitizeContactPhone(order.buyerPhone) || "").trim().slice(0, 60);
+      const cleanBuyerAddress = String(order.deliveryAddress || "Campus Deliveries").trim().slice(0, 1000) || "Campus Deliveries";
+      const partnerCompanyName = String(partner.companyName || "Campus Logistics").trim().slice(0, 200) || "Campus Logistics";
+      const partnerId = String(partner.id || partner.userId || "").trim();
+      const partnerNotificationUid = String(partner.userId || partner.id || "").trim();
+      const partnerPhone = String(partner.phoneNumber || "").trim().slice(0, 60);
+      const partnerEmail = String(partner.email || partner.companyEmail || partner.contactEmail || "").trim().slice(0, 320);
 
-      const deliveryPayload = {
-        orderId: order.id,
-        productName: order.productName,
-        productImageUrl: order.productImageUrl || "",
-        quantity: order.quantity,
-        buyerId: order.buyerId,
-        buyerName: order.buyerName,
-        buyerPhone: order.buyerPhone,
-        buyerAddress: order.deliveryAddress || "Campus Deliveries",
-        sellerId: order.sellerId,
-        sellerName: order.sellerName || currentUser?.displayName || "Shopiversity Merchant",
-        sellerAddress: currentUser?.deliveryAddress || currentUser?.location || "Campus Retail Hub",
-        campus: order.pickupSchool || currentUser?.campus || "General",
-        status: "pending",
-        logisticsId: partner.id,
-        logisticsName: partner.companyName,
-        logisticsPhone: partner.phoneNumber || "",
-        deliveryPrice: logisticsPrice,
-        estimatedDeliveryTimeline: logisticsTimeline,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-
-      // Create local logistics job record
-      await setDoc(doc(db, "logistics_deliveries", `DLV_${order.id}`), deliveryPayload);
-
-      // Notify the logistics company
-      await addDoc(collection(db, "notifications"), {
-        userId: partner.id,
-        title: "New Dispatch Booking request!",
-        message: `Seller ${currentUser?.displayName || "Shopiversity Merchant"} booked you to deliver ${order.productName} (x${order.quantity}) to ${order.buyerName} on ${order.pickupSchool || currentUser?.campus || "Campus"}. Estimated timeline: ${logisticsTimeline}.`,
-        type: "logistics",
-        isRead: false,
-        createdAt: new Date().toISOString()
-      });
-
-      // Calculate item subtotal and updated total with logistics delivery fee
-      const itemSubtotal = order.itemSubtotal || (order.totalPrice - (order.deliveryFee || 0));
+      // Calculate item subtotal and updated total safely with finite non-negative numbers
+      const existingTotal = Number(order.totalPrice);
+      const existingFee = Number(order.deliveryFee || 0);
+      const fallbackSubtotal = Number.isFinite(existingTotal)
+        ? Math.max(0, existingTotal - (Number.isFinite(existingFee) ? existingFee : 0))
+        : 0;
+      const itemSubtotal =
+        order.itemSubtotal !== undefined && order.itemSubtotal !== null && Number.isFinite(Number(order.itemSubtotal))
+          ? Math.max(0, Number(order.itemSubtotal))
+          : fallbackSubtotal;
       const newTotalPrice = itemSubtotal + logisticsPrice;
 
-      // Update standard order record to note local dispatch request, delivery fee, and courier details
-      await updateDoc(doc(db, "orders", order.id), {
-        status: "accepted",
-        logisticsOfferStatus: "pending",
-        logisticsId: partner.id,
-        logisticsName: partner.companyName,
-        logisticsPhone: partner.phoneNumber || "",
-        logisticsDeliveryPrice: logisticsPrice,
-        deliveryFee: logisticsPrice,
-        deliveryPrice: logisticsPrice,
-        itemSubtotal: itemSubtotal,
-        totalPrice: newTotalPrice,
-        logisticsEstimatedDeliveryTimeline: logisticsTimeline,
-        kwikRiderId: `CAMPUS-${partner.companyName.toUpperCase().replace(/\s+/g, "-")}`,
-        kwikTrackingUrl: "local_logistics",
-        deliveredWorkNotes: `Requested Campus Logistics: ${partner.companyName} (${partner.phoneNumber || "No phone"}) - Timeline: ${logisticsTimeline} (Delivery Fee: ₦${logisticsPrice.toLocaleString()})`,
-        updatedAt: new Date().toISOString()
-      });
+      // 1. Update authoritative order record first
+      try {
+        await updateDoc(doc(db, "orders", order.id), {
+          status: "accepted",
+          logisticsOfferStatus: "pending",
+          logisticsId: partnerId,
+          logisticsName: partnerCompanyName,
+          ...(partnerEmail ? { logisticsEmail: partnerEmail } : {}),
+          logisticsPhone: partnerPhone,
+          sellerAddress: pickupAddr,
+          pickupAddress: pickupAddr,
+          logisticsDeliveryPrice: logisticsPrice,
+          deliveryFee: logisticsPrice,
+          deliveryPrice: logisticsPrice,
+          itemSubtotal: itemSubtotal,
+          totalPrice: newTotalPrice,
+          logisticsEstimatedDeliveryTimeline: logisticsTimeline,
+          logisticsTimeline: logisticsTimeline,
+          kwikRiderId: `CAMPUS-${partnerCompanyName.toUpperCase().replace(/\s+/g, "-")}`,
+          kwikTrackingUrl: "local_logistics",
+          deliveredWorkNotes: `Requested Campus Logistics: ${partnerCompanyName} (${partnerPhone || "No phone"}) - Delivery Day (Set by Seller): ${logisticsTimeline} (Delivery Fee: ₦${logisticsPrice.toLocaleString()})`,
+          updatedAt: nowIso
+        });
+      } catch (orderErr) {
+        handleFirestoreError(orderErr, OperationType.UPDATE, `orders/${order.id}`);
+      }
 
-      // Notify the buyer of courier assignment and delivery fee
-      await addDoc(collection(db, "notifications"), {
-        userId: order.buyerId,
-        title: "Campus Courier Booked 🚚",
-        message: `Seller accepted your order and booked ${partner.companyName} for delivery (Delivery Fee: ₦${logisticsPrice.toLocaleString()}).`,
-        type: "order",
-        isRead: false,
-        createdAt: new Date().toISOString()
-      });
+      const existingDeliveryPin = order.deliveryPin || order.deliveryOtp;
+      const existingSellerPin = order.sellerHandoverPin || order.sellerHandoverOtp;
+
+      const deliveryPayload: Record<string, any> = {
+        orderId: order.id,
+        productName: String(order.productName || "Product"),
+        productImageUrl: String(order.productImageUrl || ""),
+        quantity: Number(order.quantity) > 0 ? Number(order.quantity) : 1,
+        buyerId: String(order.buyerId || ""),
+        buyerName: String(order.buyerName || "Buyer"),
+        buyerPhone: cleanBuyerPhone,
+        buyerAddress: cleanBuyerAddress,
+        sellerId: String(order.sellerId || auth.currentUser.uid),
+        sellerName: String(order.sellerName || currentUser?.displayName || "Shopiversity Merchant"),
+        sellerAddress: pickupAddr,
+        pickupAddress: pickupAddr,
+        campus: String(order.pickupSchool || currentUser?.campus || "General"),
+        status: "pending",
+        logisticsId: partnerId,
+        logisticsName: partnerCompanyName,
+        ...(partnerEmail ? { logisticsEmail: partnerEmail } : {}),
+        logisticsPhone: partnerPhone,
+        deliveryPrice: logisticsPrice,
+        estimatedDeliveryTimeline: logisticsTimeline,
+        ...(order.deliveryTime !== undefined && order.deliveryTime !== null ? { deliveryTime: order.deliveryTime } : {}),
+        ...(order.deliveryTimeUnit ? { deliveryTimeUnit: order.deliveryTimeUnit } : {}),
+        ...(existingDeliveryPin ? { deliveryOtp: String(existingDeliveryPin), deliveryPin: String(existingDeliveryPin) } : {}),
+        ...(existingSellerPin ? { sellerHandoverPin: String(existingSellerPin), sellerHandoverOtp: String(existingSellerPin) } : {}),
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+
+      // 2. Upsert local logistics job record cleanly
+      try {
+        await setDoc(doc(db, "logistics_deliveries", `DLV_${order.id}`), deliveryPayload, { merge: true });
+      } catch (dlvErr) {
+        handleFirestoreError(dlvErr, OperationType.WRITE, `logistics_deliveries/DLV_${order.id}`);
+      }
+
+      // 3. Notify the logistics company and buyer (non-blocking if one notification hits a transient issue)
+      if (partnerNotificationUid) {
+        try {
+          await addDoc(collection(db, "notifications"), {
+            userId: partnerNotificationUid,
+            title: "New Dispatch Booking request!",
+            message: `Seller ${currentUser?.displayName || "Shopiversity Merchant"} booked you to deliver ${order.productName} (x${order.quantity}) to ${order.buyerName} on ${order.pickupSchool || currentUser?.campus || "Campus"}. Delivery Day (Set by Seller): ${logisticsTimeline}.`,
+            type: "logistics",
+            isRead: false,
+            createdAt: nowIso
+          });
+        } catch (notifErr) {
+          console.warn("Courier notification could not be saved:", notifErr);
+        }
+      }
+
+      if (order.buyerId) {
+        try {
+          await addDoc(collection(db, "notifications"), {
+            userId: order.buyerId,
+            title: "Campus Courier Booked 🚚",
+            message: `Seller accepted your order and booked ${partnerCompanyName} for delivery (Delivery Fee: ₦${logisticsPrice.toLocaleString()}). Delivery Day (Set by Seller): ${logisticsTimeline}.`,
+            type: "order",
+            isRead: false,
+            createdAt: nowIso
+          });
+        } catch (buyerNotifErr) {
+          console.warn("Buyer notification could not be saved:", buyerNotifErr);
+        }
+      }
 
       // Brevo Emails to Logistics Company, Buyer, and Seller
       void notifyLogisticsBooked({
         orderId: order.id,
-        order,
+        order: {
+          ...order,
+          sellerAddress: pickupAddr,
+          pickupAddress: pickupAddr,
+          logisticsEmail: partnerEmail || order.logisticsEmail,
+          logisticsEstimatedDeliveryTimeline: logisticsTimeline
+        },
         partner: {
-          id: partner.id,
-          companyName: partner.companyName,
-          email: partner.email,
-          phoneNumber: partner.phoneNumber
+          id: partnerId,
+          companyName: partnerCompanyName,
+          email: partnerEmail || undefined,
+          phoneNumber: partnerPhone
         },
         logisticsPrice,
         timeline: logisticsTimeline,
@@ -2488,10 +2624,9 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
       });
 
       setShowCampusLogisticsModal(false);
-      alert(`Local Campus Dispatch successfully booked with ${partner.companyName}!\nDelivery Timeline: ${logisticsTimeline}\nThey have been notified to pickup and deliver this order.`);
     } catch (err: any) {
-      console.error(err);
-      alert("Failed to assign local logistics: " + err.message);
+      console.error("Failed to assign local logistics:", err);
+      setLogisticsModalError(`Failed to assign local logistics: ${getFirestoreErrorMessage(err)}`);
     } finally {
       setIsHiring(false);
     }
@@ -2499,6 +2634,8 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
 
   React.useEffect(() => {
     if (showCampusLogisticsModal) {
+      setLogisticsModalError(null);
+      setSellerDeliveryDayInput(formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)"));
       fetchCampusLogisticsPartners();
     }
   }, [showCampusLogisticsModal]);
@@ -2607,75 +2744,127 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
   };
 
   const handleOutsourceLogistics = async () => {
+    setLogisticsModalError(null);
+    if (!auth.currentUser) {
+      setLogisticsModalError("Your session has expired. Please sign in again to outsource delivery.");
+      return;
+    }
     if (!outsourceCourierName.trim()) {
-      alert("Please enter the Courier/Company Name.");
+      setLogisticsModalError("Please enter the Courier/Company Name.");
       return;
     }
     setIsOutsourcing(true);
     try {
-      const riderId = `OUTSOURCED-${outsourceCourierName.trim().toUpperCase().replace(/\s+/g, "-")}`;
+      const nowIso = new Date().toISOString();
+      const courierName = outsourceCourierName.trim().slice(0, 200);
+      const riderPhone = String(outsourceRiderPhone || "").trim().slice(0, 60);
+      const riderId = `OUTSOURCED-${courierName.toUpperCase().replace(/\s+/g, "-")}`;
       const trackingUrl = "outsourced";
-      const notesString = `Outsourced to: ${outsourceCourierName.trim()}.${outsourceRiderName ? " Rider: " + outsourceRiderName.trim() : ""}${outsourceRiderPhone ? " (" + outsourceRiderPhone.trim() + ")" : ""}. Fee: ₦${outsourceDeliveryFee.toLocaleString()}.${outsourceNotes ? " Notes: " + outsourceNotes.trim() : ""}`;
+      const notesString = `Outsourced to: ${courierName}.${outsourceRiderName ? " Rider: " + outsourceRiderName.trim() : ""}${riderPhone ? " (" + riderPhone + ")" : ""}. Fee: ₦${outsourceDeliveryFee.toLocaleString()}.${outsourceNotes ? " Notes: " + outsourceNotes.trim() : ""}`;
 
-      const feeNum = Number(outsourceDeliveryFee) || 0;
-      const itemSubtotal = order.itemSubtotal || (order.totalPrice - (order.deliveryFee || 0));
+      const pickupAddr = (
+        formatProductPickupAddress(order, currentUser) ||
+        order.sellerAddress ||
+        currentUser?.deliveryAddress ||
+        currentUser?.location ||
+        "Campus Retail Hub"
+      )
+        .toString()
+        .trim()
+        .slice(0, 1000) || "Campus Retail Hub";
+      const cleanBuyerPhone = String(sanitizeContactPhone(order.buyerPhone) || "").trim().slice(0, 60);
+      const cleanBuyerAddress = String(order.deliveryAddress || "Outsourced Deliveries").trim().slice(0, 1000) || "Outsourced Deliveries";
+
+      const logisticsTimeline = (
+        sellerDeliveryDayInput.trim() ||
+        formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)")
+      ).slice(0, 200);
+      const feeNum = Math.max(0, Number(outsourceDeliveryFee) || 0);
+      const existingTotal = Number(order.totalPrice);
+      const existingFee = Number(order.deliveryFee || 0);
+      const fallbackSubtotal = Number.isFinite(existingTotal)
+        ? Math.max(0, existingTotal - (Number.isFinite(existingFee) ? existingFee : 0))
+        : 0;
+      const itemSubtotal =
+        order.itemSubtotal !== undefined && order.itemSubtotal !== null && Number.isFinite(Number(order.itemSubtotal))
+          ? Math.max(0, Number(order.itemSubtotal))
+          : fallbackSubtotal;
       const newTotalPrice = itemSubtotal + feeNum;
 
-      await updateDoc(doc(db, "orders", order.id), {
-        kwikRiderId: riderId,
-        kwikTrackingUrl: trackingUrl,
-        logisticsOfferStatus: "accepted",
-        logisticsName: outsourceCourierName.trim(),
-        logisticsPhone: outsourceRiderPhone?.trim() || undefined,
-        status: "In Transit",
-        deliveryFee: feeNum,
-        deliveryPrice: feeNum,
-        logisticsDeliveryPrice: feeNum,
-        itemSubtotal: itemSubtotal,
-        totalPrice: newTotalPrice,
-        deliveredWorkNotes: notesString,
-        updatedAt: new Date().toISOString()
-      });
+      try {
+        await updateDoc(doc(db, "orders", order.id), {
+          kwikRiderId: riderId,
+          kwikTrackingUrl: trackingUrl,
+          logisticsOfferStatus: "accepted",
+          logisticsName: courierName,
+          logisticsPhone: riderPhone,
+          sellerAddress: pickupAddr,
+          pickupAddress: pickupAddr,
+          status: "In Transit",
+          deliveryFee: feeNum,
+          deliveryPrice: feeNum,
+          logisticsDeliveryPrice: feeNum,
+          logisticsEstimatedDeliveryTimeline: logisticsTimeline,
+          logisticsTimeline: logisticsTimeline,
+          itemSubtotal: itemSubtotal,
+          totalPrice: newTotalPrice,
+          deliveredWorkNotes: `${notesString} • Delivery Day (Set by Seller): ${logisticsTimeline}`,
+          updatedAt: nowIso
+        });
+      } catch (orderErr) {
+        handleFirestoreError(orderErr, OperationType.UPDATE, `orders/${order.id}`);
+      }
 
-      // Also create a custom entry in logistics_deliveries if we want it to show up on standard logs
-      await setDoc(doc(db, "logistics_deliveries", `DLV_${order.id}`), {
-        orderId: order.id,
-        productName: order.productName,
-        productImageUrl: order.productImageUrl || "",
-        quantity: order.quantity,
-        buyerId: order.buyerId,
-        buyerName: order.buyerName,
-        buyerPhone: order.buyerPhone,
-        buyerAddress: order.deliveryAddress || "Outsourced Deliveries",
-        sellerId: order.sellerId,
-        sellerName: order.sellerName || currentUser?.displayName || "Shopiversity Merchant",
-        sellerAddress: currentUser?.deliveryAddress || currentUser?.location || "Campus Retail Hub",
-        campus: order.pickupSchool || currentUser?.campus || "General",
-        status: "outsourced",
-        logisticsId: "outsourced",
-        logisticsName: outsourceCourierName.trim(),
-        deliveryPrice: Number(outsourceDeliveryFee) || 0,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
+      try {
+        await setDoc(doc(db, "logistics_deliveries", `DLV_${order.id}`), {
+          orderId: order.id,
+          productName: String(order.productName || "Product"),
+          productImageUrl: String(order.productImageUrl || ""),
+          quantity: Number(order.quantity) > 0 ? Number(order.quantity) : 1,
+          buyerId: String(order.buyerId || ""),
+          buyerName: String(order.buyerName || "Buyer"),
+          buyerPhone: cleanBuyerPhone,
+          buyerAddress: cleanBuyerAddress,
+          sellerId: String(order.sellerId || auth.currentUser.uid),
+          sellerName: String(order.sellerName || currentUser?.displayName || "Shopiversity Merchant"),
+          sellerAddress: pickupAddr,
+          pickupAddress: pickupAddr,
+          campus: String(order.pickupSchool || currentUser?.campus || "General"),
+          status: "outsourced",
+          logisticsId: "outsourced",
+          logisticsName: courierName,
+          logisticsPhone: riderPhone,
+          deliveryPrice: feeNum,
+          estimatedDeliveryTimeline: logisticsTimeline,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        }, { merge: true });
+      } catch (dlvErr) {
+        handleFirestoreError(dlvErr, OperationType.WRITE, `logistics_deliveries/DLV_${order.id}`);
+      }
 
       void notifyLogisticsBooked({
         orderId: order.id,
-        order,
+        order: {
+          ...order,
+          sellerAddress: pickupAddr,
+          pickupAddress: pickupAddr,
+          logisticsEstimatedDeliveryTimeline: logisticsTimeline
+        },
         partner: {
           id: "outsourced",
-          companyName: outsourceCourierName.trim(),
-          phoneNumber: outsourceRiderPhone?.trim()
+          companyName: courierName,
+          phoneNumber: riderPhone || undefined
         },
         logisticsPrice: feeNum,
+        timeline: logisticsTimeline,
         sellerName: currentUser?.displayName || order.sellerName
       });
 
       setShowCampusLogisticsModal(false);
-      alert(`Logistics successfully outsourced to ${outsourceCourierName}!\nStatus updated to Out For Delivery.`);
     } catch (err: any) {
       console.error("Outsource booking error:", err);
-      alert("Failed to outsource logistics: " + err.message);
+      setLogisticsModalError(`Failed to outsource logistics: ${getFirestoreErrorMessage(err)}`);
     } finally {
       setIsOutsourcing(false);
     }
@@ -2796,6 +2985,22 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
               {order.measureType && ` • ${order.measureAmount} ${order.measureType} per unit`}
               {order.sellerEarnings && ` (You get: ₦${order.sellerEarnings.toLocaleString()})`}
             </p>
+            {(sanitizeContactPhone(order.buyerPhone) || order.deliveryAddress?.trim()) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                {sanitizeContactPhone(order.buyerPhone) && (
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                    Buyer Phone: {sanitizeContactPhone(order.buyerPhone)}
+                  </span>
+                )}
+                {order.deliveryAddress?.trim() && (
+                  <span className="inline-flex items-center gap-1 font-medium break-words">
+                    <MapPin className="w-3 h-3 text-orange-500 shrink-0" />
+                    Dropoff: {order.deliveryAddress}
+                  </span>
+                )}
+              </div>
+            )}
             {order.menuItemName && (
               <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mt-1">
                 Selected Option: {order.menuItemName}
@@ -3063,20 +3268,16 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                             <Truck className="w-4 h-4" />
                           </div>
                           <div>
-                            <p className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <p className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                               {order.logisticsName || (order.kwikRiderId?.startsWith("CAMPUS-") ? order.kwikRiderId.replace("CAMPUS-", "").replace(/-/g, " ") : "Courier Assigned")}
-                              {order.logisticsOfferStatus === "pending" ? (
-                                <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                                  (Awaiting courier confirmation & timeline)
-                                </span>
-                              ) : order.logisticsEstimatedDeliveryTimeline ? (
-                                <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                                  ({order.logisticsEstimatedDeliveryTimeline})
-                                </span>
-                              ) : null}
+                              <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                                ({formatSellerDeliverySchedule(order)})
+                              </span>
                             </p>
                             <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                              Live courier delivery monitor to buyer • Managed by courier
+                              {order.logisticsOfferStatus === "pending"
+                                ? "Awaiting courier acceptance • Delivery day set by you (Seller)"
+                                : "Live courier delivery to buyer • Delivery day set by you (Seller)"}
                             </p>
                           </div>
                         </div>
@@ -3647,11 +3848,75 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
               </button>
             </div>
 
+            {/* Seller-Set Delivery Day Selector */}
+            <div className="mb-5 p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 space-y-2.5 text-left">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  Delivery Day (Set by Seller)
+                </span>
+                <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  Fixed by you • Courier cannot change
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Today (Same Day)",
+                  "Tomorrow",
+                  formatSellerDeliverySchedule({ deliveryTime: order.deliveryTime, deliveryTimeUnit: order.deliveryTimeUnit, createdAt: order.createdAt }, "Within 1 Day (Set by Seller)"),
+                  "Within 2 Days",
+                  "Within 3 Days",
+                ]
+                  .filter((v, idx, arr) => v && arr.indexOf(v) === idx)
+                  .map((preset) => (
+                    <button
+                      key={`seller-day-${preset}`}
+                      type="button"
+                      onClick={() => setSellerDeliveryDayInput(preset)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all border cursor-pointer",
+                        sellerDeliveryDayInput === preset
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                          : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-emerald-200 dark:border-emerald-800 hover:border-emerald-500"
+                      )}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={sellerDeliveryDayInput}
+                  onChange={(e) => setSellerDeliveryDayInput(e.target.value)}
+                  placeholder="Enter delivery day or date (e.g. Tomorrow by 4 PM)"
+                  className="flex-1 h-9 px-3 text-xs font-semibold bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-xl outline-none focus:border-emerald-500 text-slate-800 dark:text-white"
+                />
+                <input
+                  type="date"
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    const picked = new Date(`${e.target.value}T00:00:00`);
+                    if (!Number.isNaN(picked.getTime())) {
+                      setSellerDeliveryDayInput(
+                        picked.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })
+                      );
+                    }
+                  }}
+                  title="Pick a specific delivery date"
+                  className="h-9 px-2.5 text-xs font-semibold bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 rounded-xl outline-none focus:border-emerald-500 text-slate-700 dark:text-slate-200 cursor-pointer"
+                />
+              </div>
+            </div>
+
             {/* Delivery Option Tabs */}
             <div className="flex border-b border-slate-100 dark:border-slate-800 mb-6">
               <button
                 type="button"
-                onClick={() => setDeliveryTab("registered")}
+                onClick={() => {
+                  setLogisticsModalError(null);
+                  setDeliveryTab("registered");
+                }}
                 className={cn(
                   "flex-1 pb-3 text-xs font-bold uppercase tracking-wider border-b-2 transition-all cursor-pointer bg-transparent",
                   deliveryTab === "registered"
@@ -3663,7 +3928,10 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
               </button>
               <button
                 type="button"
-                onClick={() => setDeliveryTab("outsource")}
+                onClick={() => {
+                  setLogisticsModalError(null);
+                  setDeliveryTab("outsource");
+                }}
                 className={cn(
                   "flex-1 pb-3 text-xs font-bold uppercase tracking-wider border-b-2 transition-all cursor-pointer bg-transparent",
                   deliveryTab === "outsource"
@@ -3674,6 +3942,13 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                 🤝 Outsource Delivery
               </button>
             </div>
+
+            {logisticsModalError && (
+              <div className="mb-4 p-3.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 rounded-2xl text-red-700 dark:text-red-300 text-xs font-bold flex items-start gap-2.5 text-left">
+                <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">{logisticsModalError}</p>
+              </div>
+            )}
 
             {deliveryTab === "registered" ? (
               loadingLogistics ? (
@@ -3716,7 +3991,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300 flex items-center gap-1">
-                                  ⏱️ <span className="text-slate-500 font-medium">Turnaround:</span> Decided upon order acceptance (based on product & route)
+                                  📅 <span className="text-slate-500 font-medium">Delivery Day:</span> {sellerDeliveryDayInput.trim() || formatSellerDeliverySchedule(order)} (Set by Seller)
                                 </span>
                               </div>
                               <div className="flex flex-wrap gap-1">
@@ -6626,10 +6901,37 @@ function AddProductForm({
       </div>
         
         {!isFoodAndDrinks && (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <label className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest ml-1">
-              {category === "Academic & Tutoring" ? "Home Teaching (In-person) Availability" : "Available for Delivery / Pickup in"}
+              {category === "Academic & Tutoring" ? "Home Teaching (In-person) Availability" : "Delivery Day / Timeframe (Set by Seller)"}
             </label>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "Same Day (4 hrs)", val: "4", unit: "hours" as const },
+                { label: "1 Day", val: "1", unit: "days" as const },
+                { label: "2 Days", val: "2", unit: "days" as const },
+                { label: "3 Days", val: "3", unit: "days" as const },
+                { label: "5 Days", val: "5", unit: "days" as const },
+                { label: "1 Week", val: "1", unit: "weeks" as const },
+              ].map((preset) => (
+                <button
+                  key={`prod-day-preset-${preset.label}`}
+                  type="button"
+                  onClick={() => {
+                    setDeliveryTime(preset.val);
+                    setDeliveryTimeUnit(preset.unit);
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all border cursor-pointer",
+                    deliveryTime === preset.val && deliveryTimeUnit === preset.unit
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                      : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400"
+                  )}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <div className="flex gap-3">
               <input 
                 required
@@ -6656,7 +6958,7 @@ function AddProductForm({
               </select>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold ml-1">
-              Availability Notice: Ready within {formatAvailability(deliveryTime, deliveryTimeUnit)}
+              Delivery Day Notice (Set by You): Ready for delivery within {formatAvailability(deliveryTime, deliveryTimeUnit)} — couriers follow the day you set.
             </p>
           </div>
         )}

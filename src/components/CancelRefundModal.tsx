@@ -16,8 +16,9 @@ import {
   DollarSign
 } from "lucide-react";
 import { cn } from "../lib/utils";
-import { doc, updateDoc, increment, addDoc, collection, getDoc } from "firebase/firestore";
+import { doc, updateDoc, setDoc, increment, addDoc, collection, getDoc } from "firebase/firestore";
 import { db, auth } from "../firebase";
+import { notifyOrderCancelled } from "../utils/orderEmailNotifications";
 
 interface CancelRefundModalProps {
   order: Order | null;
@@ -197,6 +198,55 @@ export default function CancelRefundModal({
           console.warn("Notification error:", notifErr);
         }
       }
+
+      // 4b. Sync cancellation to logistics_deliveries & notify assigned logistics courier
+      const nowCancelledAt = new Date().toISOString();
+      if (order.logisticsId || (order.deliveryType || "").toLowerCase() === "delivery") {
+        try {
+          const dlvRef = doc(db, "logistics_deliveries", `DLV_${order.id}`);
+          const dlvSnap = await getDoc(dlvRef);
+          if (dlvSnap.exists()) {
+            await updateDoc(dlvRef, {
+              status: "cancelled",
+              updatedAt: nowCancelledAt
+            });
+          } else if (order.logisticsId && order.logisticsId !== "outsourced") {
+            await setDoc(dlvRef, {
+              orderId: order.id,
+              status: "cancelled",
+              logisticsId: order.logisticsId,
+              logisticsName: order.logisticsName || "Logistics Partner",
+              updatedAt: nowCancelledAt
+            }, { merge: true });
+          }
+        } catch (dlvErr) {
+          console.warn("Logistics delivery cancellation sync error:", dlvErr);
+        }
+      }
+
+      if (order.logisticsId && order.logisticsId !== "outsourced") {
+        try {
+          await addDoc(collection(db, "notifications"), {
+            userId: order.logisticsId,
+            title: "Delivery Cancelled by Buyer",
+            message: `Order for ${order.productName} was cancelled by the buyer. No pickup or delivery is required.`,
+            type: "logistics",
+            isRead: false,
+            createdAt: nowCancelledAt
+          });
+        } catch (logNotifErr) {
+          console.warn("Logistics notification error:", logNotifErr);
+        }
+      }
+
+      // 4c. Send transactional cancellation emails to Seller, Buyer, and Logistics Partner
+      void notifyOrderCancelled({
+        orderId: order.id,
+        order,
+        cancelledBy: "buyer",
+        reason: fullReasonString,
+        buyerEmail: currentUser?.email || auth.currentUser?.email
+      });
 
       // 5. Also ping backend API for centralized record tracking
       if (isPaid) {

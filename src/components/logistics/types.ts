@@ -33,14 +33,22 @@ export interface DeliveryJob {
   buyerAddress: string;
   sellerId: string;
   sellerName: string;
-  sellerPhone?: string;
   sellerAddress: string;
+  pickupAddress?: string;
   campus: string;
   status: "pending" | "accepted" | "picked_up" | "in_transit" | "delivered" | "cancelled";
   logisticsId?: string;
   logisticsName?: string;
+  logisticsEmail?: string;
+  logisticsPhone?: string;
   deliveryPrice: number;
   estimatedDeliveryTimeline?: string;
+  deliveryTime?: number;
+  deliveryTimeUnit?: "hours" | "days" | "weeks";
+  deliveryOtp?: string;
+  deliveryPin?: string;
+  sellerHandoverPin?: string;
+  sellerHandoverOtp?: string;
   createdAt: string;
   updatedAt: string;
 }

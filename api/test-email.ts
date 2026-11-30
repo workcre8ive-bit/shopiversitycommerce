@@ -78,6 +78,34 @@ export default async function handler(req: any, res: any) {
     }
   }
 
+  const rawPublicSite =
+    (process.env.PUBLIC_WEBSITE_URL ||
+      process.env.WEBSITE_URL ||
+      process.env.SITE_URL ||
+      process.env.APP_URL ||
+      process.env.VITE_PUBLIC_SITE_URL ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "")).trim().replace(/\/+$/, "");
+  const isRestrictedOrigin = (urlStr: string) => {
+    try {
+      const h = new URL(urlStr).hostname.toLowerCase();
+      return (
+        h === "localhost" ||
+        h === "127.0.0.1" ||
+        h.endsWith(".aistudio.google.com") ||
+        h === "aistudio.google.com" ||
+        h.startsWith("ais-dev-") ||
+        h.startsWith("ais-pre-") ||
+        h.endsWith(".run.app")
+      );
+    } catch {
+      return true;
+    }
+  };
+  const websiteOrigin =
+    rawPublicSite && /^https?:\/\//i.test(rawPublicSite) && !isRestrictedOrigin(rawPublicSite)
+      ? rawPublicSite
+      : "https://shopiversity.app";
+
   const testHtml = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 24px;">
       <div style="text-align: center; padding-bottom: 24px; border-bottom: 2px solid #ff6b00;">
@@ -128,6 +156,12 @@ export default async function handler(req: any, res: any) {
           • Vendor Sales Alerts &amp; Logistics Dispatch Updates<br/>
           • 3-Day Refund Countdown &amp; Return Processing
         </p>
+      </div>
+
+      <div style="text-align: center; margin: 24px 0;">
+        <a href="${websiteOrigin}/" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #ff6b00; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 800; padding: 14px 28px; border-radius: 14px;">
+          Open Shopiversity Website
+        </a>
       </div>
 
       <div style="text-align: center; color: #94a3b8; font-size: 11px; border-top: 1px solid #f1f5f9; padding-top: 20px;">

@@ -567,6 +567,7 @@ export default function App() {
     return window.location.pathname.replace(/\/+$/, "") === "/payment/escrow/return";
   });
   const [focusedOrderId, setFocusedOrderId] = React.useState<string | null>(null);
+  const [focusedPinModal, setFocusedPinModal] = React.useState<"seller" | "buyer" | null>(null);
   const [pendingOrderRedirectAfterAuth, setPendingOrderRedirectAfterAuth] = React.useState<boolean>(false);
   const [isSidebarOpen, setIsSidebarOpen] = React.useState(false);
   const [activeTab, setActiveTabState] = React.useState("market");
@@ -939,6 +940,46 @@ export default function App() {
       }).catch((err) => {
         console.error("Error loading deep-linked product:", err);
       });
+    }
+
+    const tabParam = (urlParams.get("tab") || "").trim().toLowerCase();
+    const orderParam = (urlParams.get("order") || "").trim();
+    const pinModalParam = (urlParams.get("pinModal") || "").trim().toLowerCase();
+
+    if (orderParam) {
+      setFocusedOrderId(orderParam);
+    }
+    if (pinModalParam === "seller" || pinModalParam === "buyer") {
+      setFocusedPinModal(pinModalParam);
+    }
+
+    if (tabParam) {
+      if (tabParam === "seller" || tabParam === "dashboard") {
+        setActiveRole("seller");
+        setActiveTab(orderParam ? "orders" : "dashboard");
+      } else if (tabParam === "logistics") {
+        setActiveTab("logistics");
+      } else if (tabParam === "orders") {
+        setActiveTab("orders");
+      } else if (tabParam === "marketplace" || tabParam === "market") {
+        setActiveTab("market");
+      } else if (tabParam === "cart") {
+        setActiveTab("cart");
+      } else if (tabParam === "profile" || tabParam === "settings") {
+        setActiveTab("settings");
+      } else if (tabParam === "support") {
+        setActiveTab("support");
+      } else if (tabParam === "feedback" || tabParam === "feedback-help") {
+        setActiveTab("feedback-help");
+      } else if (tabParam === "auth" || tabParam === "login") {
+        setAuthMode("login");
+        setActiveTab("auth");
+      } else if (tabParam === "signup") {
+        setAuthMode("signup");
+        setActiveTab("signup");
+      } else if (tabParam === "admin") {
+        setIsSecretAdminModalOpen(true);
+      }
     }
 
     // Check for Secret Super-Admin Gateway Link & Dynamic Passkey in URL
@@ -3223,6 +3264,8 @@ export default function App() {
                   initialProductType="good"
                   initialEditingProduct={pendingEditProduct}
                   onClearEditingProduct={() => setPendingEditProduct(null)}
+                  initialOrderId={focusedOrderId}
+                  onOrderFocused={() => setFocusedOrderId(null)}
                   userProfile={currentUser}
                   appNotifications={notifications}
                 />
@@ -3440,6 +3483,13 @@ export default function App() {
                 exit={{ opacity: 0, y: -10 }}
               >
                 <LogisticsHub 
+                  initialDashboardTab={focusedOrderId ? "active-deliveries" : undefined}
+                  initialOrderId={focusedOrderId}
+                  initialPinModal={focusedPinModal}
+                  onDeepLinkHandled={() => {
+                    setFocusedOrderId(null);
+                    setFocusedPinModal(null);
+                  }}
                   onBackToMarket={() => {
                     setActiveRole("buyer");
                     setActiveTab("market");

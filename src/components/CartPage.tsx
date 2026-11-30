@@ -18,12 +18,22 @@ import {
   Sparkles,
   Store,
   Check,
-  AlertCircle
+  AlertCircle,
+  MapPin,
+  Phone
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { auth, db } from "../firebase";
 import { collection, addDoc, doc, updateDoc, getDoc, query, where, getDocs, setDoc } from "firebase/firestore";
-import { cn, generateSixDigitPin } from "../lib/utils";
+import {
+  cn,
+  generateSixDigitPin,
+  sanitizeContactPhone,
+  resolveUserPhone,
+  resolveUserDeliveryAddress,
+  formatProductPickupAddress,
+  formatSellerDeliverySchedule
+} from "../lib/utils";
 import { handleFirestoreError, OperationType } from "../lib/firebase-errors";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
@@ -64,7 +74,21 @@ export default function CartPage({
   const [paymentMethod, setPaymentMethod] = React.useState<"online" | "pod" | "physical">("online");
   const [checkoutError, setCheckoutError] = React.useState<string | null>(null);
   const [selectedItemKeys, setSelectedItemKeys] = React.useState<string[]>([]);
+  const [buyerPhoneInput, setBuyerPhoneInput] = React.useState<string>(() => resolveUserPhone(currentUser));
+  const [deliveryAddressInput, setDeliveryAddressInput] = React.useState<string>(() => resolveUserDeliveryAddress(currentUser));
+  const [saveContactToProfile, setSaveContactToProfile] = React.useState<boolean>(true);
   const isCreating = React.useRef(false);
+
+  React.useEffect(() => {
+    const profilePhone = resolveUserPhone(currentUser);
+    const profileAddr = resolveUserDeliveryAddress(currentUser);
+    if (profilePhone) {
+      setBuyerPhoneInput((prev) => (prev.trim() ? prev : profilePhone));
+    }
+    if (profileAddr) {
+      setDeliveryAddressInput((prev) => (prev.trim() ? prev : profileAddr));
+    }
+  }, [currentUser]);
 
   const [reservationNow, setReservationNow] = React.useState<number>(() => Date.now());
   React.useEffect(() => {
@@ -230,18 +254,29 @@ export default function CartPage({
         let dbSellerPhone = "";
         let dbSellerAddress = "";
         let dbSellerEmail = "";
+        let sellerData: Record<string, any> = {};
         try {
           const sellerSnap = await getDoc(doc(db, "users", item.sellerId));
           if (sellerSnap.exists()) {
-            const sData = sellerSnap.data();
-            dbSellerName = sData.displayName || "Merchant";
-            dbSellerPhone = sData.phoneNumber || sData.phone || "";
-            dbSellerAddress = sData.deliveryAddress || sData.location || sData.campus || "";
-            dbSellerEmail = sData.email || "";
+            sellerData = sellerSnap.data();
+            dbSellerName = String(sellerData.displayName || "Merchant").trim() || "Merchant";
+            dbSellerPhone = String(sellerData.phoneNumber || sellerData.phone || "").trim().slice(0, 60);
+            dbSellerAddress = String(sellerData.deliveryAddress || sellerData.location || sellerData.campus || "").trim().slice(0, 1000);
+            dbSellerEmail = String(sellerData.email || "").trim().slice(0, 320);
           }
         } catch (err) {
           console.error("Error fetching seller profile details:", err);
         }
+
+        const productRef = doc(db, "products", item.productId);
+        const productSnap = await getDoc(productRef);
+        const prodData: Record<string, any> | undefined = productSnap.exists() ? productSnap.data() : undefined;
+
+        const formattedPickupAddress =
+          String(formatProductPickupAddress(prodData || {}, sellerData) || dbSellerAddress || "").trim().slice(0, 1000);
+
+        const resolvedBuyerPhone = String(sanitizeContactPhone(buyerPhoneInput) || resolveUserPhone(currentUser) || "N/A").trim().slice(0, 60);
+        const resolvedDeliveryAddress = String(deliveryAddressInput.trim() || resolveUserDeliveryAddress(currentUser) || "").trim().slice(0, 1000);
 
         let randPrd = "";
         for (let i = 0; i < 6; i++) {
@@ -267,12 +302,19 @@ export default function CartPage({
           buyerId: auth.currentUser!.uid,
           buyerName: currentUser?.displayName || "Anonymous",
           buyerEmail: currentUser?.email || auth.currentUser?.email || "",
-          buyerPhone: currentUser?.phoneNumber || "N/A",
+          buyerPhone: resolvedBuyerPhone,
           sellerId: item.sellerId,
           sellerName: dbSellerName,
           sellerEmail: dbSellerEmail,
           sellerPhone: dbSellerPhone,
-          sellerAddress: dbSellerAddress,
+          sellerAddress: formattedPickupAddress || dbSellerAddress,
+          ...(formattedPickupAddress ? { pickupAddress: formattedPickupAddress } : {}),
+          ...(prodData?.pickupSchool ? { pickupSchool: prodData.pickupSchool } : {}),
+          ...(prodData?.pickupState ? { pickupState: prodData.pickupState } : {}),
+          ...(prodData?.pickupLga ? { pickupLga: prodData.pickupLga } : {}),
+          ...(prodData?.schoolAddress ? { schoolAddress: prodData.schoolAddress } : {}),
+          ...(prodData?.schoolLocation ? { schoolLocation: prodData.schoolLocation } : {}),
+          ...(prodData?.businessAddress ? { businessAddress: prodData.businessAddress } : {}),
           productId: item.productId,
           productName: item.name,
           productImageUrl: item.imageUrl || "",
@@ -292,7 +334,7 @@ export default function CartPage({
             options?.initialOrderStatus ||
             (item.ticketTierId ? "acquired" : (item.type === "service" ? "accepted" : "Pending Seller Acceptance")),
           createdAt: new Date().toISOString(),
-          deliveryAddress: currentUser?.deliveryAddress || "",
+          deliveryAddress: resolvedDeliveryAddress,
           type: item.type || "good",
           ...(isOneDollarItem ? {
             isOneDollar: true,
@@ -321,12 +363,20 @@ export default function CartPage({
           ...(item.formResponses ? { formResponses: item.formResponses } : {})
         };
 
-        const productRef = doc(db, "products", item.productId);
-        const productSnap = await getDoc(productRef);
-        if (productSnap.exists()) {
-          const prodData = productSnap.data();
+        const sellerSchedule = formatSellerDeliverySchedule(
+          {
+            deliveryTime: prodData?.deliveryTime || 1,
+            deliveryTimeUnit: prodData?.deliveryTimeUnit || "days",
+            createdAt: orderData.createdAt,
+          },
+          "Within 1 Day (Set by Seller)"
+        );
+
+        if (prodData) {
           (orderData as any).deliveryTime = prodData.deliveryTime || 1;
           (orderData as any).deliveryTimeUnit = prodData.deliveryTimeUnit || "days";
+          (orderData as any).logisticsEstimatedDeliveryTimeline = sellerSchedule;
+          (orderData as any).logisticsTimeline = sellerSchedule;
           if (prodData.location) {
             (orderData as any).location = prodData.location;
           }
@@ -345,14 +395,18 @@ export default function CartPage({
             productName: item.name,
             commissionRate
           });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, "orders");
+        }
+        try {
           await addDoc(collection(db, "analytics"), {
             productId: item.productId,
             sellerId: item.sellerId,
             type: "purchase",
             timestamp: new Date().toISOString()
           });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, "orders");
+        } catch (analyticsErr) {
+          console.warn("Purchase analytics write skipped:", analyticsErr);
         }
 
         // 2. Decrement stock (One Dollar promo stock tracked on oneDollarListings; regular catalog stock on products)
@@ -397,21 +451,28 @@ export default function CartPage({
         }
 
         // 3. Automated registered logistics integration if configured (NEVER for One Dollar items!)
-        let bookedLogisticsPartner: { id?: string; name?: string; deliveryPrice?: number } | null = null;
-        if (!isOneDollarItem && productSnap.exists()) {
-          const prodData = productSnap.data();
+        let bookedLogisticsPartner: { id?: string; name?: string; email?: string; deliveryPrice?: number } | null = null;
+        if (!isOneDollarItem && prodData) {
           if (prodData.logisticsType === "registered" && prodData.logisticsCompanyId) {
             try {
               let resolvedDeliveryPrice = Number(prodData.deliveryPrice) > 0 ? Number(prodData.deliveryPrice) : 0;
-              if (resolvedDeliveryPrice <= 0) {
-                try {
-                  const compSnap = await getDoc(doc(db, "logistics_companies", prodData.logisticsCompanyId));
-                  if (compSnap.exists()) {
-                    const compFee = Number(compSnap.data()?.baseDeliveryPrice) || 0;
+              let compEmail = "";
+              let compName = prodData.logisticsCompanyName || "Shopiversity Logistics";
+              try {
+                const compSnap = await getDoc(doc(db, "logistics_companies", prodData.logisticsCompanyId));
+                if (compSnap.exists()) {
+                  const compData = compSnap.data();
+                  compEmail = (compData?.email || compData?.companyEmail || compData?.contactEmail || "").trim();
+                  if (compData?.companyName) compName = compData.companyName;
+                  if (resolvedDeliveryPrice <= 0) {
+                    const compFee = Number(compData?.baseDeliveryPrice) || 0;
                     if (compFee > 0) resolvedDeliveryPrice = compFee;
                   }
-                } catch {}
-              }
+                }
+              } catch {}
+
+              const fullPickupAddr =
+                formattedPickupAddress || prodData.location || dbSellerAddress || "Campus Retail Hub";
 
               const deliveryPayload = {
                 orderId: orderId,
@@ -420,16 +481,21 @@ export default function CartPage({
                 quantity: item.quantity,
                 buyerId: auth.currentUser!.uid,
                 buyerName: currentUser?.displayName || "Anonymous",
-                buyerPhone: currentUser?.phoneNumber || "N/A",
-                buyerAddress: currentUser?.deliveryAddress || "Campus Deliveries",
+                buyerPhone: resolvedBuyerPhone,
+                buyerAddress: resolvedDeliveryAddress || "Campus Deliveries",
                 sellerId: item.sellerId,
                 sellerName: dbSellerName,
-                sellerAddress: prodData.location || "Campus Retail Hub",
+                sellerAddress: fullPickupAddr,
+                pickupAddress: fullPickupAddr,
                 campus: prodData.pickupSchool || currentUser?.campus || "General",
                 status: "pending",
                 logisticsId: prodData.logisticsCompanyId,
-                logisticsName: prodData.logisticsCompanyName || "Shopiversity Logistics",
+                logisticsName: compName,
+                ...(compEmail ? { logisticsEmail: compEmail } : {}),
                 deliveryPrice: resolvedDeliveryPrice,
+                estimatedDeliveryTimeline: sellerSchedule,
+                deliveryTime: prodData.deliveryTime || 1,
+                deliveryTimeUnit: prodData.deliveryTimeUnit || "days",
                 deliveryOtp,
                 deliveryPin: deliveryOtp,
                 sellerHandoverPin,
@@ -443,7 +509,7 @@ export default function CartPage({
               await addDoc(collection(db, "notifications"), {
                 userId: prodData.logisticsCompanyId,
                 title: "New Dispatch Booking request!",
-                message: `Seller ${dbSellerName} booked you to deliver ${item.name} (x${item.quantity}) to ${currentUser?.displayName || "Anonymous"} on ${prodData.pickupSchool || currentUser?.campus || "Campus"}.`,
+                message: `Seller ${dbSellerName} booked you to deliver ${item.name} (x${item.quantity}) to ${currentUser?.displayName || "Anonymous"} on ${prodData.pickupSchool || currentUser?.campus || "Campus"}. Delivery Day (Set by Seller): ${sellerSchedule}.`,
                 type: "logistics",
                 isRead: false,
                 createdAt: new Date().toISOString()
@@ -451,14 +517,23 @@ export default function CartPage({
 
               await updateDoc(doc(db, "orders", orderId), {
                 logisticsOfferStatus: "pending",
-                kwikRiderId: `CAMPUS-${(prodData.logisticsCompanyName || "LOGISTICS").toUpperCase().replace(/\s+/g, "-")}`,
+                logisticsId: prodData.logisticsCompanyId,
+                logisticsName: compName,
+                ...(compEmail ? { logisticsEmail: compEmail } : {}),
+                logisticsDeliveryPrice: resolvedDeliveryPrice,
+                deliveryFee: resolvedDeliveryPrice,
+                deliveryPrice: resolvedDeliveryPrice,
+                logisticsEstimatedDeliveryTimeline: sellerSchedule,
+                logisticsTimeline: sellerSchedule,
+                kwikRiderId: `CAMPUS-${compName.toUpperCase().replace(/\s+/g, "-")}`,
                 kwikTrackingUrl: "local_logistics",
-                deliveredWorkNotes: `Automated Registered Logistics: ${prodData.logisticsCompanyName || "Logistics Partner"}`
+                deliveredWorkNotes: `Automated Registered Logistics: ${compName} • Delivery Day (Set by Seller): ${sellerSchedule}`
               });
 
               bookedLogisticsPartner = {
                 id: prodData.logisticsCompanyId,
-                name: prodData.logisticsCompanyName || "Shopiversity Logistics",
+                name: compName,
+                email: compEmail || undefined,
                 deliveryPrice: resolvedDeliveryPrice
               };
             } catch (logErr) {
@@ -487,7 +562,12 @@ export default function CartPage({
           orderId,
           order: {
             ...orderData,
-            campus: currentUser?.campus || "Campus"
+            ...(bookedLogisticsPartner?.id ? {
+              logisticsId: bookedLogisticsPartner.id,
+              logisticsName: bookedLogisticsPartner.name,
+              logisticsEmail: bookedLogisticsPartner.email
+            } : {}),
+            campus: prodData?.pickupSchool || currentUser?.campus || "Campus"
           },
           buyerEmail,
           sellerEmail: dbSellerEmail,
@@ -537,6 +617,24 @@ export default function CartPage({
       });
 
       await Promise.all(orderPromises);
+
+      // Persist buyer's phone/delivery address back to their profile when enabled
+      if (saveContactToProfile && auth.currentUser) {
+        const cleanPhone = sanitizeContactPhone(buyerPhoneInput);
+        const cleanAddr = deliveryAddressInput.trim();
+        const profileUpdates: Record<string, any> = {};
+        if (cleanPhone && cleanPhone !== currentUser?.phoneNumber) {
+          profileUpdates.phoneNumber = cleanPhone;
+        }
+        if (cleanAddr && cleanAddr !== currentUser?.deliveryAddress) {
+          profileUpdates.deliveryAddress = cleanAddr;
+        }
+        if (Object.keys(profileUpdates).length > 0) {
+          updateDoc(doc(db, "users", auth.currentUser.uid), profileUpdates).catch((err) => {
+            console.warn("Unable to sync buyer contact to profile:", err);
+          });
+        }
+      }
       
       // Remove ordered items from cart
       uniqueSelectedItems.forEach(item => {
@@ -644,6 +742,17 @@ export default function CartPage({
         setCheckoutError(`"${selectedItem.name}" only has ${liveMaxStock} left in inventory. Please reduce the quantity to ${liveMaxStock} or less before checking out.`);
         return;
       }
+    }
+
+    const cleanBuyerPhone = sanitizeContactPhone(buyerPhoneInput);
+    if (!cleanBuyerPhone || cleanBuyerPhone.replace(/\D/g, "").length < 7) {
+      setCheckoutError("Please enter a valid contact phone number so the seller and courier can reach you.");
+      return;
+    }
+
+    if (deliveryType === "delivery" && deliveryAddressInput.trim().length < 4) {
+      setCheckoutError("Please enter your full campus/hostel delivery address before checking out.");
+      return;
     }
 
     // One Dollar checkout: strictly Paystack only
@@ -1033,6 +1142,72 @@ export default function CartPage({
                   </button>
                 )}
               </div>
+            </div>
+
+            {/* Customer Phone & Delivery Address (auto-filled from profile or editable inline) */}
+            <div className="space-y-3 p-4 rounded-2xl bg-slate-50/80 dark:bg-zinc-850/60 border border-slate-200/80 dark:border-zinc-800">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-zinc-300 flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-[#ff6b00]" />
+                  Your Contact &amp; Address
+                </label>
+                {resolveUserPhone(currentUser) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pPhone = resolveUserPhone(currentUser);
+                      const pAddr = resolveUserDeliveryAddress(currentUser);
+                      if (pPhone) setBuyerPhoneInput(pPhone);
+                      if (pAddr) setDeliveryAddressInput(pAddr);
+                    }}
+                    className="text-[10px] font-bold text-[#ff6b00] hover:underline bg-transparent border-none p-0 cursor-pointer"
+                  >
+                    Use Profile Info
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider block">
+                  Your Phone Number *
+                </label>
+                <input
+                  type="tel"
+                  value={buyerPhoneInput}
+                  onChange={(e) => setBuyerPhoneInput(e.target.value)}
+                  placeholder="e.g. 08012345678"
+                  className="w-full h-10 px-3 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white outline-none focus:border-[#ff6b00]"
+                />
+                <p className="text-[10px] text-slate-400 dark:text-zinc-500">
+                  Pre-filled from your profile when available — only shared with your courier &amp; order records.
+                </p>
+              </div>
+
+              {deliveryType === "delivery" && (
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-[#ff6b00]" />
+                    Full Delivery Address *
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={deliveryAddressInput}
+                    onChange={(e) => setDeliveryAddressInput(e.target.value)}
+                    placeholder="Hostel / Block / Room No, Faculty, Street or Campus Landmark..."
+                    className="w-full p-2.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs font-medium text-slate-900 dark:text-white outline-none focus:border-[#ff6b00] resize-none"
+                  />
+                </div>
+              )}
+
+              <label className="flex items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-zinc-400 cursor-pointer select-none pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={saveContactToProfile}
+                  onChange={(e) => setSaveContactToProfile(e.target.checked)}
+                  className="rounded border-slate-300 text-[#ff6b00] focus:ring-[#ff6b00]"
+                />
+                <span>Save phone &amp; address to my profile</span>
+              </label>
             </div>
 
             {/* Mixed Cart Guard */}

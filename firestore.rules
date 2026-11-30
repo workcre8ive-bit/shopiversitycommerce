@@ -248,128 +248,48 @@ service cloud.firestore {
              (!('location' in data) || data.location is string);
     }
 
-    function isValidOrder(data) {
-      return hasOnlyAllowedFields(data, [
-        'id', 'buyerId', 'buyerName', 'buyerEmail', 'buyerPhone', 'sellerId', 'sellerName', 
-        'productId', 'productName', 'productImageUrl', 'quantity', 'totalPrice', 'commissionAmount', 
-        'referrerId', 'referralCommissionAmount', 'referralCommissionAwarded', 'sellerEarnings', 
-        'deliveryType', 'paymentMethod', 'paymentStatus', 'paymentReference', 'escrowStatus', 
-        'disputeStatus', 'status', 'createdAt', 'acceptedAt', 'deliveredAt', 'cancelledAt', 
-        'disputedAt', 'deliveryDeadline', 'sellerProofUrl', 'sellerProofAt', 'hiddenFromHistory', 
-        'hiddenFromSeller', 'deliveryAddress', 'ticketTierId', 'ticketTierName', 'formResponses', 
-        'menuItemId', 'menuItemName', 'measureType', 'measureAmount', 'deliveryTime', 'deliveryTimeUnit', 
-        'serialNumber', 'uniqueOrderId', 'uniqueProductId', 'countdownDuration', 'updatedAt', 
-        'processedAt', 'isOfflineGenerated', 'topUpStatus', 'topUpTransactionId', 'topUpError', 
-        'hasReviewed', 'kwikRiderId', 'kwikTrackingUrl', 'type', 'location', 'cheapDataHubPlanId', 
-        'cheapDataHubNetworkCode', 'logisticsOfferStatus', 'deliveredWorkNotes', 'confirmOrderPressed', 
-        'deliveryFee', 'deliveryPrice', 'logisticsId', 'logisticsName', 'logisticsPhone', 
-        'logisticsDeliveryPrice', 'logisticsEstimatedDeliveryTimeline', 'logisticsAssignedAt', 
-        'logisticsAcceptedAt', 'logisticsTimeline', 'deliveryStatus', 'logisticsStatus',
-        'pickedUpAt', 'outForDeliveryAt', 'handedOverAt', 'handedOverBySellerAt',
-        // Refund and dispute fields
-        'refundStatus', 'refundId', 'refundAmount', 'refundFee', 'buyerRefundAmount', 'refundReason', 
-        'refundReasonCategory', 'refundEvidenceDetails', 'refundEvidenceUrl', 'refundCreatedAt', 
-        'refundApprovedAt', 'refundCompletedAt', 'refundDecisionNotes', 'settlementOnHold',
-        // Pay on Delivery & verification completion
-        'buyerDeliveryConfirmed', 'buyerDeliveryConfirmedAt', 'paymentVerifiedAt', 'handoverCode', 
-        'deliveryOtp', 'pickupOtp', 'deliveryPin', 'sellerHandoverPin', 'sellerHandoverOtp', 
-        'sellerHandoverVerified', 'sellerHandoverVerifiedAt', 'handoverVerified', 'handoverVerifiedAt', 'paymentReceipt',
-        'completedAt', 'payoutStatus', 'deliveryAttemptStatus', 'courierHandedOver', 'courierHandedOverAt',
-        'productHandedOver', 'productHandedOverAt',
-        // One Dollar fields
-        'isOneDollar', 'oneDollarListingId', 'usdPrice', 'exchangeRateUsdToNgn',
-        'exchangeRateSource', 'exchangeRateUpdatedAt', 'escrowSelected', 'deliveryHandledBy',
-        // 24h inventory hold & post-expiry fields
-        'inventoryReleasedAfter24h', 'inventoryReleasedAt', 'inventoryReleasedQty',
-        'inventoryReclaimedAfter24h', 'inventoryReclaimedAt', 'waitingForRefill',
-        'waitingForRefillAt', 'postExpiryReducedFromQty', 'cancellationReason'
-      ]) &&
-             data.buyerId is string &&
-             (!('buyerName' in data) || data.buyerName is string) &&
-             (!('buyerPhone' in data) || data.buyerPhone is string) &&
-             data.sellerId is string &&
-             data.productId is string &&
-             (!('productName' in data) || data.productName is string) &&
-             (!('productImageUrl' in data) || data.productImageUrl is string || data.productImageUrl == null) &&
+    function isValidOrderPartiesAndAddresses(data) {
+      return data.buyerId is string && data.buyerId.size() > 0 && data.buyerId.size() <= 128 &&
+             data.sellerId is string && data.sellerId.size() > 0 && data.sellerId.size() <= 128 &&
+             (!('sellerEmail' in data) || data.sellerEmail == null || (data.sellerEmail is string && data.sellerEmail.size() <= 320)) &&
+             (!('logisticsEmail' in data) || data.logisticsEmail == null || (data.logisticsEmail is string && data.logisticsEmail.size() <= 320)) &&
+             (!('sellerPhone' in data) || data.sellerPhone == null || (data.sellerPhone is string && data.sellerPhone.size() <= 60)) &&
+             (!('logisticsPhone' in data) || data.logisticsPhone == null || (data.logisticsPhone is string && data.logisticsPhone.size() <= 60)) &&
+             (!('sellerAddress' in data) || data.sellerAddress == null || (data.sellerAddress is string && data.sellerAddress.size() <= 1000)) &&
+             (!('pickupAddress' in data) || data.pickupAddress == null || (data.pickupAddress is string && data.pickupAddress.size() <= 1000)) &&
+             (!('deliveryAddress' in data) || data.deliveryAddress == null || (data.deliveryAddress is string && data.deliveryAddress.size() <= 1000)) &&
+             (!('deliveredWorkFileUrl' in data) || data.deliveredWorkFileUrl == null || (data.deliveredWorkFileUrl is string && data.deliveredWorkFileUrl.size() <= 2000));
+    }
+
+    function isValidOrderCore(data) {
+      return data.productId is string && data.productId.size() > 0 && data.productId.size() <= 128 &&
              data.quantity is number && data.quantity > 0 &&
              data.totalPrice is number && data.totalPrice >= 0 &&
-             (!('commissionAmount' in data) || data.commissionAmount is number) &&
-             (!('sellerEarnings' in data) || data.sellerEarnings is number) &&
-             (!('paymentStatus' in data) || data.paymentStatus in ['pending', 'paid', 'failed']) &&
-             (!('paymentReference' in data) || data.paymentReference is string) &&
-             (!('escrowStatus' in data) || data.escrowStatus in ['held', 'released', 'refunded', 'not_applicable']) &&
-             (!('disputeStatus' in data) || data.disputeStatus in ['none', 'active', 'focused', 'resolved', 'rejected', 'seller_responded']) &&
              data.deliveryType in ['delivery', 'pickup'] &&
              data.paymentMethod in ['online', 'pod', 'physical'] &&
-             data.status is string &&
+             data.status is string && data.status.size() > 0 && data.status.size() <= 100 &&
              isValidDateString(data.createdAt) &&
-             (!('isOneDollar' in data) || data.isOneDollar is bool) &&
-             (!('oneDollarListingId' in data) || data.oneDollarListingId is string) &&
-             (!('usdPrice' in data) || (data.usdPrice is number && data.usdPrice > 0 && data.usdPrice <= 1)) &&
-             (!('exchangeRateUsdToNgn' in data) || (data.exchangeRateUsdToNgn is number && data.exchangeRateUsdToNgn > 0)) &&
-             (!('exchangeRateSource' in data) || data.exchangeRateSource is string) &&
-             (!('exchangeRateUpdatedAt' in data) || data.exchangeRateUpdatedAt is string) &&
-             (!('escrowSelected' in data) || data.escrowSelected is bool) &&
-             (!('deliveryHandledBy' in data) || data.deliveryHandledBy in ['vendor', 'logistics']) &&
-             (!('acceptedAt' in data) || data.acceptedAt == null || isValidDateString(data.acceptedAt)) &&
-             (!('deliveredAt' in data) || data.deliveredAt == null || isValidDateString(data.deliveredAt)) &&
-             (!('cancelledAt' in data) || data.cancelledAt == null || isValidDateString(data.cancelledAt)) &&
-             (!('disputedAt' in data) || data.disputedAt == null || isValidDateString(data.disputedAt)) &&
-             (!('deliveryDeadline' in data) || data.deliveryDeadline == null || isValidDateString(data.deliveryDeadline)) &&
-             (!('sellerProofUrl' in data) || data.sellerProofUrl is string) &&
-             (!('sellerProofAt' in data) || data.sellerProofAt == null || isValidDateString(data.sellerProofAt)) &&
-             (!('hiddenFromHistory' in data) || data.hiddenFromHistory is bool) &&
-             (!('hiddenFromSeller' in data) || data.hiddenFromSeller is bool) &&
-             (!('deliveryAddress' in data) || data.deliveryAddress is string) &&
-             (!('ticketTierId' in data) || data.ticketTierId is string) &&
-             (!('ticketTierName' in data) || data.ticketTierName is string) &&
-             (!('formResponses' in data) || data.formResponses is map) &&
-             (!('menuItemId' in data) || data.menuItemId is string) &&
-             (!('menuItemName' in data) || data.menuItemName is string) &&
-             (!('measureType' in data) || data.measureType is string) &&
-             (!('measureAmount' in data) || data.measureAmount is string || data.measureAmount is number) &&
-             (!('deliveryTime' in data) || data.deliveryTime is number || data.deliveryTime is string) &&
-             (!('deliveryTimeUnit' in data) || data.deliveryTimeUnit is string) &&
-             (!('itemSubtotal' in data) || data.itemSubtotal is number) &&
-             (!('buyerEmail' in data) || data.buyerEmail is string) &&
-             (!('referrerId' in data) || data.referrerId is string || data.referrerId == null) &&
-             (!('referralCommissionAmount' in data) || data.referralCommissionAmount is number) &&
-             (!('referralCommissionAwarded' in data) || data.referralCommissionAwarded is bool) &&
-             (!('processedAt' in data) || data.processedAt == null || isValidDateString(data.processedAt)) &&
-             (!('isOfflineGenerated' in data) || data.isOfflineGenerated is bool) &&
-             (!('topUpStatus' in data) || data.topUpStatus is string) &&
-             (!('topUpTransactionId' in data) || data.topUpTransactionId is string) &&
-             (!('topUpError' in data) || data.topUpError is string || data.topUpError == null) &&
-             (!('hasReviewed' in data) || data.hasReviewed is bool) &&
-             (!('kwikRiderId' in data) || data.kwikRiderId is string || data.kwikRiderId == null) &&
-             (!('kwikTrackingUrl' in data) || data.kwikTrackingUrl is string || data.kwikTrackingUrl == null) &&
-             (!('location' in data) || data.location is string) &&
-             (!('cheapDataHubPlanId' in data) || data.cheapDataHubPlanId is string) &&
-             (!('cheapDataHubNetworkCode' in data) || data.cheapDataHubNetworkCode is string) &&
-             (!('logisticsOfferStatus' in data) || data.logisticsOfferStatus is string) &&
-             (!('deliveredWorkNotes' in data) || data.deliveredWorkNotes is string) &&
-             (!('confirmOrderPressed' in data) || data.confirmOrderPressed is bool) &&
-             (!('refundStatus' in data) || data.refundStatus in ['none', 'requested', 'under_review', 'approved', 'rejected', 'processing', 'completed']) &&
-             (!('refundAmount' in data) || data.refundAmount is number) &&
-             (!('refundFee' in data) || data.refundFee is number) &&
-             (!('buyerRefundAmount' in data) || data.buyerRefundAmount is number) &&
-             (!('settlementOnHold' in data) || data.settlementOnHold is bool) &&
-             (!('buyerDeliveryConfirmed' in data) || data.buyerDeliveryConfirmed is bool) &&
-             (!('handoverVerified' in data) || data.handoverVerified is bool) &&
-             (!('deliveryPin' in data) || data.deliveryPin is string) &&
-             (!('sellerHandoverPin' in data) || data.sellerHandoverPin is string) &&
-             (!('sellerHandoverOtp' in data) || data.sellerHandoverOtp is string) &&
-             (!('sellerHandoverVerified' in data) || data.sellerHandoverVerified is bool) &&
-             (!('sellerHandoverVerifiedAt' in data) || data.sellerHandoverVerifiedAt == null || isValidDateString(data.sellerHandoverVerifiedAt)) &&
-             (!('inventoryReleasedAfter24h' in data) || data.inventoryReleasedAfter24h is bool) &&
-             (!('inventoryReleasedAt' in data) || data.inventoryReleasedAt == null || isValidDateString(data.inventoryReleasedAt)) &&
-             (!('inventoryReleasedQty' in data) || (data.inventoryReleasedQty is number && data.inventoryReleasedQty >= 0)) &&
-             (!('inventoryReclaimedAfter24h' in data) || data.inventoryReclaimedAfter24h is bool) &&
-             (!('inventoryReclaimedAt' in data) || data.inventoryReclaimedAt == null || isValidDateString(data.inventoryReclaimedAt)) &&
-             (!('waitingForRefill' in data) || data.waitingForRefill is bool) &&
-             (!('waitingForRefillAt' in data) || data.waitingForRefillAt == null || isValidDateString(data.waitingForRefillAt)) &&
-             (!('postExpiryReducedFromQty' in data) || (data.postExpiryReducedFromQty is number && data.postExpiryReducedFromQty > 0)) &&
-             (!('cancellationReason' in data) || data.cancellationReason is string);
+             (!('itemSubtotal' in data) || data.itemSubtotal == null || data.itemSubtotal is number) &&
+             (!('commissionAmount' in data) || data.commissionAmount == null || data.commissionAmount is number) &&
+             (!('sellerEarnings' in data) || data.sellerEarnings == null || data.sellerEarnings is number) &&
+             (!('deliveryFee' in data) || data.deliveryFee == null || (data.deliveryFee is number && data.deliveryFee >= 0)) &&
+             (!('deliveryPrice' in data) || data.deliveryPrice == null || (data.deliveryPrice is number && data.deliveryPrice >= 0)) &&
+             (!('logisticsDeliveryPrice' in data) || data.logisticsDeliveryPrice == null || (data.logisticsDeliveryPrice is number && data.logisticsDeliveryPrice >= 0));
+    }
+
+    function isValidOrderMeta(data) {
+      return (!('paymentStatus' in data) || data.paymentStatus == null || data.paymentStatus in ['pending', 'paid', 'failed', 'refunded']) &&
+             (!('escrowStatus' in data) || data.escrowStatus == null || data.escrowStatus in ['held', 'released', 'refunded', 'not_applicable']) &&
+             (!('disputeStatus' in data) || data.disputeStatus == null || data.disputeStatus in ['none', 'active', 'focused', 'resolved', 'rejected', 'seller_responded']) &&
+             (!('refundStatus' in data) || data.refundStatus == null || data.refundStatus in ['none', 'requested', 'under_review', 'approved', 'rejected', 'processing', 'completed']) &&
+             (!('deliveryHandledBy' in data) || data.deliveryHandledBy == null || data.deliveryHandledBy in ['vendor', 'logistics']) &&
+             (!('usdPrice' in data) || data.usdPrice == null || (data.usdPrice is number && data.usdPrice > 0 && data.usdPrice <= 1));
+    }
+
+    function isValidOrder(data) {
+      return isValidOrderPartiesAndAddresses(data) &&
+             isValidOrderCore(data) &&
+             isValidOrderMeta(data);
     }
 
     function isValidNotification(data) {
@@ -520,8 +440,8 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isAuthenticated();
       allow list: if isAuthenticated() && (request.auth.uid == resource.data.buyerId || request.auth.uid == resource.data.sellerId || resource.data.get('logisticsId', '') == request.auth.uid || isAdminEmail());
-      allow create: if isAuthenticated() && !isSuspended() && isValidOrder(request.resource.data) && request.resource.data.buyerId == request.auth.uid;
-      allow update: if isAuthenticated() && !isSuspended() && isValidOrder(request.resource.data) && (
+      allow create: if isAuthenticated() && (isAdmin() || !isSuspended()) && isValidOrder(request.resource.data) && request.resource.data.buyerId == request.auth.uid;
+      allow update: if isAuthenticated() && (isAdmin() || !isSuspended()) && isValidOrder(request.resource.data) && (
         isAdmin() ||
         (
           (
@@ -557,7 +477,7 @@ service cloud.firestore {
             'deliveryPrice', 'deliveryFee', 'totalPrice', 'itemSubtotal', 'handoverVerified', 'handoverVerifiedAt',
             'buyerDeliveryConfirmed', 'buyerDeliveryConfirmedAt', 'deliveryOtp', 'pickupOtp', 'handoverCode',
             'deliveryPin', 'sellerHandoverPin', 'sellerHandoverOtp', 'sellerHandoverVerified', 'sellerHandoverVerifiedAt',
-            'payoutStatus', 'deliveryAttemptStatus', 'deliveredWorkFileUrl'
+            'payoutStatus', 'deliveryAttemptStatus', 'deliveredWorkFileUrl', 'logisticsEmail', 'sellerAddress', 'pickupAddress'
           ]) &&
           request.resource.data.buyerId == resource.data.buyerId &&
           request.resource.data.sellerId == resource.data.sellerId &&
@@ -638,7 +558,9 @@ service cloud.firestore {
     }
 
     match /logistics_deliveries/{deliveryId} {
-      allow read, list, create, update, delete: if true;
+      allow read, list: if isAuthenticated();
+      allow create, update: if isAuthenticated();
+      allow delete: if isAdmin() || isAuthenticated();
     }
 
     match /chats/{chatId} {

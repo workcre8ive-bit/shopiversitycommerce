@@ -1,10 +1,10 @@
 import React from "react";
 import { auth, db, googleProvider } from "../firebase";
 import { handleFirestoreError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType, getFirestoreErrorMessage } from "../lib/firebase-errors";
-import { cn, getOrderDeliveryPin, getOrderSellerHandoverPin, cleanPinInput } from "../lib/utils";
+import { cn, getOrderDeliveryPin, getOrderSellerHandoverPin, cleanPinInput, formatProductPickupAddress, sanitizeContactPhone, formatSellerDeliverySchedule } from "../lib/utils";
 import Logo from "./Logo";
 import AuthErrorModal, { AuthErrorModalProps } from "./AuthErrorModal";
-import { notifyLogisticsAccepted, notifyLogisticsProgress, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import { notifyLogisticsAccepted, notifyLogisticsProgress, notifySellerCourierPhoneShared, notifyCourierPinRequestedEmail, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword, 
@@ -85,62 +85,23 @@ import DashboardSlideshow from "./DashboardSlideshow";
 import { AvailableJobsView } from "./logistics/AvailableJobsView";
 import { ActiveDeliveriesView } from "./logistics/ActiveDeliveriesView";
 import { DeliveryHistoryView } from "./logistics/DeliveryHistoryView";
+import type { LogisticsCompany, DeliveryJob } from "./logistics/types";
 import { isLogisticsCompanyProfileComplete } from "../utils/logisticsDeduplication";
-
-interface LogisticsCompany {
-  id: string;
-  companyName: string;
-  rcNumber: string;
-  email: string;
-  phoneNumber: string;
-  whatsappNumber?: string;
-  officeAddress: string;
-  vehicleTypes: string[];
-  coveredCampuses: string[];
-  baseDeliveryPrice: number;
-  estimatedTurnaround?: string;
-  description?: string;
-  operatingHours?: string;
-  bankName?: string;
-  accountNumber?: string;
-  accountName?: string;
-  isVerified: boolean;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt?: string;
-}
-
-interface DeliveryJob {
-  id: string;
-  orderId: string;
-  productName: string;
-  productImageUrl?: string;
-  quantity: number;
-  buyerId: string;
-  buyerName: string;
-  buyerPhone: string;
-  buyerAddress: string;
-  sellerId: string;
-  sellerName: string;
-  sellerPhone?: string;
-  sellerAddress: string;
-  campus: string;
-  status: "pending" | "accepted" | "picked_up" | "in_transit" | "delivered" | "cancelled";
-  logisticsId?: string;
-  logisticsName?: string;
-  deliveryPrice: number;
-  createdAt: string;
-  updatedAt: string;
-}
 
 export default function LogisticsHub({ 
   onBackToMarket,
   onNavigateToAuth,
-  initialDashboardTab
+  initialDashboardTab,
+  initialOrderId,
+  initialPinModal,
+  onDeepLinkHandled
 }: { 
   onBackToMarket: () => void;
   onNavigateToAuth?: (mode?: "login" | "signup") => void;
   initialDashboardTab?: "available-jobs" | "active-deliveries" | "history" | "profile";
+  initialOrderId?: string | null;
+  initialPinModal?: "seller" | "buyer" | null;
+  onDeepLinkHandled?: () => void;
 }) {
   const [view, setView] = React.useState<"splash" | "login" | "signup" | "verify" | "dashboard">("splash");
   const [loading, setLoading] = React.useState(false);
@@ -521,7 +482,6 @@ export default function LogisticsHub({
 
   // Quick accept & filter states
   const [jobAcceptingId, setJobAcceptingId] = React.useState<string | null>(null);
-  const [jobEtaInput, setJobEtaInput] = React.useState<string>("");
   const [scopeCampusFilter, setScopeCampusFilter] = React.useState<"all" | "covered">("all");
 
   // Arrangement, search, view mode & sorting states for Available Jobs
@@ -565,12 +525,106 @@ export default function LogisticsHub({
   const [otpInput, setOtpInput] = React.useState("");
   const [otpError, setOtpError] = React.useState<string | null>(null);
   const [verifyingOtp, setVerifyingOtp] = React.useState(false);
+  const [otpEmailStatus, setOtpEmailStatus] = React.useState<{
+    state: "idle" | "sending" | "sent" | "error";
+    text?: string;
+  }>({ state: "idle" });
 
-  const handleOpenOtpModal = (job: DeliveryJob, type: "seller" | "buyer" = "buyer") => {
+  const handleOpenOtpModal = async (
+    job: DeliveryJob,
+    type: "seller" | "buyer" = "buyer",
+    options?: { skipPinEmail?: boolean }
+  ) => {
     setOtpModalJob(job);
     setOtpModalType(type);
     setOtpInput("");
     setOtpError(null);
+
+    if (options?.skipPinEmail || !companyProfile) {
+      setOtpEmailStatus({ state: "idle" });
+      return;
+    }
+
+    setOtpEmailStatus({
+      state: "sending",
+      text: `Sending matching ${type === "seller" ? "Handover" : "Delivery"} PIN to your courier email...`
+    });
+
+    try {
+      const actualOrderId = job.orderId || job.id.replace("DLV_", "");
+      const deliveryDocId = job.id.startsWith("DLV_") ? job.id : `DLV_${actualOrderId}`;
+
+      let orderRef = doc(db, "orders", actualOrderId);
+      let orderSnap = await getDoc(orderRef).catch(() => null);
+      if (!orderSnap || !orderSnap.exists()) {
+        const qUnique = query(collection(db, "orders"), where("uniqueOrderId", "==", actualOrderId), limit(1));
+        const snapUnique = await getDocs(qUnique).catch(() => null);
+        if (snapUnique && !snapUnique.empty) {
+          orderRef = snapUnique.docs[0].ref;
+          orderSnap = snapUnique.docs[0];
+        }
+      }
+
+      const orderData = orderSnap && orderSnap.exists() ? orderSnap.data() : null;
+      const mergedOrder: any = {
+        ...job,
+        ...(orderData || {}),
+        id: orderSnap?.id || actualOrderId
+      };
+
+      const matchingPin =
+        type === "seller"
+          ? getOrderSellerHandoverPin(mergedOrder)
+          : getOrderDeliveryPin(mergedOrder);
+
+      // Ensure order and delivery documents stay synchronized with the exact matching PIN
+      const pinSyncFields =
+        type === "seller"
+          ? { sellerHandoverPin: matchingPin, sellerHandoverOtp: matchingPin }
+          : { deliveryOtp: matchingPin, deliveryPin: matchingPin };
+
+      if (orderSnap && orderSnap.exists()) {
+        const needsOrderPinSync =
+          type === "seller"
+            ? !orderData?.sellerHandoverPin || !orderData?.sellerHandoverOtp
+            : !orderData?.deliveryOtp || !orderData?.deliveryPin;
+        if (needsOrderPinSync) {
+          void updateDoc(orderRef, pinSyncFields).catch(() => {});
+        }
+      }
+      void setDoc(doc(db, "logistics_deliveries", deliveryDocId), pinSyncFields, { merge: true }).catch(() => {});
+
+      const resolvedCourierEmail = (companyProfile.email || auth.currentUser?.email || job.logisticsEmail || "").trim().toLowerCase();
+      const emailRes = await notifyCourierPinRequestedEmail({
+        orderId: actualOrderId,
+        order: mergedOrder,
+        pinType: type,
+        pinCode: matchingPin,
+        logisticsCompany: {
+          id: companyProfile.id,
+          companyName: companyProfile.companyName,
+          email: resolvedCourierEmail,
+          phoneNumber: companyProfile.phoneNumber
+        }
+      });
+
+      if (emailRes.sent) {
+        setOtpEmailStatus({
+          state: "sent",
+          text: `${type === "seller" ? "Handover" : "Delivery"} confirmation PIN emailed to ${emailRes.email || resolvedCourierEmail || "your courier inbox"}.`
+        });
+      } else {
+        setOtpEmailStatus({
+          state: "error",
+          text: emailRes.error || "Could not send PIN email automatically. Please verify your company email in Profile."
+        });
+      }
+    } catch (err: any) {
+      setOtpEmailStatus({
+        state: "error",
+        text: err?.message || "Could not dispatch confirmation PIN email."
+      });
+    }
   };
 
   // Delivery Attempt / Failure Reporting states
@@ -582,6 +636,41 @@ export default function LogisticsHub({
 
   // Database jobs lists
   const [allDeliveries, setAllDeliveries] = React.useState<DeliveryJob[]>([]);
+  const handledDeepLinkRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!initialOrderId || !companyProfile || allDeliveries.length === 0) return;
+    const key = `${initialOrderId}:${initialPinModal || ""}`;
+    if (handledDeepLinkRef.current === key) return;
+
+    const cleanTarget = initialOrderId.trim().toLowerCase();
+    const matched = allDeliveries.find(
+      (j) =>
+        j.orderId?.toLowerCase() === cleanTarget ||
+        j.id.toLowerCase() === cleanTarget ||
+        j.id.toLowerCase() === `dlv_${cleanTarget}`
+    );
+    if (!matched) return;
+
+    handledDeepLinkRef.current = key;
+    if (["accepted", "picked_up", "in_transit"].includes(matched.status)) {
+      setActiveTab("active-deliveries");
+      setActiveSearchQuery(matched.orderId || initialOrderId);
+    } else if (["delivered", "cancelled"].includes(matched.status)) {
+      setActiveTab("history");
+      setHistorySearchQuery(matched.orderId || initialOrderId);
+    } else {
+      setActiveTab("available-jobs");
+      setAvailableSearchQuery(matched.orderId || initialOrderId);
+    }
+
+    if (initialPinModal === "seller" && matched.status === "accepted") {
+      void handleOpenOtpModal(matched, "seller", { skipPinEmail: true });
+    } else if (initialPinModal === "buyer" && matched.status === "in_transit") {
+      void handleOpenOtpModal(matched, "buyer", { skipPinEmail: true });
+    }
+    onDeepLinkHandled?.();
+  }, [initialOrderId, initialPinModal, companyProfile, allDeliveries]);
 
   // Synchronize edit fields when company profile loads
   React.useEffect(() => {
@@ -615,7 +704,12 @@ export default function LogisticsHub({
         try {
           const docSnap = await getDoc(doc(db, "logistics_companies", user.uid));
           if (docSnap.exists()) {
-            const data = docSnap.data() as LogisticsCompany;
+            const rawData = docSnap.data() as LogisticsCompany;
+            const data: LogisticsCompany = {
+              ...rawData,
+              id: rawData.id || user.uid,
+              email: rawData.email || user.email || ""
+            };
             if (!data.isVerified) {
               const targetEmail = (data.email || user.email || "").trim().toLowerCase();
               setCompanyProfile(null);
@@ -691,8 +785,22 @@ export default function LogisticsHub({
     // 1. Subscribe to logistics_deliveries collection (bounded)
     const unsubscribeDeliveries = onSnapshot(query(collection(db, "logistics_deliveries"), limit(100)), (snapshot) => {
       snapshot.forEach((d) => {
-        const data = d.data();
-        deliveriesMap.set(d.id, { id: d.id, ...data } as DeliveryJob);
+        const { sellerPhone: _omitSellerPhone, ...data } = d.data();
+        const fullPickup = formatProductPickupAddress(data) || data.pickupAddress || data.sellerAddress || "";
+        const fullDropoff =
+          (typeof data.buyerAddress === "string" && data.buyerAddress.trim()) ||
+          (typeof data.deliveryAddress === "string" && data.deliveryAddress.trim()) ||
+          "";
+        deliveriesMap.set(d.id, {
+          id: d.id,
+          ...data,
+          estimatedDeliveryTimeline: formatSellerDeliverySchedule(data),
+          buyerPhone: sanitizeContactPhone(data.buyerPhone),
+          buyerAddress: fullDropoff || "Campus Hostel/Department",
+          sellerAddress: fullPickup || data.sellerAddress || "Campus Merchant Store",
+          pickupAddress: fullPickup || data.pickupAddress || data.sellerAddress || "",
+          logisticsPhone: sanitizeContactPhone(data.logisticsPhone)
+        } as DeliveryJob);
       });
       setAllDeliveries(Array.from(deliveriesMap.values()));
     }, (error) => {
@@ -715,6 +823,14 @@ export default function LogisticsHub({
         const ord = docSnap.data();
         const orderId = docSnap.id;
         const jobId = `DLV_${orderId}`;
+        const fullPickup = formatProductPickupAddress(ord) || ord.sellerAddress || "Campus Merchant Store";
+        const cleanBuyerPhone = sanitizeContactPhone(ord.buyerPhone || ord.phoneNumber);
+        const fullDropoff =
+          (typeof ord.deliveryAddress === "string" && ord.deliveryAddress.trim()) ||
+          ord.buyerAddress ||
+          ord.address ||
+          "Campus Hostel/Department";
+        const cleanLogisticsPhone = sanitizeContactPhone(ord.logisticsPhone);
 
         if (!deliveriesMap.has(jobId)) {
           let mappedStatus: DeliveryJob["status"] = "pending";
@@ -738,16 +854,21 @@ export default function LogisticsHub({
             quantity: ord.quantity || 1,
             buyerId: ord.buyerId || "",
             buyerName: ord.buyerName || "Campus Buyer",
-            buyerPhone: ord.buyerPhone || ord.phoneNumber || "",
-            buyerAddress: ord.deliveryAddress || ord.address || "Campus Hostel/Department",
+            buyerPhone: cleanBuyerPhone,
+            buyerAddress: fullDropoff,
             sellerId: ord.sellerId || "",
             sellerName: ord.sellerName || "Campus Merchant",
-            sellerPhone: ord.sellerPhone || ord.sellerPhoneNumber || ord.sellerContact || "",
-            sellerAddress: ord.sellerAddress || "Campus Merchant Store",
+            sellerAddress: fullPickup,
+            pickupAddress: fullPickup,
             campus: ord.pickupSchool || ord.campus || "General Campus",
             status: mappedStatus,
             logisticsId: ord.logisticsId,
             logisticsName: ord.logisticsName,
+            logisticsEmail: ord.logisticsEmail,
+            logisticsPhone: cleanLogisticsPhone,
+            deliveryTime: ord.deliveryTime,
+            deliveryTimeUnit: ord.deliveryTimeUnit,
+            estimatedDeliveryTimeline: formatSellerDeliverySchedule(ord),
             deliveryPrice: Number(ord.deliveryFee || ord.logisticsDeliveryPrice || ord.deliveryPrice || companyProfile.baseDeliveryPrice || 0),
             createdAt: ord.createdAt || new Date().toISOString(),
             updatedAt: ord.updatedAt || new Date().toISOString()
@@ -755,7 +876,7 @@ export default function LogisticsHub({
 
           deliveriesMap.set(jobId, synthesizedJob);
         } else {
-          // If already in map, keep status synchronized with order transitions
+          // If already in map, keep status, addresses, and contact fields synchronized with order updates
           const existing = deliveriesMap.get(jobId)!;
           let mappedStatus = existing.status;
           if (ord.status === "completed" || ord.status === "Order Delivered" || ord.status === "delivered" || ord.deliveryStatus === "delivered" || ord.logisticsStatus === "delivered") {
@@ -770,6 +891,25 @@ export default function LogisticsHub({
             mappedStatus = "accepted";
           }
           existing.status = mappedStatus;
+          if (fullPickup && fullPickup !== "Campus Merchant Store") {
+            existing.pickupAddress = fullPickup;
+            existing.sellerAddress = fullPickup;
+          }
+          if (fullDropoff && fullDropoff !== "Campus Hostel/Department") {
+            existing.buyerAddress = fullDropoff;
+          }
+          if (cleanBuyerPhone) {
+            existing.buyerPhone = cleanBuyerPhone;
+          }
+          if (cleanLogisticsPhone) {
+            existing.logisticsPhone = cleanLogisticsPhone;
+          }
+          if (ord.logisticsEmail) {
+            existing.logisticsEmail = ord.logisticsEmail;
+          }
+          if (ord.deliveryTime) existing.deliveryTime = ord.deliveryTime;
+          if (ord.deliveryTimeUnit) existing.deliveryTimeUnit = ord.deliveryTimeUnit;
+          existing.estimatedDeliveryTimeline = formatSellerDeliverySchedule({ ...existing, ...ord });
           if (ord.updatedAt) existing.updatedAt = ord.updatedAt;
           deliveriesMap.set(jobId, existing);
         }
@@ -879,6 +1019,7 @@ export default function LogisticsHub({
         job.sellerName.toLowerCase().includes(q) ||
         job.buyerName.toLowerCase().includes(q) ||
         job.sellerAddress.toLowerCase().includes(q) ||
+        (job.pickupAddress && job.pickupAddress.toLowerCase().includes(q)) ||
         job.buyerAddress.toLowerCase().includes(q)
       );
     }
@@ -929,6 +1070,7 @@ export default function LogisticsHub({
         job.sellerName.toLowerCase().includes(q) ||
         job.buyerName.toLowerCase().includes(q) ||
         job.sellerAddress.toLowerCase().includes(q) ||
+        (job.pickupAddress && job.pickupAddress.toLowerCase().includes(q)) ||
         job.buyerAddress.toLowerCase().includes(q)
       );
     }
@@ -1776,7 +1918,7 @@ export default function LogisticsHub({
   };
 
   // Handle Accept Job
-  const handleAcceptJob = async (jobId: string, customEta?: string) => {
+  const handleAcceptJob = async (jobId: string, customCourierPhone?: string) => {
     if (!companyProfile) return;
 
     if (!isLogisticsCompanyProfileComplete(companyProfile)) {
@@ -1786,10 +1928,17 @@ export default function LogisticsHub({
       return;
     }
 
+    const courierPhone = sanitizeContactPhone(customCourierPhone) || sanitizeContactPhone(companyProfile.phoneNumber) || "";
+    if (!courierPhone || courierPhone.replace(/\D/g, "").length < 7) {
+      setError("Please enter a valid contact phone number (at least 7 digits) to send to the seller.");
+      return;
+    }
+
+    const resolvedCourierEmail = (companyProfile.email || auth.currentUser?.email || "").trim().toLowerCase();
+
     setLoading(true);
     setError("");
     try {
-      const timeline = customEta?.trim() || "1-2 Hours (Confirmed upon Acceptance)";
       const courierPrice = Number(companyProfile.baseDeliveryPrice) || 0;
 
       // Find job from list
@@ -1809,10 +1958,38 @@ export default function LogisticsHub({
       }
       const orderData = orderSnap.exists() ? orderSnap.data() : {};
 
+      // Delivery day is always set by the seller on the order/product, never decided by the courier
+      const timeline = formatSellerDeliverySchedule(
+        {
+          ...orderData,
+          deliveryTime: orderData.deliveryTime ?? jobItem?.deliveryTime,
+          deliveryTimeUnit: orderData.deliveryTimeUnit ?? jobItem?.deliveryTimeUnit,
+          createdAt: orderData.createdAt || jobItem?.createdAt,
+          estimatedDeliveryTimeline:
+            orderData.logisticsEstimatedDeliveryTimeline ||
+            orderData.logisticsTimeline ||
+            jobItem?.estimatedDeliveryTimeline,
+        },
+        "Within 1 Day (Set by Seller)"
+      );
+
       const deliveryPin = orderData.deliveryPin || orderData.deliveryOtp || getOrderDeliveryPin({ id: actualOrderId, ...orderData });
       const sellerPin = orderData.sellerHandoverPin || orderData.sellerHandoverOtp || getOrderSellerHandoverPin({ id: actualOrderId, ...orderData });
+      const fullPickup =
+        formatProductPickupAddress(orderData) ||
+        formatProductPickupAddress(jobItem) ||
+        jobItem?.pickupAddress ||
+        jobItem?.sellerAddress ||
+        orderData.sellerAddress ||
+        "Campus Merchant Store";
+      const cleanBuyerPhone = sanitizeContactPhone(orderData.buyerPhone || orderData.phoneNumber || jobItem?.buyerPhone || "");
+      const fullBuyerAddr =
+        (typeof orderData.deliveryAddress === "string" && orderData.deliveryAddress.trim()) ||
+        jobItem?.buyerAddress ||
+        orderData.address ||
+        "";
 
-      // 2. Update / create logistics_deliveries doc with setDoc merge
+      // 2. Update / create logistics_deliveries doc with setDoc merge (strictly omit sellerPhone so couriers never see it)
       const deliveryDocId = jobId.startsWith("DLV_") ? jobId : `DLV_${actualOrderId}`;
       const jobDocRef = doc(db, "logistics_deliveries", deliveryDocId);
       await setDoc(jobDocRef, {
@@ -1821,16 +1998,19 @@ export default function LogisticsHub({
         status: "accepted",
         logisticsId: companyProfile.id,
         logisticsName: companyProfile.companyName,
-        logisticsPhone: companyProfile.phoneNumber,
+        logisticsEmail: resolvedCourierEmail,
+        logisticsPhone: courierPhone,
         deliveryPrice: jobItem?.deliveryPrice || courierPrice,
         estimatedDeliveryTimeline: timeline,
+        ...(orderData.deliveryTime || jobItem?.deliveryTime ? { deliveryTime: orderData.deliveryTime || jobItem?.deliveryTime } : {}),
+        ...(orderData.deliveryTimeUnit || jobItem?.deliveryTimeUnit ? { deliveryTimeUnit: orderData.deliveryTimeUnit || jobItem?.deliveryTimeUnit } : {}),
         productName: jobItem?.productName || orderData.productName || "Campus Order",
         buyerName: jobItem?.buyerName || orderData.buyerName || "Buyer",
-        buyerPhone: jobItem?.buyerPhone || orderData.buyerPhone || orderData.phoneNumber || "",
-        buyerAddress: jobItem?.buyerAddress || orderData.deliveryAddress || orderData.address || "",
+        buyerPhone: cleanBuyerPhone,
+        buyerAddress: fullBuyerAddr,
         sellerName: jobItem?.sellerName || orderData.sellerName || "Merchant",
-        sellerPhone: jobItem?.sellerPhone || orderData.sellerPhone || orderData.sellerPhoneNumber || "",
-        sellerAddress: jobItem?.sellerAddress || orderData.sellerAddress || "",
+        sellerAddress: fullPickup,
+        pickupAddress: fullPickup,
         sellerId: jobItem?.sellerId || orderData.sellerId || "",
         campus: jobItem?.campus || orderData.pickupSchool || orderData.campus || "Campus",
         deliveryOtp: deliveryPin,
@@ -1854,7 +2034,10 @@ export default function LogisticsHub({
           logisticsAcceptedAt: new Date().toISOString(),
           logisticsId: companyProfile.id,
           logisticsName: companyProfile.companyName,
-          logisticsPhone: companyProfile.phoneNumber,
+          logisticsEmail: resolvedCourierEmail,
+          logisticsPhone: courierPhone,
+          sellerAddress: fullPickup,
+          pickupAddress: fullPickup,
           logisticsDeliveryPrice: finalDeliveryPrice,
           deliveryFee: finalDeliveryPrice,
           deliveryPrice: finalDeliveryPrice,
@@ -1865,9 +2048,10 @@ export default function LogisticsHub({
           sellerHandoverPin: sellerPin,
           sellerHandoverOtp: sellerPin,
           logisticsEstimatedDeliveryTimeline: timeline,
+          logisticsTimeline: timeline,
           kwikRiderId: `CAMPUS-${companyProfile.companyName.toUpperCase().replace(/\s+/g, "-")}`,
           kwikTrackingUrl: "local_logistics",
-          deliveredWorkNotes: `Accepted by dispatch: ${companyProfile.companyName} (${companyProfile.phoneNumber}) - Timeline: ${timeline} (Delivery Fee: ₦${finalDeliveryPrice.toLocaleString()})`,
+          deliveredWorkNotes: `Accepted by dispatch: ${companyProfile.companyName} (${courierPhone}) - Delivery Day (Set by Seller): ${timeline} (Delivery Fee: ₦${finalDeliveryPrice.toLocaleString()})`,
           updatedAt: new Date().toISOString()
         });
 
@@ -1876,7 +2060,7 @@ export default function LogisticsHub({
           await addDoc(collection(db, "notifications"), {
             userId: orderData.sellerId,
             title: "Logistics Partner Confirmed 🚚",
-            message: `Logistics company ${companyProfile.companyName} accepted your dispatch for order ${orderData.productName || "product"}. Order is now on transit. Estimated timeline: ${timeline}.`,
+            message: `Logistics company ${companyProfile.companyName} accepted your dispatch for order ${orderData.productName || "product"} for your scheduled delivery day (${timeline}). Courier contact sent to you: ${courierPhone}.`,
             type: "order",
             isRead: false,
             createdAt: new Date().toISOString()
@@ -1888,7 +2072,7 @@ export default function LogisticsHub({
           await addDoc(collection(db, "notifications"), {
             userId: orderData.buyerId,
             title: "Your Order is On Transit 🚚",
-            message: `Campus Courier ${companyProfile.companyName} (${companyProfile.phoneNumber}) has accepted your delivery order and is now on transit! Estimated timeline: ${timeline}.`,
+            message: `Campus Courier ${companyProfile.companyName} (${courierPhone}) has accepted your delivery order! Delivery Day (Set by Seller): ${timeline}.`,
             type: "order",
             isRead: false,
             createdAt: new Date().toISOString()
@@ -1900,13 +2084,18 @@ export default function LogisticsHub({
           orderId: actualOrderId,
           order: {
             ...orderData,
-            totalPrice: newTotalPrice
+            sellerAddress: fullPickup,
+            pickupAddress: fullPickup,
+            deliveryAddress: fullBuyerAddr,
+            logisticsEmail: resolvedCourierEmail,
+            totalPrice: newTotalPrice,
+            logisticsEstimatedDeliveryTimeline: timeline
           },
           logisticsCompany: {
             id: companyProfile.id,
             companyName: companyProfile.companyName,
-            email: companyProfile.email,
-            phoneNumber: companyProfile.phoneNumber
+            email: resolvedCourierEmail,
+            phoneNumber: courierPhone
           },
           timeline,
           deliveryFee: finalDeliveryPrice,
@@ -1916,7 +2105,7 @@ export default function LogisticsHub({
       }
 
       setJobAcceptingId(null);
-      setSuccessMsg(`Order accepted! Move to "Active Shipments" to update pickup and delivery progress.`);
+      setSuccessMsg(`Order accepted and your contact (${courierPhone}) sent to the seller! Move to "Active Shipments" to update pickup and delivery progress.`);
       setTimeout(() => setSuccessMsg(""), 5000);
       setActiveTab("active-deliveries");
     } catch (err: any) {
@@ -1924,6 +2113,92 @@ export default function LogisticsHub({
       setError(err.message || "Failed to accept job.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Allow Courier to explicitly send or update their phone number to the seller during an active delivery
+  const handleSharePhoneToSeller = async (job: DeliveryJob, rawPhone: string): Promise<boolean> => {
+    if (!companyProfile) return false;
+    const cleanPhone = sanitizeContactPhone(rawPhone);
+    if (!cleanPhone || cleanPhone.replace(/\D/g, "").length < 7) {
+      setError("Please enter a valid contact phone number (at least 7 digits) to send to the seller.");
+      return false;
+    }
+
+    setError("");
+    try {
+      const actualOrderId = job.orderId || job.id.replace("DLV_", "");
+      const deliveryDocId = job.id.startsWith("DLV_") ? job.id : `DLV_${actualOrderId}`;
+      const nowIso = new Date().toISOString();
+      const resolvedCourierEmail = (companyProfile.email || auth.currentUser?.email || "").trim().toLowerCase();
+
+      await setDoc(doc(db, "logistics_deliveries", deliveryDocId), {
+        logisticsPhone: cleanPhone,
+        logisticsEmail: resolvedCourierEmail,
+        updatedAt: nowIso
+      }, { merge: true });
+
+      let orderRef = doc(db, "orders", actualOrderId);
+      let orderSnap = await getDoc(orderRef);
+      if (!orderSnap.exists()) {
+        const qUnique = query(collection(db, "orders"), where("uniqueOrderId", "==", actualOrderId));
+        const snapUnique = await getDocs(qUnique);
+        if (!snapUnique.empty) {
+          orderRef = snapUnique.docs[0].ref;
+          orderSnap = snapUnique.docs[0];
+        }
+      }
+
+      const orderData = orderSnap.exists() ? orderSnap.data() : null;
+      if (orderSnap.exists()) {
+        await updateDoc(orderRef, {
+          logisticsPhone: cleanPhone,
+          logisticsEmail: resolvedCourierEmail,
+          updatedAt: nowIso
+        });
+      }
+
+      const sellerId = orderData?.sellerId || job.sellerId;
+      if (sellerId) {
+        await addDoc(collection(db, "notifications"), {
+          userId: sellerId,
+          title: "Courier Contact Number Shared 📞",
+          message: `${companyProfile.companyName} sent their courier phone number (${cleanPhone}) for "${job.productName || orderData?.productName || "order"}" (Ref #${actualOrderId.slice(-6).toUpperCase()}).`,
+          type: "order",
+          orderId: actualOrderId,
+          isRead: false,
+          createdAt: nowIso
+        });
+      }
+
+      void notifySellerCourierPhoneShared({
+        orderId: actualOrderId,
+        order: orderData || {
+          ...job,
+          sellerId,
+          sellerName: job.sellerName,
+          buyerName: job.buyerName,
+          deliveryAddress: job.buyerAddress,
+          pickupAddress: job.pickupAddress || job.sellerAddress
+        },
+        logisticsName: companyProfile.companyName,
+        courierPhone: cleanPhone
+      });
+
+      setAllDeliveries(prev =>
+        prev.map(d =>
+          d.id === job.id || d.orderId === actualOrderId
+            ? { ...d, logisticsPhone: cleanPhone, updatedAt: nowIso }
+            : d
+        )
+      );
+      setSuccessMsg(`Your courier number (${cleanPhone}) has been sent to the seller.`);
+      setTimeout(() => setSuccessMsg(""), 4500);
+      return true;
+    } catch (err: any) {
+      console.error("Failed to share courier phone:", err);
+      setError(err?.message || "Failed to send phone number to seller.");
+      return false;
     }
   };
 
@@ -1977,7 +2252,7 @@ export default function LogisticsHub({
         }
         void triggerTemplatedEmail({
           templateId: "logistics_assignment_rejected",
-          recipientEmail: companyProfile.email,
+          recipientEmail: companyProfile.email || auth.currentUser?.email || "",
           recipientUserId: companyProfile.id,
           recipientRole: "logistics",
           variables: {
@@ -2124,7 +2399,7 @@ export default function LogisticsHub({
           logisticsCompany: {
             id: companyProfile.id,
             companyName: companyProfile.companyName,
-            email: companyProfile.email,
+            email: companyProfile.email || auth.currentUser?.email || "",
             phoneNumber: companyProfile.phoneNumber
           }
         });
@@ -3200,8 +3475,6 @@ export default function LogisticsHub({
                   setAvailableSortBy={setAvailableSortBy}
                   jobAcceptingId={jobAcceptingId}
                   setJobAcceptingId={setJobAcceptingId}
-                  jobEtaInput={jobEtaInput}
-                  setJobEtaInput={setJobEtaInput}
                   handleAcceptJob={handleAcceptJob}
                   handleDeclineJob={handleDeclineJob}
                   loading={loading}
@@ -3235,6 +3508,7 @@ export default function LogisticsHub({
                   setOtpModalJob={setOtpModalJob}
                   setOtpInput={setOtpInput}
                   setOtpError={setOtpError}
+                  onSharePhoneToSeller={handleSharePhoneToSeller}
                   loading={loading}
                   formatJobTime={formatJobTime}
                 />
@@ -3349,10 +3623,10 @@ export default function LogisticsHub({
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Order Turnaround Timeline</span>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase">Delivery Day / Schedule</span>
                           <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 mt-0.5">
                             <Clock className="w-3.5 h-3.5 shrink-0" />
-                            <span>Decided per order upon acceptance (based on product & route)</span>
+                            <span>Set by Seller per product & order</span>
                           </p>
                         </div>
 
@@ -3480,10 +3754,10 @@ export default function LogisticsHub({
                         <div className="space-y-1 md:col-span-2 p-3.5 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/60 dark:border-orange-900/40 text-xs">
                           <span className="font-bold text-orange-700 dark:text-orange-300 flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5 shrink-0 text-orange-600" />
-                            Dynamic Order Turnaround Notice
+                            Seller-Determined Delivery Day Notice
                           </span>
                           <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-1 leading-relaxed">
-                            Turnaround timelines are not configured globally in settings because delivery duration depends on product size, fragility, seller pickup point, and buyer drop-off location. You will set and confirm the turnaround timeline for each order individually when accepting it from the merchant.
+                            Delivery days and fulfillment schedules are set by each merchant on their product listings and dispatch bookings. When accepting a delivery order, you agree to deliver according to the seller&apos;s scheduled delivery day.
                           </p>
                         </div>
 
@@ -3917,6 +4191,7 @@ export default function LogisticsHub({
                       setOtpModalJob(null);
                       setOtpInput("");
                       setOtpError(null);
+                      setOtpEmailStatus({ state: "idle" });
                     }}
                     className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                   >
@@ -3926,11 +4201,34 @@ export default function LogisticsHub({
 
                 <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed font-medium">
                   {otpModalType === "seller" ? (
-                    <>Ask the merchant for their <strong>6-digit Handover PIN</strong> shown on their Seller Dashboard for this order. Entering this PIN confirms you have collected the physical package from the seller.</>
+                    <>Ask the merchant for their <strong>6-digit Handover PIN</strong> shown on their Seller Dashboard for this order, or check your courier email. Entering this PIN confirms you have collected the physical package from the seller.</>
                   ) : (
-                    <>Ask the buyer for their <strong>6-digit Delivery PIN</strong> shown on their Order Tracking screen. Entering this PIN confirms package delivery and authorizes escrow disbursement.</>
+                    <>Ask the buyer for their <strong>6-digit Delivery PIN</strong> shown on their Order Tracking screen, or check your courier email. Entering this PIN confirms package delivery and authorizes escrow disbursement.</>
                   )}
                 </p>
+
+                {otpEmailStatus.state !== "idle" && otpEmailStatus.text && (
+                  <div
+                    className={cn(
+                      "p-3 rounded-xl text-xs font-semibold flex items-center gap-2 border",
+                      otpEmailStatus.state === "sending" &&
+                        "bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900/50 text-blue-700 dark:text-blue-300",
+                      otpEmailStatus.state === "sent" &&
+                        "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/50 text-emerald-700 dark:text-emerald-300",
+                      otpEmailStatus.state === "error" &&
+                        "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/50 text-amber-700 dark:text-amber-300"
+                    )}
+                  >
+                    {otpEmailStatus.state === "sending" ? (
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                    ) : otpEmailStatus.state === "sent" ? (
+                      <Mail className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{otpEmailStatus.text}</span>
+                  </div>
+                )}
 
                 {otpError && (
                   <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 rounded-xl text-red-600 dark:text-red-400 text-xs font-semibold flex items-center gap-2">

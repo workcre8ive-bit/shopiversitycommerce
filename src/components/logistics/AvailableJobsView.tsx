@@ -16,7 +16,7 @@ import {
   Lock,
   ArrowRight
 } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn, sanitizeContactPhone, formatSellerDeliverySchedule } from "../../lib/utils";
 import type { DeliveryJob, LogisticsCompany } from "./types";
 import { isLogisticsCompanyProfileComplete, getLogisticsCompanyProfileChecklist } from "../../utils/logisticsDeduplication";
 
@@ -36,9 +36,7 @@ interface AvailableJobsViewProps {
   setAvailableSortBy: (val: "direct_first" | "newest" | "oldest" | "highest_fare") => void;
   jobAcceptingId: string | null;
   setJobAcceptingId: (id: string | null) => void;
-  jobEtaInput: string;
-  setJobEtaInput: (val: string) => void;
-  handleAcceptJob: (jobId: string, eta: string) => Promise<void>;
+  handleAcceptJob: (jobId: string, courierPhone?: string) => Promise<void>;
   handleDeclineJob: (jobId: string) => Promise<void>;
   loading: boolean;
   formatJobTime: (timestamp?: string) => string;
@@ -61,14 +59,13 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
   setAvailableSortBy,
   jobAcceptingId,
   setJobAcceptingId,
-  jobEtaInput,
-  setJobEtaInput,
   handleAcceptJob,
   handleDeclineJob,
   loading,
   formatJobTime,
   onNavigateToProfile,
 }) => {
+  const [courierPhoneInput, setCourierPhoneInput] = React.useState(companyProfile.phoneNumber || "");
   const isProfileComplete = isLogisticsCompanyProfileComplete(companyProfile);
   const profileChecklist = getLogisticsCompanyProfileChecklist(companyProfile);
   const missingItems = profileChecklist.filter(item => !item.complete);
@@ -348,6 +345,10 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       <p className="text-[10px] font-bold text-slate-400">
                         Order Ref: #{job.orderId.slice(-6).toUpperCase()} • Campus: {job.campus}
                       </p>
+                      <div className="inline-flex items-center gap-1.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60 mt-1">
+                        <Calendar className="w-3 h-3 shrink-0" />
+                        <span>Delivery Day (Set by Seller): {formatSellerDeliverySchedule(job)}</span>
+                      </div>
                     </div>
                     <div className="text-right shrink-0">
                       <span className="text-[10px] font-bold text-slate-400 block uppercase">Fare Paid</span>
@@ -357,49 +358,43 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
 
                   {/* Journey Details */}
                   <div className="space-y-2.5 text-xs">
-                    <div className="flex gap-2.5 items-start p-2.5 rounded-xl bg-slate-50 dark:bg-zinc-850/50">
+                    <div className="flex gap-2.5 items-start p-3 rounded-xl bg-slate-50 dark:bg-zinc-850/50">
                       <div className="w-5 h-5 rounded-full bg-slate-200 dark:bg-zinc-700 text-slate-700 dark:text-zinc-200 flex items-center justify-center text-[10px] font-black shrink-0 mt-0.5">
                         A
                       </div>
-                      <div className="space-y-0.5 min-w-0 flex-1">
-                        <div className="flex items-center justify-between">
-                          <p className="font-bold text-slate-500 uppercase tracking-wider text-[9px]">Pickup Location (Merchant)</p>
-                          {job.sellerPhone && (
-                            <a
-                              href={`tel:${job.sellerPhone}`}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-600 dark:text-orange-400 hover:underline"
-                            >
-                              <Phone className="w-2.5 h-2.5" /> Call ({job.sellerPhone})
-                            </a>
-                          )}
-                        </div>
-                        <p className="font-bold text-slate-800 dark:text-zinc-200 truncate">
-                          {job.sellerName} {job.sellerPhone ? `• ${job.sellerPhone}` : ""}
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <p className="font-bold text-slate-500 uppercase tracking-wider text-[9px]">Pickup Location (Merchant)</p>
+                        <p className="font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
+                          {job.sellerName}
                         </p>
-                        <p className="text-slate-400 text-[11px] truncate">{job.sellerAddress}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[11px] leading-relaxed break-words whitespace-normal">
+                          {job.pickupAddress || job.sellerAddress || "Merchant pickup address pending"}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="flex gap-2.5 items-start p-2.5 rounded-xl bg-orange-50/50 dark:bg-orange-950/10 border border-orange-100/50 dark:border-orange-900/20">
+                    <div className="flex gap-2.5 items-start p-3 rounded-xl bg-orange-50/50 dark:bg-orange-950/10 border border-orange-100/50 dark:border-orange-900/20">
                       <div className="w-5 h-5 rounded-full bg-orange-600 text-white flex items-center justify-center text-[10px] font-black shrink-0 mt-0.5">
                         B
                       </div>
-                      <div className="space-y-0.5 min-w-0 flex-1">
-                        <div className="flex items-center justify-between">
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
                           <p className="font-bold text-orange-600 uppercase tracking-wider text-[9px]">Dropoff Destination (Buyer)</p>
-                          {job.buyerPhone && (
+                          {sanitizeContactPhone(job.buyerPhone) && (
                             <a
-                              href={`tel:${job.buyerPhone}`}
+                              href={`tel:${sanitizeContactPhone(job.buyerPhone)}`}
                               className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-600 hover:underline"
                             >
-                              <Phone className="w-2.5 h-2.5" /> Call ({job.buyerPhone})
+                              <Phone className="w-2.5 h-2.5" /> Call ({sanitizeContactPhone(job.buyerPhone)})
                             </a>
                           )}
                         </div>
-                        <p className="font-bold text-slate-800 dark:text-zinc-200 truncate">
-                          {job.buyerName} {job.buyerPhone ? `• ${job.buyerPhone}` : ""}
+                        <p className="font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
+                          {job.buyerName}{sanitizeContactPhone(job.buyerPhone) ? ` • ${sanitizeContactPhone(job.buyerPhone)}` : ""}
                         </p>
-                        <p className="text-slate-400 text-[11px] truncate">{job.buyerAddress}</p>
+                        <p className="text-slate-600 dark:text-zinc-300 text-[11px] leading-relaxed break-words whitespace-normal">
+                          {job.buyerAddress || "Buyer delivery address pending"}
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -411,9 +406,9 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                     <div className="space-y-3 bg-gradient-to-br from-orange-50/90 to-amber-50/70 dark:from-orange-950/30 dark:to-zinc-900/60 p-3.5 sm:p-4 rounded-2xl border border-orange-200/80 dark:border-orange-900/50 shadow-xs">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                          <Calendar className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                           <span className="text-xs font-black text-slate-800 dark:text-zinc-100 uppercase tracking-wider">
-                            Decide Order Turnaround
+                            Confirm Seller Delivery Day & Phone
                           </span>
                         </div>
                         <button
@@ -425,66 +420,45 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                         </button>
                       </div>
 
-                      <p className="text-[11px] text-slate-600 dark:text-zinc-400 leading-snug">
-                        Turnaround time depends on the product type, pickup point, and destination. Select or enter the realistic turnaround for this order before confirming:
-                      </p>
-
-                      {/* Route & Product quick context */}
-                      <div className="p-2.5 rounded-xl bg-white/90 dark:bg-zinc-850/80 border border-orange-100/70 dark:border-zinc-800 text-[10px] space-y-1">
-                        <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-zinc-200 truncate">
-                          <Package className="w-3 h-3 text-orange-500 shrink-0" />
+                      {/* Read-only Seller Delivery Day + Route context */}
+                      <div className="p-2.5 rounded-xl bg-white/90 dark:bg-zinc-850/80 border border-orange-100/70 dark:border-zinc-800 text-[10px] space-y-1.5">
+                        <div className="flex items-start gap-1.5 font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
+                          <Package className="w-3 h-3 text-orange-500 shrink-0 mt-0.5" />
                           <span>{job.productName} (x{job.quantity || 1})</span>
                         </div>
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-slate-500 dark:text-zinc-400">
-                          <span className="truncate">📍 Pickup: <strong className="text-slate-700 dark:text-zinc-300">{job.sellerAddress}</strong></span>
-                          <span className="truncate">🏁 Dropoff: <strong className="text-slate-700 dark:text-zinc-300">{job.buyerAddress}</strong></span>
+                        <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200">
+                          <span className="text-[9px] font-black uppercase tracking-wider block">Delivery Day (Set by Seller)</span>
+                          <span className="text-xs font-black">{formatSellerDeliverySchedule(job)}</span>
+                        </div>
+                        <div className="space-y-1 text-slate-500 dark:text-zinc-400">
+                          <p className="break-words whitespace-normal leading-relaxed">📍 Pickup: <strong className="text-slate-700 dark:text-zinc-300">{job.pickupAddress || job.sellerAddress}</strong></p>
+                          <p className="break-words whitespace-normal leading-relaxed">🏁 Dropoff: <strong className="text-slate-700 dark:text-zinc-300">{job.buyerAddress}</strong></p>
                         </div>
                       </div>
 
-                      {/* Quick turnaround presets */}
-                      <div className="space-y-1.5">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Select Turnaround:</span>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                          {[
-                            "30-45 Mins (Fast Campus)",
-                            "1-2 Hours (Standard)",
-                            "2-3 Hours (Distant/Hostel)",
-                            "Today by 5:00 PM",
-                            "Today by 8:00 PM",
-                            "Next Day Morning"
-                          ].map((preset, pIdx) => (
-                            <button
-                              key={`eta-preset-${preset}-${pIdx}`}
-                              type="button"
-                              onClick={() => setJobEtaInput(preset)}
-                              className={cn(
-                                "py-1 px-1.5 rounded-lg text-[10px] font-bold transition-all border cursor-pointer truncate text-left",
-                                jobEtaInput === preset
-                                  ? "bg-orange-600 text-white border-orange-600 shadow-xs"
-                                  : "bg-white dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:border-orange-300"
-                              )}
-                            >
-                              {preset}
-                            </button>
-                          ))}
-                        </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider flex items-center gap-1">
+                          <Phone className="w-3 h-3 text-orange-600" /> Your Contact Number (Sent to Seller) *
+                        </label>
+                        <input
+                          type="tel"
+                          placeholder="e.g. 08012345678"
+                          value={courierPhoneInput}
+                          onChange={(e) => setCourierPhoneInput(e.target.value)}
+                          className="w-full h-9 px-2.5 text-xs bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg outline-none focus:border-orange-500 text-slate-800 dark:text-zinc-100"
+                        />
+                        <p className="text-[10px] text-slate-500 dark:text-zinc-400">
+                          Delivery day is determined by the seller. Confirm your courier contact number to accept this dispatch.
+                        </p>
                       </div>
-
-                      <input
-                        type="text"
-                        placeholder="Or custom turnaround (e.g. 45 mins after merchant handover)"
-                        value={jobEtaInput}
-                        onChange={(e) => setJobEtaInput(e.target.value)}
-                        className="w-full h-8 px-2.5 text-xs bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg outline-none focus:border-orange-500"
-                      />
 
                       <button
                         type="button"
-                        disabled={loading || !jobEtaInput.trim()}
-                        onClick={() => handleAcceptJob(job.id, jobEtaInput.trim() || "1-2 Hours")}
+                        disabled={loading || !courierPhoneInput.trim()}
+                        onClick={() => handleAcceptJob(job.id, courierPhoneInput.trim())}
                         className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border-none disabled:opacity-50"
                       >
-                        <Check className="w-4 h-4" /> Confirm & Accept Delivery
+                        <Check className="w-4 h-4" /> Accept Schedule & Send Phone to Seller
                       </button>
                     </div>
                   ) : isDirectOffer ? (
@@ -497,7 +471,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                             return;
                           }
                           setJobAcceptingId(job.id);
-                          setJobEtaInput("1-2 Hours (Standard)");
+                          setCourierPhoneInput(companyProfile.phoneNumber || "");
                         }}
                         className={cn(
                           "flex-1 h-11 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border-none",
@@ -526,7 +500,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           return;
                         }
                         setJobAcceptingId(job.id);
-                        setJobEtaInput("1-2 Hours (Standard)");
+                        setCourierPhoneInput(companyProfile.phoneNumber || "");
                       }}
                       className={cn(
                         "w-full h-11 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border-none",

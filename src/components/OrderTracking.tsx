@@ -24,10 +24,12 @@ import {
   Info,
   Building,
   ShieldAlert,
-  Phone
+  Phone,
+  Edit2,
+  Check
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { cn, getOrderDeliveryPin } from "../lib/utils";
+import { cn, getOrderDeliveryPin, sanitizeContactPhone, resolveUserPhone, resolveUserDeliveryAddress, formatSellerDeliverySchedule } from "../lib/utils";
 import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType } from "../lib/firebase-errors";
 import { getCachedUserProfile } from "../lib/profileCache";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
@@ -94,6 +96,14 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     Record<string, { availableStock: number; isDeleted: boolean; requestedQty: number; checkedAt: number }>
   >({});
   const [resolvingStockOrderId, setResolvingStockOrderId] = React.useState<string | null>(null);
+  const [editingDeliveryOrderId, setEditingDeliveryOrderId] = React.useState<string | null>(null);
+  const [editBuyerPhone, setEditBuyerPhone] = React.useState<string>("");
+  const [editDeliveryAddress, setEditDeliveryAddress] = React.useState<string>("");
+  const [editSaveToProfile, setEditSaveToProfile] = React.useState<boolean>(true);
+  const [savingDeliveryInfo, setSavingDeliveryInfo] = React.useState<boolean>(false);
+  const [deliveryInfoFeedback, setDeliveryInfoFeedback] = React.useState<
+    Record<string, { type: "success" | "error"; text: string }>
+  >({});
 
   const basePaystackConfig = {
     reference: `ORD_${Date.now()}`,
@@ -876,7 +886,8 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
         orderId: order.id,
         order,
         buyerEmail: (order as any).buyerEmail || auth.currentUser?.email,
-        sellerEmail: (order as any).sellerEmail
+        sellerEmail: (order as any).sellerEmail,
+        logisticsEmail: (order as any).logisticsEmail
       });
 
       // Automatically trigger rating popup for buyer upon order completion
@@ -885,6 +896,73 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
       handleFirestoreError(error, OperationType.UPDATE, `orders/${order.id}`);
     } finally {
       setMarkingId(null);
+    }
+  };
+
+  const handleSaveBuyerContactAndAddress = async (order: Order) => {
+    const cleanPhone = sanitizeContactPhone(editBuyerPhone);
+    const cleanAddr = editDeliveryAddress.trim();
+    const isDelivery = (order.deliveryType || "").toLowerCase() === "delivery";
+
+    if (!cleanPhone || cleanPhone.replace(/\D/g, "").length < 7) {
+      setDeliveryInfoFeedback((prev) => ({
+        ...prev,
+        [order.id]: { type: "error", text: "Please enter a valid contact phone number (at least 7 digits)." }
+      }));
+      return;
+    }
+
+    if (isDelivery && cleanAddr.length < 4) {
+      setDeliveryInfoFeedback((prev) => ({
+        ...prev,
+        [order.id]: { type: "error", text: "Please enter a full delivery address for your courier." }
+      }));
+      return;
+    }
+
+    setSavingDeliveryInfo(true);
+    try {
+      const nowIso = new Date().toISOString();
+      await updateDoc(doc(db, "orders", order.id), {
+        buyerPhone: cleanPhone,
+        ...(cleanAddr ? { deliveryAddress: cleanAddr } : {}),
+        updatedAt: nowIso
+      });
+
+      try {
+        const dlvRef = doc(db, "logistics_deliveries", `DLV_${order.id}`);
+        const dlvSnap = await getDoc(dlvRef);
+        if (dlvSnap.exists()) {
+          await updateDoc(dlvRef, {
+            buyerPhone: cleanPhone,
+            ...(cleanAddr ? { buyerAddress: cleanAddr } : {}),
+            updatedAt: nowIso
+          });
+        }
+      } catch (dlvErr) {
+        console.warn("Unable to sync delivery contact update to logistics_deliveries:", dlvErr);
+      }
+
+      if (editSaveToProfile && auth.currentUser) {
+        const profUpdates: Record<string, any> = { phoneNumber: cleanPhone };
+        if (cleanAddr) profUpdates.deliveryAddress = cleanAddr;
+        updateDoc(doc(db, "users", auth.currentUser.uid), profUpdates).catch((err) => {
+          console.warn("Unable to save buyer contact to profile:", err);
+        });
+      }
+
+      setEditingDeliveryOrderId(null);
+      setDeliveryInfoFeedback((prev) => ({
+        ...prev,
+        [order.id]: { type: "success", text: "Contact phone and delivery address updated." }
+      }));
+    } catch (err: any) {
+      setDeliveryInfoFeedback((prev) => ({
+        ...prev,
+        [order.id]: { type: "error", text: err?.message || "Could not update delivery details." }
+      }));
+    } finally {
+      setSavingDeliveryInfo(false);
     }
   };
 
@@ -1655,7 +1733,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                       <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-1 text-center sm:text-left">
                         {order.isOneDollar
                           ? "Vendor Delivery"
-                          : (order.deliveryType === "pickup" ? "Expected Pickup" : "Courier Delivery Timeline")}
+                          : (order.deliveryType === "pickup" ? "Expected Pickup (Set by Seller)" : "Delivery Day (Set by Seller)")}
                       </p>
                       <div className="text-sm font-bold text-slate-700 dark:text-slate-300 text-center sm:text-left">
                         {order.isOneDollar ? (
@@ -1663,19 +1741,19 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             Handled directly by vendor (No Shopiversity courier assigned)
                           </span>
                         ) : order.deliveryType === "pickup" ? (
-                          order.deliveryTime ? `${order.deliveryTime} ${Number(order.deliveryTime) === 1 ? (order.deliveryTimeUnit?.toLowerCase().startsWith('hour') ? 'hour' : order.deliveryTimeUnit?.toLowerCase().startsWith('week') ? 'week' : 'day') : (order.deliveryTimeUnit || 'days')}` : "Ready after merchant confirmation"
+                          formatSellerDeliverySchedule(order, "Ready after merchant confirmation")
                         ) : (
-                          // Delivery Order: Hide timeline until logistics service accepts
-                          (order.logisticsOfferStatus === "accepted" || order.status === "out_for_delivery" || order.status === "Out For Delivery" || order.status === "transit" || order.status === "delivered" || order.status === "completed") ? (
-                            <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                              {order.logisticsEstimatedDeliveryTimeline || (order.deliveryTime ? `${order.deliveryTime} ${Number(order.deliveryTime) === 1 ? (order.deliveryTimeUnit?.toLowerCase().startsWith('hour') ? 'hour' : order.deliveryTimeUnit?.toLowerCase().startsWith('week') ? 'week' : 'day') : (order.deliveryTimeUnit || 'days')}` : "Campus Courier (1-3 Hours)")}
+                          <div className="space-y-0.5">
+                            <span className="text-emerald-600 dark:text-emerald-400 font-bold block">
+                              {formatSellerDeliverySchedule(order)}
                             </span>
-                          ) : (
-                            <span className="text-amber-600 dark:text-amber-400 font-semibold text-xs inline-flex items-center gap-1.5">
-                              <Clock className="w-3.5 h-3.5 animate-pulse" />
-                              Awaiting Logistics Acceptance
-                            </span>
-                          )
+                            {!(order.logisticsOfferStatus === "accepted" || order.status === "out_for_delivery" || order.status === "Out For Delivery" || order.status === "transit" || order.status === "delivered" || order.status === "completed") && (
+                              <span className="text-amber-600 dark:text-amber-400 font-semibold text-[11px] inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3 animate-pulse" />
+                                Awaiting courier pickup confirmation
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
                       {order.logisticsName && (order.logisticsOfferStatus === "accepted" || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery") && (
@@ -1955,19 +2033,146 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                 </div>
 
                 <div className="w-full lg:w-72 space-y-6">
-                  <div className="p-5 bg-indigo-50/30 dark:bg-indigo-900/5 rounded-2xl border border-indigo-100/50 dark:border-indigo-900/20">
-                    <div className="flex items-center gap-3 mb-3">
-                      <MapPin className="w-4 h-4 text-indigo-500" />
-                      <p className="text-[10px] font-black text-slate-900 dark:text-white uppercase tracking-widest">Delivery Info</p>
-                    </div>
-                    <div className="text-sm text-slate-600 dark:text-slate-400 space-y-1">
-                      <p className="font-bold text-slate-900 dark:text-white">{order.buyerName}</p>
-                      <p className="text-xs">{order.buyerPhone}</p>
-                      <p className="text-xs italic bg-white/50 dark:bg-slate-900/50 p-2 rounded-lg mt-2 border border-slate-100 dark:border-slate-800">
-                        {order.deliveryAddress || "No address provided"}
-                      </p>
-                    </div>
-                  </div>
+                  {(() => {
+                    const cleanOrderPhone = sanitizeContactPhone(order.buyerPhone);
+                    const cleanOrderAddr = (order.deliveryAddress || "").trim();
+                    const isDeliveryOrder = (order.deliveryType || "").toLowerCase() === "delivery";
+                    const canEditDeliveryInfo = order.status !== "completed" && order.status !== "cancelled";
+                    const isEditingThis = editingDeliveryOrderId === order.id;
+                    const needsContactInfo = !cleanOrderPhone || (isDeliveryOrder && !cleanOrderAddr);
+                    const feedback = deliveryInfoFeedback[order.id];
+
+                    return (
+                      <div className="p-5 bg-indigo-50/30 dark:bg-indigo-900/5 rounded-2xl border border-indigo-100/50 dark:border-indigo-900/20 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <MapPin className="w-4 h-4 text-indigo-500" />
+                            <p className="text-[10px] font-black text-slate-900 dark:text-white uppercase tracking-widest">Delivery Info</p>
+                          </div>
+                          {canEditDeliveryInfo && !isEditingThis && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDeliveryOrderId(order.id);
+                                setEditBuyerPhone(cleanOrderPhone || resolveUserPhone(userProfile));
+                                setEditDeliveryAddress(cleanOrderAddr || resolveUserDeliveryAddress(userProfile));
+                                setDeliveryInfoFeedback((prev) => {
+                                  const next = { ...prev };
+                                  delete next[order.id];
+                                  return next;
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                            >
+                              <Edit2 className="w-3 h-3" />
+                              <span>{needsContactInfo ? "Add Details" : "Edit"}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {needsContactInfo && !isEditingThis && (
+                          <div className="p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                            {!cleanOrderPhone && isDeliveryOrder && !cleanOrderAddr
+                              ? "Phone number and delivery address missing — add them so your courier can reach you."
+                              : !cleanOrderPhone
+                                ? "Phone number missing — add your number so your courier can call on arrival."
+                                : "Delivery address missing — add your full address for courier drop-off."}
+                          </div>
+                        )}
+
+                        {feedback && (
+                          <div className={cn(
+                            "p-2 rounded-xl text-[10px] font-semibold border",
+                            feedback.type === "success"
+                              ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                              : "bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800"
+                          )}>
+                            {feedback.text}
+                          </div>
+                        )}
+
+                        {isEditingThis ? (
+                          <div className="space-y-2.5 pt-1">
+                            {(resolveUserPhone(userProfile) || resolveUserDeliveryAddress(userProfile)) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const pPhone = resolveUserPhone(userProfile);
+                                  const pAddr = resolveUserDeliveryAddress(userProfile);
+                                  if (pPhone) setEditBuyerPhone(pPhone);
+                                  if (pAddr) setEditDeliveryAddress(pAddr);
+                                }}
+                                className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                              >
+                                Fill from Profile
+                              </button>
+                            )}
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Phone Number *</label>
+                              <input
+                                type="tel"
+                                value={editBuyerPhone}
+                                onChange={(e) => setEditBuyerPhone(e.target.value)}
+                                placeholder="e.g. 08012345678"
+                                className="w-full h-9 px-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                                Delivery Address {isDeliveryOrder ? "*" : "(Optional)"}
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={editDeliveryAddress}
+                                onChange={(e) => setEditDeliveryAddress(e.target.value)}
+                                placeholder="Hostel, block/room, faculty or campus landmark..."
+                                className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-indigo-500 resize-none"
+                              />
+                            </div>
+                            <label className="flex items-center gap-1.5 text-[10px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={editSaveToProfile}
+                                onChange={(e) => setEditSaveToProfile(e.target.checked)}
+                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span>Save to profile too</span>
+                            </label>
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={savingDeliveryInfo}
+                                onClick={() => handleSaveBuyerContactAndAddress(order)}
+                                className="flex-1 h-8 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 border-none"
+                              >
+                                {savingDeliveryInfo ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                                <span>Save</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingDeliveryInfo}
+                                onClick={() => setEditingDeliveryOrderId(null)}
+                                className="px-3 h-8 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-[10px] font-bold cursor-pointer border-none"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-sm text-slate-600 dark:text-slate-400 space-y-1">
+                            <p className="font-bold text-slate-900 dark:text-white">{order.buyerName}</p>
+                            <p className="text-xs flex items-center gap-1.5">
+                              <Phone className="w-3 h-3 text-indigo-500 shrink-0" />
+                              <span>{cleanOrderPhone || "No phone number provided"}</span>
+                            </p>
+                            <p className="text-xs italic bg-white/50 dark:bg-slate-900/50 p-2 rounded-lg mt-2 border border-slate-100 dark:border-slate-800 break-words">
+                              {cleanOrderAddr || "No address provided"}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="relative">
                     <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-slate-100 dark:bg-slate-800" />
@@ -2609,7 +2814,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 </span>
                               </div>
                               <span className="text-[10px] font-bold px-2.5 py-0.5 bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 rounded-full">
-                                {order.logisticsEstimatedDeliveryTimeline || "En Route"}
+                                {formatSellerDeliverySchedule(order, "En Route")}
                               </span>
                             </div>
                             <p className="text-[11px] text-purple-700 dark:text-purple-300 leading-relaxed font-medium">

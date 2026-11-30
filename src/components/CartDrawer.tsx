@@ -1,10 +1,18 @@
 import React from "react";
 import { CartItem, OneDollarListing, Product, UserProfile } from "../types";
-import { X, ShoppingBag, Trash2, Plus, Minus, Send, CheckCircle, Truck, Package as PackageIcon, CreditCard, Wallet, ChevronRight, Loader2, Building, ShieldCheck, Clock } from "lucide-react";
+import { X, ShoppingBag, Trash2, Plus, Minus, Send, CheckCircle, Truck, Package as PackageIcon, CreditCard, Wallet, ChevronRight, Loader2, Building, ShieldCheck, Clock, MapPin, Phone, AlertCircle } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { auth, db } from "../firebase";
 import { collection, addDoc, doc, updateDoc, getDoc, query, where, getDocs, setDoc } from "firebase/firestore";
-import { cn, generateSixDigitPin } from "../lib/utils";
+import {
+  cn,
+  generateSixDigitPin,
+  sanitizeContactPhone,
+  resolveUserPhone,
+  resolveUserDeliveryAddress,
+  formatProductPickupAddress,
+  formatSellerDeliverySchedule
+} from "../lib/utils";
 import { handleFirestoreError, OperationType } from "../lib/firebase-errors";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
@@ -34,7 +42,22 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
   const [deliveryType, setDeliveryType] = React.useState<"delivery" | "pickup">("pickup");
   const [paymentMethod, setPaymentMethod] = React.useState<"online" | "pod" | "physical">("online");
   const [selectedItemKeys, setSelectedItemKeys] = React.useState<string[]>([]);
+  const [checkoutError, setCheckoutError] = React.useState<string | null>(null);
+  const [buyerPhoneInput, setBuyerPhoneInput] = React.useState<string>(() => resolveUserPhone(currentUser));
+  const [deliveryAddressInput, setDeliveryAddressInput] = React.useState<string>(() => resolveUserDeliveryAddress(currentUser));
+  const [saveContactToProfile, setSaveContactToProfile] = React.useState<boolean>(true);
   const isCreating = React.useRef(false);
+
+  React.useEffect(() => {
+    const profilePhone = resolveUserPhone(currentUser);
+    const profileAddr = resolveUserDeliveryAddress(currentUser);
+    if (profilePhone) {
+      setBuyerPhoneInput((prev) => (prev.trim() ? prev : profilePhone));
+    }
+    if (profileAddr) {
+      setDeliveryAddressInput((prev) => (prev.trim() ? prev : profileAddr));
+    }
+  }, [currentUser, isOpen]);
 
   const [reservationNow, setReservationNow] = React.useState<number>(() => Date.now());
   React.useEffect(() => {
@@ -172,18 +195,30 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         let dbSellerPhone = "";
         let dbSellerAddress = "";
         let dbSellerEmail = "";
+        let sellerData: Record<string, any> = {};
         try {
           const sellerSnap = await getDoc(doc(db, "users", item.sellerId));
           if (sellerSnap.exists()) {
-            const sData = sellerSnap.data();
-            dbSellerName = sData.displayName || "Merchant";
-            dbSellerPhone = sData.phoneNumber || sData.phone || "";
-            dbSellerAddress = sData.deliveryAddress || sData.location || sData.campus || "";
-            dbSellerEmail = sData.email || "";
+            sellerData = sellerSnap.data();
+            dbSellerName = String(sellerData.displayName || "Merchant").trim() || "Merchant";
+            dbSellerPhone = String(sellerData.phoneNumber || sellerData.phone || "").trim().slice(0, 60);
+            dbSellerAddress = String(sellerData.deliveryAddress || sellerData.location || sellerData.campus || "").trim().slice(0, 1000);
+            dbSellerEmail = String(sellerData.email || "").trim().slice(0, 320);
           }
         } catch (err) {
           console.error("Error fetching seller profile details:", err);
         }
+
+        // Fetch product to get delivery time and pickup address fields
+        const productRef = doc(db, "products", item.productId);
+        const productSnap = await getDoc(productRef);
+        const prodData: Record<string, any> | undefined = productSnap.exists() ? productSnap.data() : undefined;
+
+        const formattedPickupAddress =
+          String(formatProductPickupAddress(prodData || {}, sellerData) || dbSellerAddress || "").trim().slice(0, 1000);
+
+        const resolvedBuyerPhone = String(sanitizeContactPhone(buyerPhoneInput) || resolveUserPhone(currentUser) || "N/A").trim().slice(0, 60);
+        const resolvedDeliveryAddress = String(deliveryAddressInput.trim() || resolveUserDeliveryAddress(currentUser) || "").trim().slice(0, 1000);
 
         // Generate unique Order ID and unique Product ID
         const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -206,12 +241,19 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           buyerId: auth.currentUser!.uid,
           buyerName: currentUser?.displayName || "Anonymous",
           buyerEmail: currentUser?.email || auth.currentUser?.email || "",
-          buyerPhone: currentUser?.phoneNumber || "N/A",
+          buyerPhone: resolvedBuyerPhone,
           sellerId: item.sellerId,
           sellerName: dbSellerName,
           sellerEmail: dbSellerEmail,
           sellerPhone: dbSellerPhone,
-          sellerAddress: dbSellerAddress,
+          sellerAddress: formattedPickupAddress || dbSellerAddress,
+          ...(formattedPickupAddress ? { pickupAddress: formattedPickupAddress } : {}),
+          ...(prodData?.pickupSchool ? { pickupSchool: prodData.pickupSchool } : {}),
+          ...(prodData?.pickupState ? { pickupState: prodData.pickupState } : {}),
+          ...(prodData?.pickupLga ? { pickupLga: prodData.pickupLga } : {}),
+          ...(prodData?.schoolAddress ? { schoolAddress: prodData.schoolAddress } : {}),
+          ...(prodData?.schoolLocation ? { schoolLocation: prodData.schoolLocation } : {}),
+          ...(prodData?.businessAddress ? { businessAddress: prodData.businessAddress } : {}),
           productId: item.productId,
           productName: item.name,
           productImageUrl: item.imageUrl || "",
@@ -236,7 +278,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           } : {}),
           status: item.ticketTierId ? "acquired" : (item.type === "service" ? "accepted" : "Pending Seller Acceptance"),
           createdAt: new Date().toISOString(),
-          deliveryAddress: currentUser?.deliveryAddress || "",
+          deliveryAddress: resolvedDeliveryAddress,
           type: item.type || "good",
           ...(item.ticketTierId ? { ticketTierId: item.ticketTierId } : {}),
           ...(item.ticketTierName ? { ticketTierName: item.ticketTierName } : {}),
@@ -249,13 +291,20 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           ...(item.formResponses ? { formResponses: item.formResponses } : {})
         };
 
-        // Fetch product to get delivery time and location
-        const productRef = doc(db, "products", item.productId);
-        const productSnap = await getDoc(productRef);
-        if (productSnap.exists()) {
-          const prodData = productSnap.data();
+        const sellerSchedule = formatSellerDeliverySchedule(
+          {
+            deliveryTime: prodData?.deliveryTime || 1,
+            deliveryTimeUnit: prodData?.deliveryTimeUnit || "days",
+            createdAt: orderData.createdAt,
+          },
+          "Within 1 Day (Set by Seller)"
+        );
+
+        if (prodData) {
           (orderData as any).deliveryTime = prodData.deliveryTime || 1;
           (orderData as any).deliveryTimeUnit = prodData.deliveryTimeUnit || "days";
+          (orderData as any).logisticsEstimatedDeliveryTimeline = sellerSchedule;
+          (orderData as any).logisticsTimeline = sellerSchedule;
           if (prodData.location) {
             (orderData as any).location = prodData.location;
           }
@@ -266,15 +315,19 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         try {
           const orderRef = await addDoc(collection(db, "orders"), orderData);
           orderId = orderRef.id;
-          // Log purchase analytic
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, "orders");
+        }
+        // Log purchase analytic (non-blocking)
+        try {
           await addDoc(collection(db, "analytics"), {
             productId: item.productId,
             sellerId: item.sellerId,
             type: "purchase",
             timestamp: new Date().toISOString()
           });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, "orders");
+        } catch (analyticsErr) {
+          console.warn("Purchase analytics write skipped:", analyticsErr);
         }
 
         const rawStock = productSnap.exists() ? productSnap.data().stock : undefined;
@@ -300,21 +353,28 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         }
 
         // If the product uses a registered logistics company, notify that company and create logistics delivery record automatically!
-        let bookedLogisticsPartner: { id?: string; name?: string; deliveryPrice?: number } | null = null;
-        if (productSnap.exists()) {
-          const prodData = productSnap.data();
+        let bookedLogisticsPartner: { id?: string; name?: string; email?: string; deliveryPrice?: number } | null = null;
+        if (!item.isOneDollar && prodData) {
           if (prodData.logisticsType === "registered" && prodData.logisticsCompanyId) {
             try {
               let resolvedDeliveryPrice = Number(prodData.deliveryPrice) > 0 ? Number(prodData.deliveryPrice) : 0;
-              if (resolvedDeliveryPrice <= 0) {
-                try {
-                  const compSnap = await getDoc(doc(db, "logistics_companies", prodData.logisticsCompanyId));
-                  if (compSnap.exists()) {
-                    const compFee = Number(compSnap.data()?.baseDeliveryPrice) || 0;
+              let compEmail = "";
+              let compName = prodData.logisticsCompanyName || "Shopiversity Logistics";
+              try {
+                const compSnap = await getDoc(doc(db, "logistics_companies", prodData.logisticsCompanyId));
+                if (compSnap.exists()) {
+                  const compData = compSnap.data();
+                  compEmail = (compData?.email || compData?.companyEmail || compData?.contactEmail || "").trim();
+                  if (compData?.companyName) compName = compData.companyName;
+                  if (resolvedDeliveryPrice <= 0) {
+                    const compFee = Number(compData?.baseDeliveryPrice) || 0;
                     if (compFee > 0) resolvedDeliveryPrice = compFee;
                   }
-                } catch {}
-              }
+                }
+              } catch {}
+
+              const fullPickupAddr =
+                formattedPickupAddress || prodData.location || dbSellerAddress || "Campus Retail Hub";
 
               const deliveryPayload = {
                 orderId: orderId,
@@ -323,16 +383,21 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                 quantity: item.quantity,
                 buyerId: auth.currentUser!.uid,
                 buyerName: currentUser?.displayName || "Anonymous",
-                buyerPhone: currentUser?.phoneNumber || "N/A",
-                buyerAddress: currentUser?.deliveryAddress || "Campus Deliveries",
+                buyerPhone: resolvedBuyerPhone,
+                buyerAddress: resolvedDeliveryAddress || "Campus Deliveries",
                 sellerId: item.sellerId,
                 sellerName: dbSellerName,
-                sellerAddress: prodData.location || "Campus Retail Hub",
+                sellerAddress: fullPickupAddr,
+                pickupAddress: fullPickupAddr,
                 campus: prodData.pickupSchool || currentUser?.campus || "General",
                 status: "pending",
                 logisticsId: prodData.logisticsCompanyId,
-                logisticsName: prodData.logisticsCompanyName || "Shopiversity Logistics",
+                logisticsName: compName,
+                ...(compEmail ? { logisticsEmail: compEmail } : {}),
                 deliveryPrice: resolvedDeliveryPrice,
+                estimatedDeliveryTimeline: sellerSchedule,
+                deliveryTime: prodData.deliveryTime || 1,
+                deliveryTimeUnit: prodData.deliveryTimeUnit || "days",
                 deliveryOtp,
                 deliveryPin: deliveryOtp,
                 sellerHandoverPin,
@@ -347,7 +412,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
               await addDoc(collection(db, "notifications"), {
                 userId: prodData.logisticsCompanyId,
                 title: "New Dispatch Booking request!",
-                message: `Seller ${dbSellerName} booked you to deliver ${item.name} (x${item.quantity}) to ${currentUser?.displayName || "Anonymous"} on ${prodData.pickupSchool || currentUser?.campus || "Campus"}.`,
+                message: `Seller ${dbSellerName} booked you to deliver ${item.name} (x${item.quantity}) to ${currentUser?.displayName || "Anonymous"} on ${prodData.pickupSchool || currentUser?.campus || "Campus"}. Delivery Day (Set by Seller): ${sellerSchedule}.`,
                 type: "logistics",
                 isRead: false,
                 createdAt: new Date().toISOString()
@@ -356,14 +421,23 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
               // Update order record to show dispatch requested
               await updateDoc(doc(db, "orders", orderId), {
                 logisticsOfferStatus: "pending",
-                kwikRiderId: `CAMPUS-${(prodData.logisticsCompanyName || "LOGISTICS").toUpperCase().replace(/\s+/g, "-")}`,
+                logisticsId: prodData.logisticsCompanyId,
+                logisticsName: compName,
+                ...(compEmail ? { logisticsEmail: compEmail } : {}),
+                logisticsDeliveryPrice: resolvedDeliveryPrice,
+                deliveryFee: resolvedDeliveryPrice,
+                deliveryPrice: resolvedDeliveryPrice,
+                logisticsEstimatedDeliveryTimeline: sellerSchedule,
+                logisticsTimeline: sellerSchedule,
+                kwikRiderId: `CAMPUS-${compName.toUpperCase().replace(/\s+/g, "-")}`,
                 kwikTrackingUrl: "local_logistics",
-                deliveredWorkNotes: `Automated Registered Logistics: ${prodData.logisticsCompanyName || "Logistics Partner"}`
+                deliveredWorkNotes: `Automated Registered Logistics: ${compName} • Delivery Day (Set by Seller): ${sellerSchedule}`
               });
 
               bookedLogisticsPartner = {
                 id: prodData.logisticsCompanyId,
-                name: prodData.logisticsCompanyName || "Shopiversity Logistics",
+                name: compName,
+                email: compEmail || undefined,
                 deliveryPrice: resolvedDeliveryPrice
               };
             } catch (logErr) {
@@ -392,7 +466,12 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           orderId,
           order: {
             ...orderData,
-            campus: currentUser?.campus || "Campus"
+            ...(bookedLogisticsPartner?.id ? {
+              logisticsId: bookedLogisticsPartner.id,
+              logisticsName: bookedLogisticsPartner.name,
+              logisticsEmail: bookedLogisticsPartner.email
+            } : {}),
+            campus: prodData?.pickupSchool || currentUser?.campus || "Campus"
           },
           buyerEmail,
           sellerEmail: dbSellerEmail,
@@ -473,6 +552,24 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
       });
 
       await Promise.all(orderPromises);
+
+      // Persist buyer's phone/delivery address back to their profile when enabled
+      if (saveContactToProfile && auth.currentUser) {
+        const cleanPhone = sanitizeContactPhone(buyerPhoneInput);
+        const cleanAddr = deliveryAddressInput.trim();
+        const profileUpdates: Record<string, any> = {};
+        if (cleanPhone && cleanPhone !== currentUser?.phoneNumber) {
+          profileUpdates.phoneNumber = cleanPhone;
+        }
+        if (cleanAddr && cleanAddr !== currentUser?.deliveryAddress) {
+          profileUpdates.deliveryAddress = cleanAddr;
+        }
+        if (Object.keys(profileUpdates).length > 0) {
+          updateDoc(doc(db, "users", auth.currentUser.uid), profileUpdates).catch((err) => {
+            console.warn("Unable to sync buyer contact to profile:", err);
+          });
+        }
+      }
       
       // Remove selected items from cart
       uniqueSelectedItems.forEach(item => {
@@ -504,7 +601,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
       await createOrders(true);
     } catch (error: any) {
       console.error("Order creation failed", error);
-      alert(error.message || "Failed to process order. Please contact support.");
+      setCheckoutError(error.message || "Failed to process order. Please contact support.");
     } finally {
       setLoading(false);
     }
@@ -517,15 +614,27 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
 
   const handleCheckout = async () => {
     if (loading || isCreating.current) return;
+    setCheckoutError(null);
     if (!auth.currentUser || !currentUser || selectedItems.length === 0) {
       if (selectedItems.length === 0 && activeCart.length > 0) {
-        alert("Please select at least one item to checkout.");
+        setCheckoutError("Please select at least one item to checkout.");
       }
       return;
     }
 
     if (auth.currentUser && !auth.currentUser.emailVerified) {
-      alert("Email Verification Required: Please verify your email address before placing an order. Check your inbox for the verification link or click 'Resend Verification Email' in the top banner.");
+      setCheckoutError("Email Verification Required: Please verify your email address before placing an order. Check your inbox for the verification link or click 'Resend Verification Email' in the top banner.");
+      return;
+    }
+
+    const cleanBuyerPhone = sanitizeContactPhone(buyerPhoneInput);
+    if (!cleanBuyerPhone || cleanBuyerPhone.replace(/\D/g, "").length < 7) {
+      setCheckoutError("Please enter a valid phone number so your courier and order details stay reachable.");
+      return;
+    }
+
+    if (deliveryType === "delivery" && deliveryAddressInput.trim().length < 4) {
+      setCheckoutError("Please enter your full campus/hostel delivery address before checking out.");
       return;
     }
     
@@ -534,9 +643,8 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
       const activeKey = await getPaystackPublicKey();
       if (!activeKey) {
         setLoading(false);
-        alert(
-          "Paystack Public Key is not configured.\n\n" +
-          "Please add VITE_PAYSTACK_PUBLIC_KEY (or live_public_key) to your Vercel Environment Variables and redeploy."
+        setCheckoutError(
+          "Paystack Public Key is not configured. Please add VITE_PAYSTACK_PUBLIC_KEY (or live_public_key) to your server environment variables."
         );
         return;
       }
@@ -547,7 +655,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         await createOrders(false);
       } catch (error: any) {
         console.error("POD Order creation failed", error);
-        alert("Failed to process order. Please try again.");
+        setCheckoutError(error?.message || "Failed to process order. Please try again.");
       }
     }
   };
@@ -864,6 +972,69 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                       ))}
                     </div>
                  </div>
+
+                 {/* Buyer Contact Phone & Delivery Address */}
+                 <div className="space-y-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1.5">
+                        <Phone className="w-3 h-3 text-purple-600" />
+                        Buyer Contact &amp; Address
+                      </h3>
+                      {resolveUserPhone(currentUser) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pPhone = resolveUserPhone(currentUser);
+                            const pAddr = resolveUserDeliveryAddress(currentUser);
+                            if (pPhone) setBuyerPhoneInput(pPhone);
+                            if (pAddr) setDeliveryAddressInput(pAddr);
+                          }}
+                          className="text-[10px] font-bold text-purple-600 dark:text-purple-400 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          Use Profile Info
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                        Phone Number *
+                      </label>
+                      <input
+                        type="tel"
+                        value={buyerPhoneInput}
+                        onChange={(e) => setBuyerPhoneInput(e.target.value)}
+                        placeholder="e.g. 08012345678"
+                        className="w-full h-9 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold outline-none focus:border-purple-500"
+                      />
+                    </div>
+
+                    {deliveryType === "delivery" && (
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-purple-600" />
+                          Delivery Address *
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={deliveryAddressInput}
+                          onChange={(e) => setDeliveryAddressInput(e.target.value)}
+                          placeholder="Hostel / Block / Room No, Faculty or Campus Landmark..."
+                          className="w-full p-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium outline-none focus:border-purple-500 resize-none"
+                        />
+                      </div>
+                    )}
+
+                    <label className="flex items-center gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={saveContactToProfile}
+                        onChange={(e) => setSaveContactToProfile(e.target.checked)}
+                        className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+                      />
+                      <span>Save contact &amp; address to profile</span>
+                    </label>
+                 </div>
               </div>
             </>
           )}
@@ -901,6 +1072,16 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                 <span className="text-2xl font-black text-purple-600 dark:text-purple-400 tracking-tight">₦{total.toLocaleString()}</span>
               </div>
             </div>
+
+            {checkoutError && (
+              <div
+                role="alert"
+                className="mb-3 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 flex items-start gap-2 text-xs text-red-700 dark:text-red-300 font-semibold"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{checkoutError}</span>
+              </div>
+            )}
 
             <button
               onClick={handleCheckout}

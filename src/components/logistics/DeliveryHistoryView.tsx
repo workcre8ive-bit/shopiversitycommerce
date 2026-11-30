@@ -216,9 +216,13 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
                         Order #{job.orderId.slice(-6).toUpperCase()} • {job.campus}
                       </p>
                     </td>
-                    <td className="px-6 py-4">
-                      <p className="font-bold text-slate-700 dark:text-zinc-300">Pickup: {job.sellerName}</p>
-                      <p className="text-[10px] text-slate-400 font-medium truncate max-w-xs">Dropoff: {job.buyerName} ({job.buyerAddress})</p>
+                    <td className="px-6 py-4 space-y-1 max-w-md">
+                      <p className="font-bold text-slate-700 dark:text-zinc-300 break-words whitespace-normal">
+                        Pickup: {job.sellerName} ({job.pickupAddress || job.sellerAddress})
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium break-words whitespace-normal leading-relaxed">
+                        Dropoff: {job.buyerName} ({job.buyerAddress})
+                      </p>
                     </td>
                     <td className="px-6 py-4 text-slate-500 text-[11px] font-medium whitespace-nowrap">
                       {formatJobTime(job.updatedAt || job.createdAt)}

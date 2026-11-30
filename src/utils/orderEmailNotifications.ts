@@ -1,5 +1,12 @@
-import { doc, getDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/firestore";
 import { db } from "../firebase";
+import { formatProductPickupAddress, formatSellerDeliverySchedule, getOrderDeliveryPin, getOrderSellerHandoverPin } from "../lib/utils";
+import { DEFAULT_PUBLIC_WEBSITE_ORIGIN, resolvePublicWebsiteOrigin } from "../../shared/emailTemplates";
+
+function getSafeWebsiteOrigin(): string {
+  const candidate = typeof window !== "undefined" ? window.location.origin : undefined;
+  return resolvePublicWebsiteOrigin(candidate, DEFAULT_PUBLIC_WEBSITE_ORIGIN);
+}
 
 export interface OrderEmailPartyContext {
   orderId: string;
@@ -13,6 +20,32 @@ function normalizeEmail(value?: string | null): string {
   if (!value || typeof value !== "string") return "";
   const trimmed = value.trim().toLowerCase();
   return trimmed.includes("@") ? trimmed : "";
+}
+
+function extractEmailFromDoc(data?: Record<string, any> | null): string {
+  if (!data) return "";
+  for (const key of ["email", "companyEmail", "contactEmail", "businessEmail", "ownerEmail"]) {
+    const clean = normalizeEmail(data[key]);
+    if (clean) return clean;
+  }
+  return "";
+}
+
+function resolveAddressesForOrder(order: any): { pickupAddress: string; deliveryAddress: string } {
+  const pickupAddress = formatProductPickupAddress(order) || "";
+  const rawDelivery =
+    (typeof order?.deliveryAddress === "string" && order.deliveryAddress.trim()) ||
+    (typeof order?.buyerAddress === "string" && order.buyerAddress.trim()) ||
+    (typeof order?.address === "string" && order.address.trim()) ||
+    "";
+  const deliveryAddress =
+    rawDelivery &&
+    rawDelivery.toLowerCase() !== "n/a" &&
+    rawDelivery.toLowerCase() !== "campus deliveries" &&
+    rawDelivery.toLowerCase() !== "campus hostel/department"
+      ? rawDelivery
+      : rawDelivery;
+  return { pickupAddress, deliveryAddress };
 }
 
 /**
@@ -29,7 +62,7 @@ export async function resolveUserEmail(
   try {
     const snap = await getDoc(doc(db, "users", userId));
     if (snap.exists()) {
-      return normalizeEmail(snap.data()?.email);
+      return extractEmailFromDoc(snap.data());
     }
   } catch (err) {
     console.warn("[EMAIL RESOLVE] Unable to look up user email:", userId, err);
@@ -38,27 +71,61 @@ export async function resolveUserEmail(
 }
 
 /**
- * Resolve a logistics company's email address from direct value, `logistics_companies/{id}`, or `users/{id}`.
+ * Resolve a logistics company's email address from direct value, `logistics_companies/{id}`,
+ * alternate `userId`/`id`/`companyName` matches in `logistics_companies`, or `users/{id}`.
  */
 export async function resolveLogisticsEmail(
   directEmail?: string | null,
-  logisticsId?: string | null
+  logisticsId?: string | null,
+  logisticsName?: string | null
 ): Promise<string> {
   const cleanDirect = normalizeEmail(directEmail);
   if (cleanDirect) return cleanDirect;
-  if (!logisticsId || logisticsId === "outsourced") return "";
 
-  try {
-    const logSnap = await getDoc(doc(db, "logistics_companies", logisticsId));
-    if (logSnap.exists()) {
-      const logEmail = normalizeEmail(logSnap.data()?.email);
-      if (logEmail) return logEmail;
+  if (logisticsId && logisticsId !== "outsourced") {
+    try {
+      const logSnap = await getDoc(doc(db, "logistics_companies", logisticsId));
+      if (logSnap.exists()) {
+        const logEmail = extractEmailFromDoc(logSnap.data());
+        if (logEmail) return logEmail;
+      }
+    } catch (err) {
+      console.warn("[EMAIL RESOLVE] Unable to look up logistics_companies doc:", logisticsId, err);
     }
-  } catch (err) {
-    console.warn("[EMAIL RESOLVE] Unable to look up logistics_companies email:", logisticsId, err);
+
+    try {
+      const qByUserId = query(
+        collection(db, "logistics_companies"),
+        where("userId", "==", logisticsId),
+        limit(1)
+      );
+      const snapByUserId = await getDocs(qByUserId);
+      if (!snapByUserId.empty) {
+        const logEmail = extractEmailFromDoc(snapByUserId.docs[0].data());
+        if (logEmail) return logEmail;
+      }
+    } catch {}
+
+    const fallbackUserEmail = await resolveUserEmail(null, logisticsId);
+    if (fallbackUserEmail) return fallbackUserEmail;
   }
 
-  return resolveUserEmail(null, logisticsId);
+  if (logisticsName && typeof logisticsName === "string" && logisticsName.trim()) {
+    try {
+      const qByName = query(
+        collection(db, "logistics_companies"),
+        where("companyName", "==", logisticsName.trim()),
+        limit(1)
+      );
+      const snapByName = await getDocs(qByName);
+      if (!snapByName.empty) {
+        const logEmail = extractEmailFromDoc(snapByName.docs[0].data());
+        if (logEmail) return logEmail;
+      }
+    } catch {}
+  }
+
+  return "";
 }
 
 export interface SendOrderStatusPayload {
@@ -75,30 +142,58 @@ export interface SendOrderStatusPayload {
   totalPrice?: number;
   paymentMethod?: string;
   deliveryType?: string;
+  pickupAddress?: string;
+  deliveryAddress?: string;
   status: string;
   statusTitle: string;
   statusMessage: string;
   deliveryOtp?: string;
   pinLabel?: string;
+  pinStage?: "seller_handover" | "buyer_delivery";
+  ctaLabel?: string;
+  ctaUrl?: string;
+  appOrigin?: string;
   idempotencyKey?: string;
 }
 
-export async function dispatchOrderStatusEmail(payload: SendOrderStatusPayload): Promise<void> {
+async function postOrderStatusEmail(
+  payload: SendOrderStatusPayload
+): Promise<{ success: boolean; email?: string; message?: string }> {
   const cleanEmail = normalizeEmail(payload.recipientEmail);
-  if (!cleanEmail && !payload.recipientUserId) return;
+  if (!cleanEmail && !payload.recipientUserId) {
+    return { success: false, message: "No courier email address is configured." };
+  }
+
+  const publicOrigin = getSafeWebsiteOrigin();
 
   try {
-    await fetch("/api/send-order-status", {
+    const res = await fetch("/api/send-order-status", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...payload,
+        appOrigin: payload.appOrigin || publicOrigin,
         recipientEmail: cleanEmail || undefined
       })
     });
-  } catch (err) {
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.success === false) {
+      const msg = data?.message || data?.error || res.statusText || "Failed to send email.";
+      console.warn(
+        `[BREVO NOTICE] Order lifecycle email dispatch issue (${payload.recipientRole || "user"} / ${payload.orderId}):`,
+        msg
+      );
+      return { success: false, email: cleanEmail || undefined, message: msg };
+    }
+    return { success: true, email: cleanEmail || undefined, message: data?.message };
+  } catch (err: any) {
     console.warn("[BREVO NOTICE] Order lifecycle email dispatch failed:", err);
+    return { success: false, email: cleanEmail || undefined, message: err?.message || "Email dispatch failed." };
   }
+}
+
+export async function dispatchOrderStatusEmail(payload: SendOrderStatusPayload): Promise<void> {
+  await postOrderStatusEmail(payload);
 }
 
 export async function dispatchReceiptEmail(params: {
@@ -149,13 +244,16 @@ export async function notifyOrderPlaced(params: {
   const productName = order?.productName || "Campus Marketplace Order";
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
-  const deliveryPin = order?.deliveryOtp || order?.deliveryPin || "";
+  const deliveryPin = order?.deliveryOtp || order?.deliveryPin || getOrderDeliveryPin({ id: orderId, ...order });
+  const publicOrigin = getSafeWebsiteOrigin();
+
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
 
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(params.buyerEmail || order?.buyerEmail, order?.buyerId),
     resolveUserEmail(params.sellerEmail || order?.sellerEmail, order?.sellerId),
     logisticsPartner?.id
-      ? resolveLogisticsEmail(logisticsPartner.email, logisticsPartner.id)
+      ? resolveLogisticsEmail(logisticsPartner.email || order?.logisticsEmail, logisticsPartner.id, logisticsPartner.name || order?.logisticsName)
       : Promise.resolve("")
   ]);
 
@@ -176,6 +274,8 @@ export async function notifyOrderPlaced(params: {
         totalPrice,
         paymentMethod: order?.paymentMethod,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: isPaid ? "Payment Secured & Placed" : "Order Placed",
         statusTitle: isPaid
           ? "Order Placed and Payment Secured in Escrow"
@@ -185,6 +285,9 @@ export async function notifyOrderPlaced(params: {
           : `Thank you for your order (${displayOrderId}) for "${productName}" (x${quantity}). Merchant ${sellerName} has been notified to accept and fulfill your order.`,
         deliveryOtp: deliveryPin,
         pinLabel: order?.deliveryType === "pickup" ? "Secure Pickup Verification PIN" : "Secure Handover Delivery PIN",
+        pinStage: "buyer_delivery",
+        ctaLabel: "Track Order & View PIN on Website",
+        ctaUrl: `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `order_placed_${orderId}_buyer`
       })
     );
@@ -220,9 +323,13 @@ export async function notifyOrderPlaced(params: {
         totalPrice,
         paymentMethod: order?.paymentMethod,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "New Order Received",
         statusTitle: `New Order Received for "${productName}"`,
         statusMessage: `${buyerName} placed order ${displayOrderId} for "${productName}" (x${quantity}) totaling NGN ${totalPrice.toLocaleString()}. Please open your Seller Dashboard to accept and process this order.`,
+        ctaLabel: "Review & Accept Order in Dashboard",
+        ctaUrl: `${publicOrigin}/?tab=seller&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `order_received_${orderId}_seller`
       })
     );
@@ -233,6 +340,7 @@ export async function notifyOrderPlaced(params: {
     const feeText = logisticsPartner.deliveryPrice
       ? ` (Delivery Fee: NGN ${Number(logisticsPartner.deliveryPrice).toLocaleString()})`
       : "";
+    const sellerDeliverySchedule = formatSellerDeliverySchedule(order, "Within 1 Day (Set by Seller)");
     tasks.push(
       dispatchOrderStatusEmail({
         orderId,
@@ -247,9 +355,13 @@ export async function notifyOrderPlaced(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Dispatch Request Received",
         statusTitle: `New Delivery Dispatch Request (${displayOrderId})`,
-        statusMessage: `A new order "${productName}" (x${quantity}) from ${sellerName} to ${buyerName} has been assigned to ${logisticsName}${feeText}. Open your Logistics Hub to review and accept this delivery.`,
+        statusMessage: `A new order "${productName}" (x${quantity}) from ${sellerName} to ${buyerName} has been assigned to ${logisticsName}${feeText}. Scheduled Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Pickup: ${pickupAddress || "Check Logistics Hub"} | Dropoff: ${deliveryAddress || "Check Logistics Hub"}. Open your Logistics Hub to review and accept this delivery.`,
+        ctaLabel: "Review & Accept Delivery in Hub",
+        ctaUrl: `${publicOrigin}/?tab=logistics&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `logistics_booked_${orderId}_${logisticsPartner.id}`
       })
     );
@@ -288,11 +400,13 @@ export async function notifySellerOrderUpdate(params: {
   const totalPrice = Number(order?.totalPrice || 0);
   const deliveryOtp = order?.deliveryOtp || order?.deliveryPin || "";
 
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(order?.buyerEmail, order?.buyerId),
     resolveUserEmail(params.sellerEmail || order?.sellerEmail, order?.sellerId),
     order?.logisticsId && order?.logisticsId !== "outsourced"
-      ? resolveLogisticsEmail(order?.logisticsEmail, order?.logisticsId)
+      ? resolveLogisticsEmail(order?.logisticsEmail, order?.logisticsId, order?.logisticsName)
       : Promise.resolve("")
   ]);
 
@@ -361,6 +475,8 @@ export async function notifySellerOrderUpdate(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: targetStatus,
         statusTitle: buyerTitle,
         statusMessage: buyerMessage,
@@ -385,6 +501,8 @@ export async function notifySellerOrderUpdate(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: targetStatus,
         statusTitle: sellerTitle,
         statusMessage: sellerMessage,
@@ -408,6 +526,8 @@ export async function notifySellerOrderUpdate(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "cancelled",
         statusTitle: `Delivery Cancelled (${displayOrderId})`,
         statusMessage: `Order ${displayOrderId} ("${productName}") has been cancelled by the merchant. No pickup is required.`,
@@ -443,15 +563,25 @@ export async function notifyLogisticsBooked(params: {
   const quantity = order?.quantity || 1;
   const newTotalPrice = (order?.itemSubtotal || (order?.totalPrice || 0) - (order?.deliveryFee || 0)) + logisticsPrice;
 
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(order?.buyerEmail, order?.buyerId),
     resolveUserEmail(order?.sellerEmail, order?.sellerId),
     partner.id && partner.id !== "outsourced"
-      ? resolveLogisticsEmail(partner.email, partner.id)
+      ? resolveLogisticsEmail(partner.email || order?.logisticsEmail, partner.id, partner.companyName)
       : Promise.resolve("")
   ]);
 
   const tasks: Promise<void>[] = [];
+
+  const sellerSchedule = formatSellerDeliverySchedule(
+    {
+      ...order,
+      ...(timeline ? { logisticsEstimatedDeliveryTimeline: timeline } : {}),
+    },
+    "Within 1 Day (Set by Seller)"
+  );
 
   if (partner.id && partner.id !== "outsourced" && (logisticsEmail || partner.id)) {
     tasks.push(
@@ -468,9 +598,11 @@ export async function notifyLogisticsBooked(params: {
         quantity,
         totalPrice: newTotalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Dispatch Request Sent",
         statusTitle: `New Delivery Dispatch Booking (${displayOrderId})`,
-        statusMessage: `Merchant ${sellerName} has booked ${partner.companyName} to deliver "${productName}" (x${quantity}) to ${buyerName} (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Please open your Logistics Hub to accept or decline this assignment.`,
+        statusMessage: `Merchant ${sellerName} has booked ${partner.companyName} to deliver "${productName}" (x${quantity}) to ${buyerName} (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Scheduled Delivery Day (Set by Seller): ${sellerSchedule}. Pickup: ${pickupAddress || "See Hub"} | Dropoff: ${deliveryAddress || "See Hub"}. Please open your Logistics Hub to accept or decline this assignment.`,
         idempotencyKey: `logistics_booked_${orderId}_${partner.id}`
       })
     );
@@ -491,9 +623,11 @@ export async function notifyLogisticsBooked(params: {
         quantity,
         totalPrice: newTotalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Courier Booked",
         statusTitle: `Logistics Partner Booked for Order ${displayOrderId}`,
-        statusMessage: `${sellerName} booked "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for delivery of "${productName}" (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}).${timeline ? ` Timeline note: ${timeline}.` : ""}`,
+        statusMessage: `${sellerName} booked "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for delivery of "${productName}" (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Delivery Day (Set by Seller): ${sellerSchedule}.`,
         idempotencyKey: `logistics_booked_${orderId}_${partner.id || partner.companyName}_buyer`
       })
     );
@@ -514,6 +648,8 @@ export async function notifyLogisticsBooked(params: {
         quantity,
         totalPrice: newTotalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Courier Booked",
         statusTitle: `Dispatch Request Sent to ${partner.companyName}`,
         statusMessage: `Your dispatch booking with ${partner.companyName} for "${productName}" (${displayOrderId}) has been sent. You will receive your Seller Handover PIN once the logistics company accepts.`,
@@ -549,14 +685,24 @@ export async function notifyLogisticsAccepted(params: {
   const productName = order?.productName || "Campus Order";
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+  const publicOrigin = getSafeWebsiteOrigin();
 
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(order?.buyerEmail, order?.buyerId),
     resolveUserEmail(order?.sellerEmail, order?.sellerId),
-    resolveLogisticsEmail(logisticsCompany.email, logisticsCompany.id)
+    resolveLogisticsEmail(logisticsCompany.email || order?.logisticsEmail, logisticsCompany.id, logisticsCompany.companyName)
   ]);
 
   const tasks: Promise<void>[] = [];
+
+  const sellerDeliverySchedule = formatSellerDeliverySchedule(
+    {
+      ...order,
+      ...(timeline ? { logisticsEstimatedDeliveryTimeline: timeline } : {}),
+    },
+    "Within 1 Day (Set by Seller)"
+  );
 
   if (sellerEmail || order?.sellerId) {
     tasks.push(
@@ -573,11 +719,16 @@ export async function notifyLogisticsAccepted(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Logistics Accepted",
         statusTitle: "Logistics Company Accepted Dispatch Request",
-        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted the delivery assignment for "${productName}" (x${quantity}). Estimated timeline: ${timeline}. Provide the Seller Handover PIN below to the rider upon pickup.`,
-        deliveryOtp: sellerPin,
+        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted the delivery assignment for "${productName}" (x${quantity}) for your scheduled delivery day (${sellerDeliverySchedule}). Provide the Seller Handover PIN below to the rider upon pickup.`,
+        deliveryOtp: sellerPin || getOrderSellerHandoverPin({ id: orderId, ...order }),
         pinLabel: "Seller Handover PIN (Give to Courier)",
+        pinStage: "seller_handover",
+        ctaLabel: "View Order & Handover PIN on Website",
+        ctaUrl: `${publicOrigin}/?tab=seller&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `logistics_accepted_${orderId}_seller`
       })
     );
@@ -598,9 +749,11 @@ export async function notifyLogisticsAccepted(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Logistics Accepted",
         statusTitle: "Logistics Courier Accepted Your Delivery",
-        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted your delivery for "${productName}"! Estimated timeline: ${timeline}. Keep your Delivery PIN below ready until inspection at handover.`,
+        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted your delivery for "${productName}"! Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Keep your Delivery PIN below ready until inspection at handover.`,
         deliveryOtp: deliveryPin,
         pinLabel: "Buyer Delivery PIN (Provide After Inspection)",
         idempotencyKey: `logistics_accepted_${orderId}_buyer`
@@ -623,9 +776,11 @@ export async function notifyLogisticsAccepted(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: "Logistics Accepted",
         statusTitle: `Delivery Job Accepted (${displayOrderId})`,
-        statusMessage: `You accepted delivery assignment ${displayOrderId} for "${productName}" (x${quantity}) from ${sellerName} to ${buyerName}. Delivery Fee: NGN ${Number(deliveryFee || 0).toLocaleString()} | Estimated timeline: ${timeline}. Verify the Seller Handover PIN when picking up from the merchant and the Buyer Delivery PIN upon drop-off.`,
+        statusMessage: `You accepted delivery assignment ${displayOrderId} for "${productName}" (x${quantity}) from ${sellerName} to ${buyerName}. Delivery Fee: NGN ${Number(deliveryFee || 0).toLocaleString()} | Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Pickup: ${pickupAddress || "See Hub"} | Dropoff: ${deliveryAddress || "See Hub"}. Verify the Seller Handover PIN when picking up from the merchant and the Buyer Delivery PIN upon drop-off.`,
         idempotencyKey: `logistics_accepted_${orderId}_logistics`
       })
     );
@@ -655,11 +810,13 @@ export async function notifyOrderReachedBuyer(params: {
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
 
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(order?.buyerEmail, order?.buyerId),
     resolveUserEmail(params.sellerEmail || order?.sellerEmail, order?.sellerId),
     logisticsId && logisticsId !== "outsourced"
-      ? resolveLogisticsEmail(params.logisticsEmail || order?.logisticsEmail, logisticsId)
+      ? resolveLogisticsEmail(params.logisticsEmail || order?.logisticsEmail, logisticsId, courierName)
       : Promise.resolve("")
   ]);
 
@@ -680,6 +837,8 @@ export async function notifyOrderReachedBuyer(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "delivered",
         statusTitle: "Your Order Has Reached You (Delivered)",
         statusMessage: `${courierName} has delivered "${productName}" (x${quantity}) for order ${displayOrderId}. Please inspect your item thoroughly and confirm order completion inside your Orders tab to release escrow payment.`,
@@ -703,6 +862,8 @@ export async function notifyOrderReachedBuyer(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "delivered",
         statusTitle: "Package Reached Buyer (Delivered)",
         statusMessage: `${courierName} has delivered "${productName}" (x${quantity}) to ${buyerName}. Escrow funds will be credited once the buyer confirms completion.`,
@@ -726,6 +887,8 @@ export async function notifyOrderReachedBuyer(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "delivered",
         statusTitle: `Delivery Completed at Buyer (${displayOrderId})`,
         statusMessage: `Handover for order ${displayOrderId} ("${productName}") to ${buyerName} has been recorded as delivered.`,
@@ -771,11 +934,12 @@ export async function notifyLogisticsProgress(params: {
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
   const deliveryPin = order?.deliveryOtp || order?.deliveryPin || "";
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
 
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(order?.buyerEmail, order?.buyerId),
     resolveUserEmail(order?.sellerEmail, order?.sellerId),
-    resolveLogisticsEmail(logisticsCompany.email, logisticsCompany.id)
+    resolveLogisticsEmail(logisticsCompany.email || order?.logisticsEmail, logisticsCompany.id, logisticsCompany.companyName)
   ]);
 
   const isPickedUp = nextStatus === "picked_up";
@@ -798,8 +962,8 @@ export async function notifyLogisticsProgress(params: {
     ? `Pickup Recorded for ${displayOrderId}`
     : `Out for Delivery (${displayOrderId})`;
   const logisticsMessage = isPickedUp
-    ? `Seller handover confirmed for order ${displayOrderId} ("${productName}"). Proceed to the buyer's drop-off location.`
-    : `Order ${displayOrderId} ("${productName}") is marked Out for Delivery to ${buyerName}. Request the Buyer Delivery PIN after inspection.`;
+    ? `Seller handover confirmed for order ${displayOrderId} ("${productName}"). Proceed to the buyer's drop-off location: ${deliveryAddress || "See Logistics Hub"}.`
+    : `Order ${displayOrderId} ("${productName}") is marked Out for Delivery to ${buyerName} (${deliveryAddress || "See Logistics Hub"}). Request the Buyer Delivery PIN after inspection.`;
 
   const tasks: Promise<void>[] = [];
 
@@ -818,6 +982,8 @@ export async function notifyLogisticsProgress(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: nextStatus,
         statusTitle: buyerTitle,
         statusMessage: buyerMessage,
@@ -843,6 +1009,8 @@ export async function notifyLogisticsProgress(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: nextStatus,
         statusTitle: sellerTitle,
         statusMessage: sellerMessage,
@@ -866,6 +1034,8 @@ export async function notifyLogisticsProgress(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType || "delivery",
+        pickupAddress,
+        deliveryAddress,
         status: nextStatus,
         statusTitle: logisticsTitle,
         statusMessage: logisticsMessage,
@@ -896,12 +1066,13 @@ export async function notifyOrderCompleted(params: {
   const productName = order?.productName || "Campus Order";
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
 
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
     resolveUserEmail(params.buyerEmail || order?.buyerEmail, order?.buyerId),
     resolveUserEmail(params.sellerEmail || order?.sellerEmail, order?.sellerId),
     logisticsId && logisticsId !== "outsourced"
-      ? resolveLogisticsEmail(params.logisticsEmail || order?.logisticsEmail, logisticsId)
+      ? resolveLogisticsEmail(params.logisticsEmail || order?.logisticsEmail, logisticsId, courierName)
       : Promise.resolve("")
   ]);
 
@@ -922,6 +1093,8 @@ export async function notifyOrderCompleted(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "completed",
         statusTitle: "Order Completed Successfully",
         statusMessage: `You have confirmed receipt for "${productName}" (x${quantity}) on order ${displayOrderId}. Escrow funds have been cleared for ${sellerName}. Your 72-hour post-delivery protection window remains active. Thank you for shopping on SHOPIVERSITY.`,
@@ -945,6 +1118,8 @@ export async function notifyOrderCompleted(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "completed",
         statusTitle: "Order Completed and Escrow Payout Unlocked",
         statusMessage: `${buyerName} confirmed completion of order ${displayOrderId} for "${productName}" (x${quantity}). Payment of NGN ${totalPrice.toLocaleString()} is now credited toward your Seller Dashboard earnings pool.`,
@@ -968,6 +1143,8 @@ export async function notifyOrderCompleted(params: {
         quantity,
         totalPrice,
         deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
         status: "completed",
         statusTitle: `Order Completed and Closed (${displayOrderId})`,
         statusMessage: `Buyer ${buyerName} has confirmed receipt and completed order ${displayOrderId} ("${productName}") delivered by ${courierName}. This assignment is now finalized.`,
@@ -977,6 +1154,240 @@ export async function notifyOrderCompleted(params: {
   }
 
   await Promise.all(tasks);
+}
+
+/**
+ * Notify Buyer, Seller, and assigned Logistics Partner when an order is cancelled (e.g. by Buyer in CancelRefundModal).
+ */
+export async function notifyOrderCancelled(params: {
+  orderId: string;
+  order: any;
+  cancelledBy: "buyer" | "seller";
+  reason?: string;
+  buyerEmail?: string | null;
+}): Promise<void> {
+  const { orderId, order, cancelledBy, reason } = params;
+  const displayOrderId = order?.uniqueOrderId || orderId;
+  const buyerName = order?.buyerName || "Buyer";
+  const sellerName = order?.sellerName || "Campus Merchant";
+  const courierName = order?.logisticsName || "Logistics Partner";
+  const logisticsId = order?.logisticsId;
+  const productName = order?.productName || "Campus Order";
+  const quantity = order?.quantity || 1;
+  const totalPrice = Number(order?.totalPrice || 0);
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+
+  const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
+    resolveUserEmail(params.buyerEmail || order?.buyerEmail, order?.buyerId),
+    resolveUserEmail(order?.sellerEmail, order?.sellerId),
+    logisticsId && logisticsId !== "outsourced"
+      ? resolveLogisticsEmail(order?.logisticsEmail, logisticsId, courierName)
+      : Promise.resolve("")
+  ]);
+
+  const tasks: Promise<void>[] = [];
+  const reasonNote = reason ? ` Reason: ${reason}` : "";
+
+  if (sellerEmail || order?.sellerId) {
+    tasks.push(
+      dispatchOrderStatusEmail({
+        orderId,
+        recipientEmail: sellerEmail,
+        recipientUserId: order?.sellerId,
+        recipientRole: "seller",
+        recipientName: sellerName,
+        buyerName,
+        sellerName,
+        logisticsName: order?.logisticsName,
+        productName,
+        quantity,
+        totalPrice,
+        deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
+        status: "cancelled",
+        statusTitle: `Order Cancelled (${displayOrderId})`,
+        statusMessage: `${cancelledBy === "buyer" ? `Buyer ${buyerName}` : "You"} cancelled order ${displayOrderId} for "${productName}" (x${quantity}).${reasonNote}`,
+        idempotencyKey: `order_cancelled_${orderId}_${cancelledBy}_seller`
+      })
+    );
+  }
+
+  if (buyerEmail || order?.buyerId) {
+    tasks.push(
+      dispatchOrderStatusEmail({
+        orderId,
+        recipientEmail: buyerEmail,
+        recipientUserId: order?.buyerId,
+        recipientRole: "buyer",
+        recipientName: buyerName,
+        buyerName,
+        sellerName,
+        logisticsName: order?.logisticsName,
+        productName,
+        quantity,
+        totalPrice,
+        deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
+        status: "cancelled",
+        statusTitle: `Order Cancelled (${displayOrderId})`,
+        statusMessage: `Order ${displayOrderId} for "${productName}" has been cancelled.${reasonNote}`,
+        idempotencyKey: `order_cancelled_${orderId}_${cancelledBy}_buyer`
+      })
+    );
+  }
+
+  if (logisticsId && logisticsId !== "outsourced" && (logisticsEmail || logisticsId)) {
+    tasks.push(
+      dispatchOrderStatusEmail({
+        orderId,
+        recipientEmail: logisticsEmail,
+        recipientUserId: logisticsId,
+        recipientRole: "logistics",
+        recipientName: courierName,
+        buyerName,
+        sellerName,
+        logisticsName: courierName,
+        productName,
+        quantity,
+        totalPrice,
+        deliveryType: order?.deliveryType,
+        pickupAddress,
+        deliveryAddress,
+        status: "cancelled",
+        statusTitle: `Delivery Cancelled (${displayOrderId})`,
+        statusMessage: `Order ${displayOrderId} ("${productName}") has been cancelled by the ${cancelledBy}.${reasonNote} Please stand down—no pickup or delivery is required.`,
+        idempotencyKey: `order_cancelled_${orderId}_${cancelledBy}_logistics`
+      })
+    );
+  }
+
+  await Promise.all(tasks);
+}
+
+/**
+ * Email Seller when a courier explicitly sends or updates their contact phone number for an order.
+ */
+export async function notifySellerCourierPhoneShared(params: {
+  orderId: string;
+  order: any;
+  logisticsName: string;
+  courierPhone: string;
+}): Promise<void> {
+  const { orderId, order, logisticsName, courierPhone } = params;
+  const displayOrderId = order?.uniqueOrderId || orderId;
+  const sellerName = order?.sellerName || "Campus Merchant";
+  const buyerName = order?.buyerName || "Buyer";
+  const productName = order?.productName || "Campus Order";
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+
+  const sellerEmail = await resolveUserEmail(order?.sellerEmail, order?.sellerId);
+  if (!sellerEmail && !order?.sellerId) return;
+
+  await dispatchOrderStatusEmail({
+    orderId,
+    recipientEmail: sellerEmail,
+    recipientUserId: order?.sellerId,
+    recipientRole: "seller",
+    recipientName: sellerName,
+    buyerName,
+    sellerName,
+    logisticsName,
+    productName,
+    quantity: order?.quantity || 1,
+    totalPrice: Number(order?.totalPrice || 0),
+    deliveryType: order?.deliveryType || "delivery",
+    pickupAddress,
+    deliveryAddress,
+    status: "Courier Contact Shared",
+    statusTitle: `Courier Sent Phone Number for ${displayOrderId}`,
+    statusMessage: `${logisticsName} has sent their courier contact number (${courierPhone}) for order ${displayOrderId} ("${productName}"). You can call the rider directly on ${courierPhone} to coordinate package handover.`,
+    ctaLabel: "Open Order in Seller Dashboard",
+    ctaUrl: `${getSafeWebsiteOrigin()}/?tab=seller&order=${encodeURIComponent(orderId)}`,
+    idempotencyKey: `courier_phone_shared_${orderId}_${courierPhone.replace(/\D/g, "")}`
+  });
+}
+
+/**
+ * Email the assigned Courier their exact 6-digit Handover/Delivery confirmation PIN
+ * whenever they press the button that opens the PIN confirmation modal.
+ * Guaranteed to match the seller's or buyer's own PIN on the order.
+ */
+export async function notifyCourierPinRequestedEmail(params: {
+  orderId: string;
+  order: any;
+  pinType: "seller" | "buyer";
+  pinCode: string;
+  logisticsCompany: {
+    id: string;
+    companyName: string;
+    email?: string | null;
+    phoneNumber?: string;
+  };
+}): Promise<{ sent: boolean; email?: string; error?: string }> {
+  const { orderId, order, pinType, pinCode, logisticsCompany } = params;
+  const displayOrderId = order?.uniqueOrderId || orderId;
+  const buyerName = order?.buyerName || "Customer";
+  const sellerName = order?.sellerName || "Campus Merchant";
+  const productName = order?.productName || "Campus Order";
+  const quantity = order?.quantity || 1;
+  const totalPrice = Number(order?.totalPrice || 0);
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+  const publicOrigin = getSafeWebsiteOrigin();
+
+  const resolvedCourierEmail = await resolveLogisticsEmail(
+    logisticsCompany.email || order?.logisticsEmail,
+    logisticsCompany.id,
+    logisticsCompany.companyName
+  );
+
+  if (!resolvedCourierEmail && !logisticsCompany.id) {
+    return { sent: false, error: "No logistics email on file." };
+  }
+
+  const isSellerHandover = pinType === "seller";
+  const ctaLabel = isSellerHandover ? "Type In the Handover PIN" : "Type In the Delivery PIN";
+  const ctaUrl = `${publicOrigin}/?tab=logistics&order=${encodeURIComponent(orderId)}&pinModal=${pinType}`;
+
+  const result = await postOrderStatusEmail({
+    orderId,
+    recipientEmail: resolvedCourierEmail || undefined,
+    recipientUserId: logisticsCompany.id,
+    recipientRole: "logistics",
+    recipientName: logisticsCompany.companyName,
+    buyerName,
+    sellerName,
+    logisticsName: logisticsCompany.companyName,
+    productName,
+    quantity,
+    totalPrice,
+    deliveryType: order?.deliveryType || "delivery",
+    pickupAddress,
+    deliveryAddress,
+    status: isSellerHandover ? "Handover PIN Confirmation" : "Delivery PIN Confirmation",
+    statusTitle: isSellerHandover
+      ? `Seller Handover Confirmation PIN (${displayOrderId})`
+      : `Buyer Delivery Confirmation PIN (${displayOrderId})`,
+    statusMessage: isSellerHandover
+      ? `You opened the Seller Handover PIN confirmation for "${productName}" (x${quantity}). Use the 6-digit Handover PIN below (identical to ${sellerName}'s Seller Dashboard PIN) to confirm package collection.`
+      : `You opened the Buyer Delivery PIN confirmation for "${productName}" (x${quantity}). Use the 6-digit Delivery PIN below (identical to ${buyerName}'s Order Tracking PIN) to complete doorstep delivery.`,
+    deliveryOtp: pinCode,
+    pinStage: isSellerHandover ? "seller_handover" : "buyer_delivery",
+    pinLabel: isSellerHandover
+      ? "Seller Handover PIN (Matches Seller's Own)"
+      : "Buyer Delivery PIN (Matches Buyer's Own)",
+    ctaLabel,
+    ctaUrl,
+    appOrigin: publicOrigin,
+    idempotencyKey: `courier_pin_modal_${orderId}_${pinType}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+  });
+
+  return {
+    sent: result.success,
+    email: result.email || resolvedCourierEmail || undefined,
+    error: result.success ? undefined : result.message
+  };
 }
 
 export interface TriggerTemplatedEmailParams {
@@ -997,7 +1408,7 @@ export async function triggerTemplatedEmail(params: TriggerTemplatedEmailParams)
   if (!cleanEmail && !params.recipientUserId) return;
 
   try {
-    await fetch("/api/emails/send-template", {
+    const res = await fetch("/api/emails/send-template", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1009,6 +1420,13 @@ export async function triggerTemplatedEmail(params: TriggerTemplatedEmailParams)
         idempotencyKey: params.idempotencyKey
       })
     });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.success === false) {
+      console.warn(
+        `[EMAIL ENGINE] Template ${params.templateId} skipped/failed:`,
+        data?.error || data?.reason || res.statusText
+      );
+    }
   } catch (err) {
     console.warn(`[EMAIL ENGINE] Failed triggering ${params.templateId}:`, err);
   }

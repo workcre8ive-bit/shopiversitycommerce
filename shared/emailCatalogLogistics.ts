@@ -432,7 +432,7 @@ export const LOGISTICS_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
       { label: "Pickup Address", valueTemplate: "{{pickup_address}}" },
       { label: "Committed ETA", valueTemplate: "{{estimated_delivery_date}}", hideIfEmptyVar: "estimated_delivery_date" }
     ],
-    ctaLabel: "Verify Pickup PIN",
+    ctaLabel: "Type In the Handover PIN",
     ctaUrlTemplate: "{{dashboard_url}}",
     triggerEvent: "logistics.pickup_sla_reminder",
     requiredVariables: ["courier_name", "seller_name", "order_id", "product_name", "pickup_address", "estimated_delivery_date", "dashboard_url", "support_email"],
@@ -519,7 +519,7 @@ export const LOGISTICS_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
       { label: "Buyer", valueTemplate: "{{buyer_name}}" },
       { label: "Delivery Address", valueTemplate: "{{delivery_address}}" }
     ],
-    ctaLabel: "Verify Delivery PIN",
+    ctaLabel: "Type In the Delivery PIN",
     ctaUrlTemplate: "{{dashboard_url}}",
     triggerEvent: "logistics.out_for_delivery_courier",
     requiredVariables: ["courier_name", "buyer_name", "order_id", "product_name", "delivery_address", "dashboard_url", "support_email"],
