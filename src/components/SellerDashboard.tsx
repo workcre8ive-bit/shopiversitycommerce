@@ -2428,6 +2428,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
   const [loadingLogistics, setLoadingLogistics] = React.useState(false);
   const [isHiring, setIsHiring] = React.useState(false);
   const [logisticsModalError, setLogisticsModalError] = React.useState<string | null>(null);
+  const [courierActionFeedback, setCourierActionFeedback] = React.useState<string | null>(null);
 
   // Fetch campus logistics partners
   const fetchCampusLogisticsPartners = async () => {
@@ -2505,11 +2506,19 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
           : fallbackSubtotal;
       const newTotalPrice = itemSubtotal + logisticsPrice;
 
+      const previousLogisticsId = String(order.logisticsId || "").trim();
+      const previousLogisticsName = String(order.logisticsName || "").trim();
+      const isChangingCourier = Boolean(previousLogisticsId && previousLogisticsId !== partnerId);
+
       // 1. Update authoritative order record first
       try {
         await updateDoc(doc(db, "orders", order.id), {
+          deliveryType: "delivery",
           status: "accepted",
           logisticsOfferStatus: "pending",
+          deliveryStatus: null,
+          logisticsStatus: null,
+          logisticsAcceptedAt: null,
           logisticsId: partnerId,
           logisticsName: partnerCompanyName,
           ...(partnerEmail ? { logisticsEmail: partnerEmail } : {}),
@@ -2571,7 +2580,22 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
         handleFirestoreError(dlvErr, OperationType.WRITE, `logistics_deliveries/DLV_${order.id}`);
       }
 
-      // 3. Notify the logistics company and buyer (non-blocking if one notification hits a transient issue)
+      // 3. Notify previous courier if reassigned, plus the newly chosen logistics company and buyer
+      if (isChangingCourier && previousLogisticsId !== "outsourced") {
+        try {
+          await addDoc(collection(db, "notifications"), {
+            userId: previousLogisticsId,
+            title: "Dispatch Request Reassigned",
+            message: `Seller ${currentUser?.displayName || "Shopiversity Merchant"} reassigned delivery for ${order.productName} to another courier service.`,
+            type: "logistics",
+            isRead: false,
+            createdAt: nowIso
+          });
+        } catch (prevNotifErr) {
+          console.warn("Previous courier reassignment notification notice:", prevNotifErr);
+        }
+      }
+
       if (partnerNotificationUid) {
         try {
           await addDoc(collection(db, "notifications"), {
@@ -2607,6 +2631,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
         orderId: order.id,
         order: {
           ...order,
+          deliveryType: "delivery",
           sellerAddress: pickupAddr,
           pickupAddress: pickupAddr,
           logisticsEmail: partnerEmail || order.logisticsEmail,
@@ -2623,6 +2648,12 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
         sellerName: currentUser?.displayName || order.sellerName
       });
 
+      setCourierActionFeedback(
+        isChangingCourier
+          ? `Switched courier from ${previousLogisticsName || "previous courier"} to ${partnerCompanyName}. Order is now awaiting delivery service.`
+          : `Hired ${partnerCompanyName}. Status updated to awaiting delivery service.`
+      );
+      setTimeout(() => setCourierActionFeedback(null), 6500);
       setShowCampusLogisticsModal(false);
     } catch (err: any) {
       console.error("Failed to assign local logistics:", err);
@@ -2660,16 +2691,40 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
     if (s === "payment_required" || s === "Payment Required") return "payment_required";
     if (s === "awaiting_payment") return "awaiting_payment";
 
+    const isDeclinedLogistics = order.logisticsOfferStatus === "declined" || s === "declined_by_logistics";
+    const hasAssignedCourier =
+      !isDeclinedLogistics &&
+      Boolean(
+        order.logisticsOfferStatus === "pending" ||
+        order.logisticsOfferStatus === "accepted" ||
+        order.logisticsId ||
+        order.logisticsName ||
+        (order.kwikRiderId && order.kwikRiderId.length > 0)
+      );
+    const hasPhysicalHandover = Boolean(
+      order.productHandedOver ||
+      order.sellerHandoverVerified ||
+      order.pickedUpAt ||
+      order.handedOverBySellerAt ||
+      s === "picked_up" ||
+      s === "Order Picked Up" ||
+      s === "Package Picked Up from Merchant" ||
+      s === "Package Picked Up from Seller" ||
+      s === "Handed Over to Logistics" ||
+      s === "handed_over" ||
+      order.deliveryStatus === "picked_up" ||
+      order.logisticsStatus === "picked_up"
+    );
+
     // 6. Delivered stage (Courier verified PIN / marked delivered / handed over product)
     if (
       s === "delivered" ||
       s === "acquired" ||
       s === "Order Delivered" ||
       order.courierHandedOver ||
-      order.productHandedOver ||
       order.deliveryStatus === "delivered" ||
       order.logisticsStatus === "delivered" ||
-      (order.deliveryType === "pickup" && s === "Order Picked Up")
+      ((order.deliveryType || "").toLowerCase() === "pickup" && !hasAssignedCourier && s === "Order Picked Up")
     ) {
       return "delivered";
     }
@@ -2678,53 +2733,47 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
     if (
       s === "Out For Delivery" ||
       s === "out_for_delivery" ||
+      order.deliveryStatus === "out_for_delivery" ||
+      order.logisticsStatus === "out_for_delivery" ||
       order.deliveryStatus === "in_transit" ||
       order.logisticsStatus === "in_transit"
     ) {
       return "out_for_delivery";
     }
 
-    // 4. In Transit (Courier accepted dispatch / moving)
+    // 4. In Transit (Only once package is physically handed over/picked up, or legacy transit with no pending/awaiting courier booking)
     if (
-      s === "In Transit" ||
-      s === "transit" ||
-      s === "in_transit" ||
-      s === "picked_up" ||
-      s === "Package Picked Up from Merchant" ||
-      s === "Package Picked Up from Seller" ||
-      s === "Handed Over to Logistics" ||
-      s === "handed_over" ||
-      order.deliveryStatus === "transit" ||
-      order.deliveryStatus === "picked_up" ||
-      order.logisticsStatus === "transit" ||
-      order.logisticsStatus === "picked_up" ||
-      (order.deliveryType === "delivery" && (
-        order.logisticsOfferStatus === "accepted" ||
-        Boolean(order.logisticsAcceptedAt) ||
-        s === "Order Picked Up"
-      ))
+      hasPhysicalHandover ||
+      (
+        !hasAssignedCourier &&
+        (
+          s === "In Transit" ||
+          s === "transit" ||
+          s === "in_transit" ||
+          order.deliveryStatus === "transit" ||
+          order.logisticsStatus === "transit"
+        )
+      )
     ) {
       return "transit";
     }
 
-    // 3. Ready at Station / Store (STRICTLY ONLY FOR PICKUP ORDERS!)
+    // 3. Ready at Station / Store (ONLY for pickup orders that have not hired a courier)
     if (
       (order.deliveryType || "").toLowerCase() === "pickup" &&
+      !hasAssignedCourier &&
       (s === "Ready For Pickup" || s === "ready_for_pickup" || s === "Ready at Pickup Station" || s === "Out To Pickup Station" || order.deliveryStatus === "ready_for_pickup")
     ) {
       return "ready_for_pickup";
     }
 
-    // 2. Logistics booked / pending courier acceptance (delivery orders)
+    // 2. Logistics booked / Seller awaiting delivery service (pending acceptance OR accepted awaiting pickup)
     if (
-      (order.deliveryType || "").toLowerCase() === "delivery" &&
+      !isDeclinedLogistics &&
       (
-        order.logisticsOfferStatus === "pending" ||
         s === "logistics_pending" ||
         s === "logistics_booked" ||
-        order.logisticsId ||
-        order.logisticsName ||
-        (order.kwikRiderId && order.kwikRiderId.length > 0)
+        hasAssignedCourier
       )
     ) {
       return "logistics_booked";
@@ -2793,6 +2842,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
 
       try {
         await updateDoc(doc(db, "orders", order.id), {
+          deliveryType: "delivery",
           kwikRiderId: riderId,
           kwikTrackingUrl: trackingUrl,
           logisticsOfferStatus: "accepted",
@@ -2914,12 +2964,43 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
   };
 
   const effectiveStatus = getEffectiveStatus(order);
+  const assignedCourierName =
+    order.logisticsName ||
+    (order.kwikRiderId?.startsWith("CAMPUS-")
+      ? order.kwikRiderId.replace("CAMPUS-", "").replace(/-/g, " ")
+      : "");
+  const isLogisticsDeclined =
+    order.logisticsOfferStatus === "declined" || order.status === "declined_by_logistics";
+  const hasHiredCourier =
+    !isLogisticsDeclined &&
+    Boolean(
+      order.logisticsOfferStatus === "pending" ||
+      order.logisticsOfferStatus === "accepted" ||
+      order.logisticsId ||
+      order.logisticsName ||
+      (order.kwikRiderId && order.kwikRiderId.length > 0)
+    );
+  const isCourierHandedOver = Boolean(
+    order.productHandedOver ||
+    order.sellerHandoverVerified ||
+    order.pickedUpAt ||
+    order.handedOverBySellerAt ||
+    effectiveStatus === "out_for_delivery" ||
+    effectiveStatus === "delivered" ||
+    effectiveStatus === "completed"
+  );
 
   return (
     <div className={cn(
       "flex flex-col p-4 sm:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-all gap-4 min-w-0",
       full && "p-6"
     )}>
+      {courierActionFeedback && (
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
+          <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span>{courierActionFeedback}</span>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 min-w-0">
         <div className="flex items-start gap-3.5 min-w-0 flex-1">
           <div className={cn(
@@ -2937,22 +3018,35 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                   One Dollar (${(order.usdPrice ?? 1).toFixed(2)})
                 </span>
               )}
-              {effectiveStatus === "accepted" && (
+              {effectiveStatus === "accepted" && !isLogisticsDeclined && (
                 <span className="flex items-center gap-1 text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/50 px-2 py-0.5 rounded-full font-bold">
                   <CheckCircle className="w-3 h-3" />
                   Accepted • Packaging
                 </span>
               )}
+              {isLogisticsDeclined && (
+                <span className="flex items-center gap-1 text-[10px] bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200/60 dark:border-red-800/50 px-2.5 py-0.5 rounded-full font-bold">
+                  <AlertCircle className="w-3 h-3 text-red-600" />
+                  Courier Declined • Choose Another
+                </span>
+              )}
               {effectiveStatus === "logistics_booked" && (
-                <span className="flex items-center gap-1 text-[10px] bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/50 px-2.5 py-0.5 rounded-full font-bold">
-                  <Truck className="w-3 h-3 text-blue-600" />
-                  Courier Assigned: {order.logisticsName || "Logistics"}
+                <span className={cn(
+                  "flex items-center gap-1 text-[10px] border px-2.5 py-0.5 rounded-full font-bold",
+                  order.logisticsOfferStatus === "accepted"
+                    ? "bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200/60 dark:border-blue-800/50"
+                    : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/70 dark:border-amber-800/60"
+                )}>
+                  <Truck className={cn("w-3 h-3", order.logisticsOfferStatus === "accepted" ? "text-blue-600" : "text-amber-600")} />
+                  {order.logisticsOfferStatus === "accepted"
+                    ? `Awaiting ${assignedCourierName || "Courier"} Pickup (Accepted)`
+                    : `Awaiting Delivery Service: ${assignedCourierName || "Logistics"}`}
                 </span>
               )}
               {effectiveStatus === "transit" && (
                 <span className="flex items-center gap-1 text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50 px-2.5 py-0.5 rounded-full font-bold">
                   <Truck className="w-3 h-3 text-indigo-600 animate-pulse" />
-                  In Transit with {order.logisticsName || "Courier"}
+                  In Transit with {assignedCourierName || "Courier"}
                 </span>
               )}
               {effectiveStatus === "out_for_delivery" && (
@@ -3175,45 +3269,65 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
             )}
 
             {/* Consolidated Campus & Outsourced Logistics booking - Only accessible after order is accepted (NEVER for One Dollar) */}
-            {!order.isOneDollar && order.deliveryType === "delivery" && order.status !== "pending" && order.status !== "Pending Seller Acceptance" && effectiveStatus !== "completed" && (
+            {!order.isOneDollar && (order.deliveryType === "delivery" || hasHiredCourier || isLogisticsDeclined) && order.status !== "pending" && order.status !== "Pending Seller Acceptance" && effectiveStatus !== "completed" && (
               <div className="mt-4 p-4 bg-slate-50 dark:bg-slate-900/40 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Truck className="w-3.5 h-3.5 text-orange-500" />
                     <span className="text-[10px] font-black uppercase tracking-widest text-slate-800 dark:text-slate-200">Campus Logistics Hub</span>
                   </div>
-                  {order.logisticsOfferStatus === "pending" ? (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 px-2.5 py-1 rounded-full animate-pulse flex items-center gap-1">
-                      <Loader2 className="w-3 h-3 animate-spin" /> Offer Sent (Awaiting Acceptance)
-                    </span>
-                  ) : (order.logisticsOfferStatus === "declined" || order.status === "declined_by_logistics") ? (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 px-2.5 py-1 rounded-full flex items-center gap-1">
-                      ❌ Offer Declined (Choose Another)
-                    </span>
-                  ) : order.logisticsOfferStatus === "accepted" ? (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-full flex items-center gap-1">
-                      <CheckCircle className="w-3 h-3" /> Logistics Confirmed
-                    </span>
-                  ) : order.kwikRiderId ? (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-orange-100 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 px-2.5 py-1 rounded-full animate-pulse">
-                      In Transit / Dispatched
-                    </span>
-                  ) : (
-                    <span className="text-[9px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-400 px-2.5 py-1 rounded-full">
-                      Ready to Assign Courier
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {order.logisticsOfferStatus === "pending" ? (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-full flex items-center gap-1">
+                        <Loader2 className="w-3 h-3 animate-spin" /> Awaiting {assignedCourierName || "Courier"}
+                      </span>
+                    ) : isLogisticsDeclined ? (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 px-2.5 py-1 rounded-full flex items-center gap-1">
+                        Offer Declined (Choose Another)
+                      </span>
+                    ) : order.logisticsOfferStatus === "accepted" && !isCourierHandedOver ? (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-full flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> Awaiting {assignedCourierName || "Courier"} Pickup
+                      </span>
+                    ) : order.logisticsOfferStatus === "accepted" ? (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 px-2.5 py-1 rounded-full flex items-center gap-1">
+                        <CheckCircle className="w-3 h-3" /> Logistics Confirmed
+                      </span>
+                    ) : order.kwikRiderId ? (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-orange-100 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 px-2.5 py-1 rounded-full animate-pulse">
+                        In Transit / Dispatched
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-400 px-2.5 py-1 rounded-full">
+                        Ready to Assign Courier
+                      </span>
+                    )}
+                    {hasHiredCourier && !isCourierHandedOver && order.logisticsOfferStatus !== "pending" && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowCampusLogisticsModal(true);
+                          setDeliveryTab("registered");
+                        }}
+                        className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500 hover:bg-amber-600 text-white transition-all flex items-center gap-1 cursor-pointer border-none"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        Change Courier
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {order.logisticsOfferStatus === "pending" ? (
                   <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-400">
-                    <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/60 rounded-xl text-amber-800 dark:text-amber-200 space-y-1.5">
-                      <p className="font-bold flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                    <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/60 rounded-xl text-amber-900 dark:text-amber-200 space-y-1.5">
+                      <p className="font-bold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
-                        Awaiting Response from {order.logisticsName || order.kwikRiderId?.replace("CAMPUS-", "").replace(/-/g, " ") || "Courier"}
+                        Awaiting Delivery Service: {assignedCourierName || "Courier"} (Pending Acceptance)
                       </p>
-                      <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-normal">
-                        The dispatch order button is locked until the logistics company reviews and accepts the job. If they are unresponsive or taking too long, you can choose another logistics partner right away.
+                      <p className="text-[10px] text-slate-600 dark:text-slate-300 leading-normal">
+                        You have hired <strong>{assignedCourierName || "this courier service"}</strong>. The order is awaiting their acceptance and pickup. If they are unresponsive or you prefer another partner, you can switch courier service right away.
                       </p>
                       <button
                         type="button"
@@ -3225,7 +3339,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                         className="mt-1.5 w-full py-2 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 cursor-pointer border-none"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        Choose Another Logistics Partner
+                        Change Courier Service
                       </button>
                     </div>
                     {order.deliveredWorkNotes && (
@@ -3491,7 +3605,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                         ) : (
                           <p className="flex items-center gap-1.5 font-bold">
                             <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                            Courier Assigned: Booking accepted. Courier will arrive to collect the package from your location.
+                            Awaiting Delivery Service: {assignedCourierName || "Courier"} accepted your booking and will arrive to collect the package from your location.
                           </p>
                         )}
                       </div>
@@ -3580,7 +3694,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                 <XCircle className="w-4 h-4" />
               </button>
             </div>
-          ) : (effectiveStatus === "accepted" || effectiveStatus === "logistics_booked" || order.status === "declined_by_logistics") ? (
+          ) : (effectiveStatus === "accepted" || effectiveStatus === "logistics_booked" || isLogisticsDeclined) ? (
             <div className="flex items-center gap-2">
               {order.type === "service" ? (
                 <>
@@ -3607,7 +3721,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                     </button>
                   )}
                 </>
-              ) : (order.deliveryType || "").toLowerCase() === "pickup" ? (
+              ) : ((order.deliveryType || "").toLowerCase() === "pickup" && !hasHiredCourier && !isLogisticsDeclined) ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <button 
                     type="button"
@@ -3647,33 +3761,45 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
               ) : (
                 /* Physical Delivery order */
                 (() => {
-                  const isAcceptedByLogistics = order.logisticsOfferStatus === "accepted" || order.kwikTrackingUrl === "outsourced";
-                  const isPendingLogistics = order.logisticsOfferStatus === "pending";
-                  const isDeclinedLogistics = order.logisticsOfferStatus === "declined" || order.status === "declined_by_logistics";
+                  const isAcceptedByLogistics = !isLogisticsDeclined && (order.logisticsOfferStatus === "accepted" || order.kwikTrackingUrl === "outsourced");
+                  const isPendingLogistics = !isLogisticsDeclined && (order.logisticsOfferStatus === "pending" || (hasHiredCourier && !isAcceptedByLogistics));
 
                   if (isAcceptedByLogistics) {
                     return (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 rounded-xl font-bold text-xs border border-blue-200/80 dark:border-blue-800/60 flex items-center gap-2 shadow-xs select-none">
                           <Truck className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-                          Courier Assigned ({order.logisticsName || "Courier"}) • Awaiting Courier Pickup
+                          Awaiting {assignedCourierName || "Courier"} Pickup
                         </span>
+                        {!isCourierHandedOver && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setShowCampusLogisticsModal(true);
+                              setDeliveryTab("registered");
+                            }}
+                            className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                            title="Switch to another courier service before handover"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Change Courier
+                          </button>
+                        )}
                       </div>
                     );
                   }
 
                   if (isPendingLogistics) {
                     return (
-                      <div className="flex items-center gap-2">
-                        <button 
-                          type="button"
-                          disabled
-                          className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-xl font-bold text-xs cursor-not-allowed flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 select-none opacity-80"
-                          title="Dispatch is inactive until the requested logistics partner accepts your delivery booking"
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="px-3.5 py-2 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 rounded-xl font-bold text-xs flex items-center gap-1.5 border border-amber-200 dark:border-amber-800/60 select-none"
+                          title="Awaiting the selected logistics partner to accept your delivery request"
                         >
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
-                          Awaiting Courier Acceptance
-                        </button>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                          Awaiting Delivery Service: {assignedCourierName || "Courier"}
+                        </span>
                         <button 
                           type="button"
                           onClick={(e) => {
@@ -3691,7 +3817,7 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                     );
                   }
 
-                  if (isDeclinedLogistics) {
+                  if (isLogisticsDeclined) {
                     return (
                       <div className="flex items-center gap-2">
                         <button 
@@ -3975,19 +4101,52 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                     </div>
                   ) : (
                     <div className="space-y-3">
+                      {hasHiredCourier && (
+                        <div className="p-3 bg-blue-50 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/60 rounded-2xl text-left flex items-start gap-2.5">
+                          <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                          <div className="text-xs text-blue-900 dark:text-blue-200 space-y-0.5">
+                            <p className="font-bold">
+                              Currently Hired: {assignedCourierName || "Logistics Partner"}{" "}
+                              <span className="font-semibold text-blue-700 dark:text-blue-300">
+                                ({order.logisticsOfferStatus === "accepted" ? "Accepted — Awaiting Pickup" : "Awaiting Delivery Service Acceptance"})
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-blue-700/90 dark:text-blue-300/90">
+                              Select any other courier service below to switch your delivery assignment.
+                            </p>
+                          </div>
+                        </div>
+                      )}
                       <p className="text-xs text-slate-500 dark:text-slate-200 font-bold uppercase tracking-wider">Available Riders on your Campus</p>
                       <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                        {logisticsPartners.map((partner, pIdx) => (
+                        {logisticsPartners.map((partner, pIdx) => {
+                          const isCurrentPartner =
+                            hasHiredCourier &&
+                            ((order.logisticsId && (partner.id === order.logisticsId || partner.userId === order.logisticsId)) ||
+                              (assignedCourierName &&
+                                partner.companyName &&
+                                assignedCourierName.trim().toLowerCase() === partner.companyName.trim().toLowerCase()));
+                          return (
                           <div 
                             key={`partner-${partner.id || pIdx}-${pIdx}`}
-                            className="p-4 bg-slate-50 dark:bg-slate-800/90 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-orange-500/50 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                            className={cn(
+                              "p-4 bg-slate-50 dark:bg-slate-800/90 rounded-2xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4",
+                              isCurrentPartner
+                                ? "border-blue-500/70 ring-1 ring-blue-500/20"
+                                : "border-slate-200 dark:border-slate-700 hover:border-orange-500/50"
+                            )}
                           >
                             <div className="space-y-1.5 text-left">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <h4 className="font-black text-slate-900 dark:text-white text-sm">{partner.companyName}</h4>
                                 <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-orange-100 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400">
                                   Verified Partner
                                 </span>
+                                {isCurrentPartner && (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">
+                                    Currently Hired
+                                  </span>
+                                )}
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-[11px] font-bold text-slate-700 dark:text-zinc-300 flex items-center gap-1">
@@ -4019,15 +4178,26 @@ function OrderRow({ order, onUpdate, full, currentTime, currentUser }: any) {
                                   "px-4 py-2 text-white text-xs font-bold rounded-xl transition-all cursor-pointer border-none shadow-sm",
                                   (order.status === "pending" || order.status === "Pending Seller Acceptance")
                                     ? "bg-slate-300 dark:bg-slate-700 text-slate-500 cursor-not-allowed"
-                                    : "bg-orange-600 hover:bg-orange-700 shadow-orange-500/10 active:scale-95"
+                                    : isCurrentPartner
+                                      ? "bg-blue-600 hover:bg-blue-700 active:scale-95"
+                                      : "bg-orange-600 hover:bg-orange-700 shadow-orange-500/10 active:scale-95"
                                 )}
-                                title={(order.status === "pending" || order.status === "Pending Seller Acceptance") ? "Accept order first before dispatching" : "Assign rider"}
+                                title={(order.status === "pending" || order.status === "Pending Seller Acceptance") ? "Accept order first before dispatching" : isCurrentPartner ? "Re-send booking request" : "Assign rider"}
                               >
-                                {isHiring ? "Hiring..." : (order.status === "pending" || order.status === "Pending Seller Acceptance") ? "Accept Order First" : "Assign & Dispatch"}
+                                {isHiring
+                                  ? "Hiring..."
+                                  : (order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                    ? "Accept Order First"
+                                    : isCurrentPartner
+                                      ? "Re-send Request"
+                                      : hasHiredCourier
+                                        ? "Switch Courier"
+                                        : "Assign & Dispatch"}
                               </button>
                             </div>
                           </div>
-                        ))}
+                        );
+                        })}
                       </div>
                     </div>
                   )}
