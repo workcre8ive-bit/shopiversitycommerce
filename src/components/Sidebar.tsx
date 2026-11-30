@@ -35,6 +35,7 @@ import { UserProfile } from "../types";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
 import Logo from "./Logo";
+import { isAdminEmailAddress } from "../constants/admins";
 
 interface SidebarProps {
   isOpen: boolean;
@@ -49,15 +50,11 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role, activeRole, onToggleRole, user, onSelectAllCategories }: SidebarProps) {
-  const isSuperAdminEmail = 
-    user?.email === "fashinaayomide2005@gmail.com" || 
-    user?.email === "fashinaayomide@2005@gmail.com" || 
-    user?.email === "fashinaayomide12005@gmail.com" || 
-    user?.email === "tommzypolaris@gmail.com";
+  const isSuperAdminEmail = isAdminEmailAddress(user?.email);
 
-  // Only show in sidebar if currently in admin mode or if super admin on admin tab
-  const adminItem = (activeTab === "admin" && (user?.role === "admin" || isSuperAdminEmail)) 
-    ? [{ id: "admin", label: "Admin Operations", icon: ShieldAlert }] 
+  // Always show Admin Operations in sidebar for authorized admins across all views
+  const adminItem = (user?.role === "admin" || isSuperAdminEmail)
+    ? [{ id: "admin", label: "Admin Operations", icon: ShieldAlert }]
     : [];
 
   const navItems = !user ? [

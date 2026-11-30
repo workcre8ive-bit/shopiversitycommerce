@@ -398,11 +398,24 @@ export async function cascadeDeleteUserAccount(
         await deleteDoc(cDoc.ref).catch(() => {});
       }
 
-      const [senderDelivs, logDelivs] = await Promise.all([
+      const [senderDelivs, sellerDelivs, buyerDelivs, logDelivs] = await Promise.all([
         getDocs(query(collection(db, "logistics_deliveries"), where("senderId", "==", uid))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, "logistics_deliveries"), where("sellerId", "==", uid))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, "logistics_deliveries"), where("buyerId", "==", uid))).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, "logistics_deliveries"), where("logisticsId", "==", uid))).catch(() => ({ docs: [] }))
       ]);
+      const delivsToDelete = new Map<string, any>();
       for (const dDoc of [...senderDelivs.docs, ...logDelivs.docs]) {
+        delivsToDelete.set(dDoc.id, dDoc);
+      }
+      for (const dDoc of [...sellerDelivs.docs, ...buyerDelivs.docs]) {
+        const dData = dDoc.data?.() || {};
+        const isCourierHistory = Boolean(dData.logisticsId && (dData.status === "delivered" || dData.status === "cancelled"));
+        if (!isCourierHistory) {
+          delivsToDelete.set(dDoc.id, dDoc);
+        }
+      }
+      for (const dDoc of delivsToDelete.values()) {
         await deleteDoc(dDoc.ref).catch(() => {});
       }
     } catch (e) {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" viewBox="0 0 192 192">
+  <title>Shopiversity</title>
+  <rect x="0" y="0" width="192" height="192" rx="40" fill="#ffffff"/>
+  <!-- Graduation Cap -->
+  <polygon points="96,26 168,54 96,82 24,54" fill="#141414"/>
+  <path d="M58,69 L96,84 L134,69 L134,89 C134,92 115,98 96,98 C77,98 58,92 58,89 Z" fill="#141414"/>
+  <rect x="157" y="54" width="6" height="44" rx="3" fill="#141414"/>
+  <circle cx="160" cy="83" r="5.5" fill="#141414"/>
+  <polygon points="154,96 166,96 170,115 150,115" fill="#141414"/>
+  <!-- Orange Shopping Cart -->
+  <path d="M22,74 L46,74 C51,74 55,78 56,83 L66,134 C67,139 71,142 76,142 L134,142 C139,142 143,138 143,133 C143,128 139,124 134,124 L82,124 L74,80 C72,70 64,62 52,62 L22,62 C17,62 14,65 14,68 C14,71 17,74 22,74 Z" fill="#ff6b00"/>
+  <path d="M62,90 L144,90 C150,90 154,95 153,101 L148,120 C147,125 142,128 137,128 L72,128 Z" fill="#ff6b00"/>
+  <circle cx="80" cy="158" r="13" fill="#ff6b00"/>
+  <circle cx="126" cy="158" r="13" fill="#ff6b00"/>
+</svg>

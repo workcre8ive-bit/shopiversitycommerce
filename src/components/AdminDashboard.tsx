@@ -58,6 +58,7 @@ import AdminOneDollarTab from "./AdminOneDollarTab";
 import AdminEscrowPayTab from "./AdminEscrowPayTab";
 import { triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import { cascadeDeleteUserAccount, hasValidSellerStorefront } from "../utils/accountCleanup";
+import { isAdminEmailAddress } from "../constants/admins";
 
 interface AdminDashboardProps {
   currentUser: any;
@@ -152,7 +153,7 @@ export default function AdminDashboard({ currentUser, onBack }: AdminDashboardPr
     } else if (userCategoryFilter === "logistics") {
       result = result.filter(u => u.state === "Logistics Partner");
     } else if (userCategoryFilter === "admin") {
-      result = result.filter(u => u.role === "admin" || u.email === "tommzypolaris@gmail.com" || u.email === "fashinaayomide2005@gmail.com" || u.email === "fashinaayomide@2005@gmail.com" || u.email === "fashinaayomide12005@gmail.com");
+      result = result.filter(u => u.role === "admin" || isAdminEmailAddress(u.email));
     }
 
     // Search query matching (Name, Email, Unique Code, Phone, School)
@@ -773,7 +774,7 @@ export default function AdminDashboard({ currentUser, onBack }: AdminDashboardPr
                       : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
                   )}
                 >
-                  Admins ({users.filter(u => u.role === "admin" || u.email === "tommzypolaris@gmail.com" || u.email === "fashinaayomide12005@gmail.com").length})
+                  Admins ({users.filter(u => u.role === "admin" || isAdminEmailAddress(u.email)).length})
                 </button>
               </div>
 

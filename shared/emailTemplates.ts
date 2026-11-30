@@ -33,7 +33,7 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export const DEFAULT_PUBLIC_WEBSITE_ORIGIN = "https://shopiversity.app";
+export const DEFAULT_PUBLIC_WEBSITE_ORIGIN = "https://shopiversity.shop";
 
 export function isNonPublicStudioOrigin(rawUrl?: string): boolean {
   const clean = (rawUrl || "").trim();
@@ -104,7 +104,7 @@ export function buildDefaultEmailVariables(
 
   const base: Record<string, string> = {
     app_origin: appOrigin,
-    logo_url: `${appOrigin}/shopiversity-logo.png`,
+    logo_url: `${appOrigin}/favicon-192x192.png?v=2`,
     support_email: supportEmail,
     dashboard_url:
       String(overrides.dashboard_url || "").trim() ||
@@ -269,6 +269,30 @@ export interface RenderedEmailContent {
   text: string;
 }
 
+export function buildEmailBrandHeaderHtml(options: {
+  logoUrl: string;
+  subtitle?: string;
+  accentColor?: string;
+}): string {
+  const safeLogo = escapeHtml(options.logoUrl || `${DEFAULT_PUBLIC_WEBSITE_ORIGIN}/favicon-192x192.png?v=2`);
+  const safeSubtitle = escapeHtml(options.subtitle || "The Marketplace at Your Fingertips");
+  const borderColor = options.accentColor || "#ff6b00";
+
+  return `
+    <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid ${borderColor};">
+      <div style="display: inline-block; width: 58px; height: 58px; border-radius: 50%; background-color: #ffffff; border: 2px solid #fed7aa; padding: 3px; margin: 0 auto 10px auto; box-sizing: border-box;">
+        <img src="${safeLogo}" alt="Shopiversity Logo" width="48" height="48" style="display: block; width: 48px; height: 48px; border-radius: 50%; border: 0; outline: none; margin: 0 auto; background-color: #ffffff;" />
+      </div>
+      <div style="color: #ff6b00; font-size: 25px; font-weight: 900; margin: 0; letter-spacing: -0.5px; line-height: 1.1;">
+        Shopiversity
+      </div>
+      <div style="color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.4px; margin-top: 6px;">
+        ${safeSubtitle}
+      </div>
+    </div>
+  `;
+}
+
 export function renderShopiversityEmailHtml(
   template: EmailTemplateDefinition,
   rawVariables: EmailVariableMap,
@@ -401,9 +425,11 @@ export function renderShopiversityEmailHtml(
           <!-- Header Branding -->
           <tr>
             <td align="center" style="padding:26px 24px 20px 24px;border-bottom:2px solid #ff6b00;background-color:#ffffff;">
-              <img src="${escapeHtml(logoUrl)}" alt="Shopiversity" width="52" height="52" style="display:block;border:0;outline:none;margin:0 auto 10px auto;border-radius:12px;" />
+              <div style="display:inline-block;width:60px;height:60px;border-radius:50%;background-color:#ffffff;border:2px solid #fed7aa;padding:4px;margin:0 auto 10px auto;box-sizing:border-box;">
+                <img src="${escapeHtml(logoUrl)}" alt="Shopiversity" width="48" height="48" style="display:block;border:0;outline:none;margin:0 auto;border-radius:50%;background-color:#ffffff;" />
+              </div>
               <div style="font-size:24px;font-weight:900;letter-spacing:-0.5px;color:#ff6b00;line-height:1;">
-                shopiversity
+                Shopiversity
               </div>
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.4px;color:#64748b;margin-top:6px;">
                 The Marketplace at Your Fingertips &bull; ${escapeHtml(categoryLabel)}

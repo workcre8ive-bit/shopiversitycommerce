@@ -26,6 +26,7 @@ import {
   getDocs, 
   onSnapshot,
   addDoc,
+  deleteDoc,
   limit
 } from "firebase/firestore";
 import { 
@@ -636,6 +637,8 @@ export default function LogisticsHub({
 
   // Database jobs lists
   const [allDeliveries, setAllDeliveries] = React.useState<DeliveryJob[]>([]);
+  const [invalidOrphanJobIds, setInvalidOrphanJobIds] = React.useState<Set<string>>(() => new Set());
+  const verifiedJobKeysRef = React.useRef<Set<string>>(new Set());
   const handledDeepLinkRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -780,48 +783,15 @@ export default function LogisticsHub({
   React.useEffect(() => {
     if (view !== "dashboard" || !companyProfile) return;
 
-    let deliveriesMap = new Map<string, DeliveryJob>();
+    let logisticsDocsMap = new Map<string, DeliveryJob>();
+    let orderDocsMap = new Map<string, any>();
 
-    // 1. Subscribe to logistics_deliveries collection (bounded)
-    const unsubscribeDeliveries = onSnapshot(query(collection(db, "logistics_deliveries"), limit(100)), (snapshot) => {
-      snapshot.forEach((d) => {
-        const { sellerPhone: _omitSellerPhone, ...data } = d.data();
-        const fullPickup = formatProductPickupAddress(data) || data.pickupAddress || data.sellerAddress || "";
-        const fullDropoff =
-          (typeof data.buyerAddress === "string" && data.buyerAddress.trim()) ||
-          (typeof data.deliveryAddress === "string" && data.deliveryAddress.trim()) ||
-          "";
-        deliveriesMap.set(d.id, {
-          id: d.id,
-          ...data,
-          estimatedDeliveryTimeline: formatSellerDeliverySchedule(data),
-          buyerPhone: sanitizeContactPhone(data.buyerPhone),
-          buyerAddress: fullDropoff || "Campus Hostel/Department",
-          sellerAddress: fullPickup || data.sellerAddress || "Campus Merchant Store",
-          pickupAddress: fullPickup || data.pickupAddress || data.sellerAddress || "",
-          logisticsPhone: sanitizeContactPhone(data.logisticsPhone)
-        } as DeliveryJob);
-      });
-      setAllDeliveries(Array.from(deliveriesMap.values()));
-    }, (error) => {
-      if (isFirestoreQuotaError(error)) {
-        notifyFirestoreQuotaExceeded("logistics_deliveries");
-        return;
-      }
-      console.warn("Logistics deliveries subscription notice:", error);
-    });
+    const rebuildMergedDeliveries = () => {
+      const merged = new Map<string, DeliveryJob>(logisticsDocsMap);
 
-    // 2. Also subscribe to orders where deliveryType == 'delivery' to catch all dispatches (bounded)
-    const qOrders = query(
-      collection(db, "orders"),
-      where("deliveryType", "==", "delivery"),
-      limit(100)
-    );
+      orderDocsMap.forEach((ord, orderId) => {
+        if (!ord || ord.deliveryType === "pickup" || ord.isDeleted === true) return;
 
-    const unsubscribeOrders = onSnapshot(qOrders, (snapshot) => {
-      snapshot.forEach((docSnap) => {
-        const ord = docSnap.data();
-        const orderId = docSnap.id;
         const jobId = `DLV_${orderId}`;
         const fullPickup = formatProductPickupAddress(ord) || ord.sellerAddress || "Campus Merchant Store";
         const cleanBuyerPhone = sanitizeContactPhone(ord.buyerPhone || ord.phoneNumber);
@@ -884,8 +854,8 @@ export default function LogisticsHub({
           computedStatus = "pending";
         }
 
-        if (!deliveriesMap.has(jobId)) {
-          const synthesizedJob: DeliveryJob = {
+        if (!merged.has(jobId)) {
+          merged.set(jobId, {
             id: jobId,
             orderId: orderId,
             productName: ord.productName || "Campus Product",
@@ -911,12 +881,9 @@ export default function LogisticsHub({
             deliveryPrice: Number(ord.deliveryFee || ord.logisticsDeliveryPrice || ord.deliveryPrice || companyProfile.baseDeliveryPrice || 0),
             createdAt: ord.createdAt || new Date().toISOString(),
             updatedAt: ord.updatedAt || new Date().toISOString()
-          };
-
-          deliveriesMap.set(jobId, synthesizedJob);
+          });
         } else {
-          // If already in map, keep status, addresses, and contact fields synchronized with order updates
-          const existing = deliveriesMap.get(jobId)!;
+          const existing = { ...merged.get(jobId)! };
           existing.status = computedStatus;
           if (ord.logisticsId !== undefined) existing.logisticsId = ord.logisticsId;
           if (ord.logisticsName !== undefined) existing.logisticsName = ord.logisticsName;
@@ -940,10 +907,58 @@ export default function LogisticsHub({
           if (ord.deliveryTimeUnit) existing.deliveryTimeUnit = ord.deliveryTimeUnit;
           existing.estimatedDeliveryTimeline = formatSellerDeliverySchedule({ ...existing, ...ord });
           if (ord.updatedAt) existing.updatedAt = ord.updatedAt;
-          deliveriesMap.set(jobId, existing);
+          merged.set(jobId, existing);
         }
       });
-      setAllDeliveries(Array.from(deliveriesMap.values()));
+
+      setAllDeliveries(Array.from(merged.values()));
+    };
+
+    // 1. Subscribe to logistics_deliveries collection (rebuilt on snapshot so deleted docs disappear immediately)
+    const unsubscribeDeliveries = onSnapshot(query(collection(db, "logistics_deliveries"), limit(150)), (snapshot) => {
+      const nextMap = new Map<string, DeliveryJob>();
+      snapshot.forEach((d) => {
+        const { sellerPhone: _omitSellerPhone, ...data } = d.data();
+        const fullPickup = formatProductPickupAddress(data) || data.pickupAddress || data.sellerAddress || "";
+        const fullDropoff =
+          (typeof data.buyerAddress === "string" && data.buyerAddress.trim()) ||
+          (typeof data.deliveryAddress === "string" && data.deliveryAddress.trim()) ||
+          "";
+        nextMap.set(d.id, {
+          id: d.id,
+          ...data,
+          estimatedDeliveryTimeline: formatSellerDeliverySchedule(data),
+          buyerPhone: sanitizeContactPhone(data.buyerPhone),
+          buyerAddress: fullDropoff || "Campus Hostel/Department",
+          sellerAddress: fullPickup || data.sellerAddress || "Campus Merchant Store",
+          pickupAddress: fullPickup || data.pickupAddress || data.sellerAddress || "",
+          logisticsPhone: sanitizeContactPhone(data.logisticsPhone)
+        } as DeliveryJob);
+      });
+      logisticsDocsMap = nextMap;
+      rebuildMergedDeliveries();
+    }, (error) => {
+      if (isFirestoreQuotaError(error)) {
+        notifyFirestoreQuotaExceeded("logistics_deliveries");
+        return;
+      }
+      console.warn("Logistics deliveries subscription notice:", error);
+    });
+
+    // 2. Subscribe to orders assigned to this logistics company (aligned with Firestore rules allow list)
+    const qOrders = query(
+      collection(db, "orders"),
+      where("logisticsId", "==", companyProfile.id),
+      limit(150)
+    );
+
+    const unsubscribeOrders = onSnapshot(qOrders, (snapshot) => {
+      const nextOrders = new Map<string, any>();
+      snapshot.forEach((docSnap) => {
+        nextOrders.set(docSnap.id, docSnap.data());
+      });
+      orderDocsMap = nextOrders;
+      rebuildMergedDeliveries();
     }, (error) => {
       console.warn("Orders subscription for logistics:", error);
     });
@@ -954,11 +969,126 @@ export default function LogisticsHub({
     };
   }, [view, companyProfile]);
 
+  // Verify that non-history courier jobs (pending / active) still have existing orders and users;
+  // automatically remove orphaned/non-existent ones while keeping delivery history ("delivered" / "cancelled") intact.
+  React.useEffect(() => {
+    if (view !== "dashboard" || !companyProfile || allDeliveries.length === 0) return;
+    let isCancelled = false;
+
+    const verifyActiveAndPendingJobs = async () => {
+      const candidates = allDeliveries.filter(
+        (job) => ["pending", "accepted", "picked_up", "in_transit"].includes(job.status)
+      );
+
+      for (const job of candidates) {
+        if (isCancelled) break;
+        const checkKey = `${job.id}:${job.orderId || ""}:${job.status}:${job.updatedAt || ""}`;
+        if (verifiedJobKeysRef.current.has(checkKey)) continue;
+
+        const markOrphanInvalidAndPrune = async () => {
+          if (!isCancelled) {
+            setInvalidOrphanJobIds((prev) => {
+              if (prev.has(job.id)) return prev;
+              const next = new Set(prev);
+              next.add(job.id);
+              return next;
+            });
+          }
+          try {
+            await deleteDoc(doc(db, "logistics_deliveries", job.id));
+          } catch {
+            // Non-blocking cleanup fallback; UI filter still removes it immediately
+          }
+        };
+
+        try {
+          if (!job.orderId) {
+            await markOrphanInvalidAndPrune();
+            continue;
+          }
+
+          const orderSnap = await getDoc(doc(db, "orders", job.orderId));
+          if (isCancelled) break;
+
+          if (!orderSnap.exists()) {
+            await markOrphanInvalidAndPrune();
+            continue;
+          }
+
+          const ord = orderSnap.data() as any;
+          if (ord.deliveryType === "pickup" || ord.isDeleted === true) {
+            await markOrphanInvalidAndPrune();
+            continue;
+          }
+
+          if (ord.status === "cancelled") {
+            try {
+              await setDoc(doc(db, "logistics_deliveries", job.id), {
+                status: "cancelled",
+                updatedAt: ord.updatedAt || new Date().toISOString()
+              }, { merge: true });
+            } catch {}
+            verifiedJobKeysRef.current.add(checkKey);
+            continue;
+          }
+
+          if (
+            ord.status === "completed" ||
+            ord.status === "Order Delivered" ||
+            ord.status === "delivered" ||
+            ord.deliveryStatus === "delivered" ||
+            ord.logisticsStatus === "delivered" ||
+            Boolean(ord.courierHandedOver) ||
+            Boolean(ord.handoverVerified)
+          ) {
+            try {
+              await setDoc(doc(db, "logistics_deliveries", job.id), {
+                status: "delivered",
+                updatedAt: ord.updatedAt || new Date().toISOString()
+              }, { merge: true });
+            } catch {}
+            verifiedJobKeysRef.current.add(checkKey);
+            continue;
+          }
+
+          const [sellerSnap, buyerSnap, productSnap] = await Promise.all([
+            ord.sellerId ? getDoc(doc(db, "users", ord.sellerId)).catch(() => null) : Promise.resolve(null),
+            ord.buyerId ? getDoc(doc(db, "users", ord.buyerId)).catch(() => null) : Promise.resolve(null),
+            job.status === "pending" && ord.productId
+              ? getDoc(doc(db, "products", ord.productId)).catch(() => null)
+              : Promise.resolve(null)
+          ]);
+          if (isCancelled) break;
+
+          const missingSeller = Boolean(ord.sellerId && sellerSnap && !sellerSnap.exists());
+          const missingBuyer = Boolean(ord.buyerId && buyerSnap && !buyerSnap.exists());
+          const missingPendingProduct = Boolean(job.status === "pending" && ord.productId && productSnap && !productSnap.exists());
+
+          if (missingSeller || missingBuyer || missingPendingProduct) {
+            await markOrphanInvalidAndPrune();
+            continue;
+          }
+
+          verifiedJobKeysRef.current.add(checkKey);
+        } catch {
+          // Leave untouched on transient network/quota errors
+        }
+      }
+    };
+
+    void verifyActiveAndPendingJobs();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [allDeliveries, view, companyProfile]);
+
   // Filter lists based on company profile
   const availableJobs = React.useMemo(() => {
     if (!companyProfile) return [];
     return allDeliveries.filter((job) => {
       if (job.status !== "pending") return false;
+      if (invalidOrphanJobIds.has(job.id)) return false;
 
       // 1. Direct offer to this company
       const isDirectOffer = 
@@ -981,24 +1111,26 @@ export default function LogisticsHub({
       // Default: show all available campus jobs
       return true;
     });
-  }, [allDeliveries, companyProfile, scopeCampusFilter]);
+  }, [allDeliveries, companyProfile, scopeCampusFilter, invalidOrphanJobIds]);
 
   const directOffers = React.useMemo(() => {
     if (!companyProfile) return [];
     return allDeliveries.filter((job) => 
       job.status === "pending" && 
+      !invalidOrphanJobIds.has(job.id) &&
       (job.logisticsId === companyProfile.id || 
        (!!job.logisticsName && !!companyProfile.companyName && job.logisticsName.toLowerCase().trim() === companyProfile.companyName.toLowerCase().trim()))
     );
-  }, [allDeliveries, companyProfile]);
+  }, [allDeliveries, companyProfile, invalidOrphanJobIds]);
 
   const activeDeliveries = React.useMemo(() => {
     if (!companyProfile) return [];
     return allDeliveries.filter((job) => 
+      !invalidOrphanJobIds.has(job.id) &&
       (job.logisticsId === companyProfile.id || (!!job.logisticsName && !!companyProfile.companyName && job.logisticsName.toLowerCase().trim() === companyProfile.companyName.toLowerCase().trim())) && 
       ["accepted", "picked_up", "in_transit"].includes(job.status)
     );
-  }, [allDeliveries, companyProfile]);
+  }, [allDeliveries, companyProfile, invalidOrphanJobIds]);
 
   const deliveryHistory = React.useMemo(() => {
     if (!companyProfile) return [];

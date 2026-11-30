@@ -40,6 +40,12 @@ export default function SecretAdminGatewayModal({
   const [dispatchedDetails, setDispatchedDetails] = React.useState<{ passkey?: string; token?: string } | null>(null);
 
   React.useEffect(() => {
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
+  }, [initialEmail]);
+
+  React.useEffect(() => {
     if (initialPasskey) {
       setPasskey(initialPasskey);
       handleVerify(initialPasskey);
@@ -87,14 +93,15 @@ export default function SecretAdminGatewayModal({
     setError("");
     setSuccessMessage("");
 
+    const targetAdminEmail = (email || initialEmail || "tommzypolaris@gmail.com").trim().toLowerCase();
     try {
       const res = await fetch("/api/admin/renew-login-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          adminEmail: "fashinaayomide2005@gmail.com",
+          adminEmail: targetAdminEmail,
           adminName: "Executive Administrator",
-          targetNotificationEmail: "fashinaayomide2005@gmail.com",
+          targetNotificationEmail: targetAdminEmail,
           triggerReason: "Secret Gateway On-Demand Dispatch",
           origin: resolvePublicWebsiteOrigin(window.location.origin)
         })
@@ -102,7 +109,7 @@ export default function SecretAdminGatewayModal({
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setSuccessMessage(`Fresh credentials & secure link sent to fashinaayomide2005@gmail.com!`);
+        setSuccessMessage(`Fresh credentials & secure link sent to ${targetAdminEmail}!`);
         setDispatchedDetails({
           passkey: data.sessionPasskey,
           token: data.sessionToken
@@ -149,7 +156,7 @@ export default function SecretAdminGatewayModal({
               </div>
             </div>
             <p className="text-xs text-slate-300">
-              Restricted portal for <strong className="text-amber-300 font-mono">fashinaayomide2005@gmail.com</strong>.
+              Authorized portal for <strong className="text-amber-300 font-mono">{(email || initialEmail || "tommzypolaris@gmail.com").trim()}</strong>.
             </p>
           </div>
 
@@ -246,7 +253,7 @@ export default function SecretAdminGatewayModal({
                 )}
               </button>
               <p className="text-[11px] text-center text-slate-400">
-                Target: <strong className="text-slate-600 dark:text-slate-300 font-mono">fashinaayomide2005@gmail.com</strong>
+                Target: <strong className="text-slate-600 dark:text-slate-300 font-mono">{(email || initialEmail || "tommzypolaris@gmail.com").trim()}</strong>
               </p>
             </div>
           </div>

@@ -16,6 +16,8 @@ import {
   renderShopiversityEmail,
   getSampleEmailVariables,
   escapeHtml,
+  buildEmailBrandHeaderHtml,
+  DEFAULT_PUBLIC_WEBSITE_ORIGIN,
   EmailVariableMap
 } from "./shared/emailTemplates.js";
 
@@ -901,14 +903,12 @@ ${trimmed}
     }
 
     const websiteOrigin = resolveRequestOrigin(req);
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
     const testCtaBlock = buildEmailCtaBlock("Open Shopiversity Website", `${websiteOrigin}/`, "Visit the live Shopiversity marketplace");
 
     const testHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
-        <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ff6b00;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Brevo Email Integration Active</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: emailLogoUrl, subtitle: "Brevo Email Integration Active" })}
         <div style="background: linear-gradient(135deg, #059669 0%, #10b981 100%); padding: 24px; border-radius: 18px; color: #ffffff; margin: 24px 0; text-align: center;">
           <h2 style="font-size: 20px; font-weight: 800; margin: 0 0 8px 0;">Brevo Connection Test Successful</h2>
           <p style="font-size: 14px; margin: 0;">
@@ -1022,14 +1022,12 @@ ${trimmed}
     }
 
     const websiteOrigin = resolveRequestOrigin(req);
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
     const secureTestCta = buildEmailCtaBlock("Open Shopiversity Website", `${websiteOrigin}/`, "Visit Shopiversity Campus Marketplace");
 
     const testHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 24px;">
-        <div style="text-align: center; padding-bottom: 24px; border-bottom: 2px solid #ff6b00;">
-          <h1 style="color: #ff6b00; font-size: 28px; font-weight: 900; margin: 0; letter-spacing: -0.5px;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 2px; margin-top: 6px;">Campus Marketplace &bull; Brevo Email Integration</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: emailLogoUrl, subtitle: "Campus Marketplace & Brevo Email Integration" })}
 
         <div style="background: linear-gradient(135deg, #ff6b00 0%, #ea580c 100%); padding: 28px 24px; border-radius: 20px; color: #ffffff; margin: 28px 0; text-align: center;">
           <h2 style="font-size: 22px; font-weight: 800; margin: 0 0 10px 0; color: #ffffff;">Brevo Connection Verified</h2>
@@ -1146,15 +1144,15 @@ ${trimmed}
     const verificationToken = createVerificationToken(targetEmail, "email", cleanCode, expiresAt);
 
     const websiteOrigin = resolveRequestOrigin(req);
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
     const verifyCtaUrl = `${websiteOrigin}/?tab=${req.body?.role === "logistics" ? "logistics" : "signup"}`;
     const verifyCtaBlock = buildEmailCtaBlock("Enter Verification Code on Website", verifyCtaUrl);
 
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff; color: #0f172a;">
         <div style="display:none;max-height:0px;max-width:0px;overflow:hidden;mso-hide:all;">Your Shopiversity 6-digit verification code is ${cleanCode}. Valid for 15 minutes.</div>
-        <div style="text-align: center; padding-bottom: 20px;">
-          <h1 style="color: #ea580c; font-size: 28px; font-weight: 900; margin: 0; letter-spacing: -0.5px;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Campus Marketplace &amp; Secure Escrow</p>
+        <div style="margin-bottom: 20px;">
+          ${buildEmailBrandHeaderHtml({ logoUrl: emailLogoUrl, subtitle: "Campus Marketplace & Secure Escrow" })}
         </div>
         <div style="background-color: #fff7ed; padding: 32px; text-align: center; border-radius: 20px; border: 1px solid #fed7aa; margin-bottom: 24px;">
           <div style="display: inline-block; background-color: #ea580c; color: #ffffff; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 1px; margin-bottom: 12px;">
@@ -1433,16 +1431,14 @@ ${trimmed}
     console.log(`[RECEIPT ENGINE] Dispatching official escrow receipt for order ${finalOrderId} to ${targetEmail}`);
 
     const websiteOrigin = resolveRequestOrigin(req);
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
     const receiptCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodeURIComponent(String(finalOrderId))}`;
     const receiptCtaBlock = buildEmailCtaBlock("View Order & Receipt on Website", receiptCtaUrl);
 
     const receiptHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
         <!-- Header -->
-        <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ff6b00;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Official Escrow Transaction Receipt</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: emailLogoUrl, subtitle: "Official Escrow Transaction Receipt" })}
 
         <!-- Success Banner -->
         <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 24px; border-radius: 18px; color: #ffffff; margin: 20px 0;">
@@ -1611,15 +1607,13 @@ ${trimmed}
     const verificationToken = createVerificationToken(targetEmail, "password_reset", resetCode, expiresAt);
 
     const websiteOrigin = resolveRequestOrigin(req);
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
     const resetCtaUrl = `${websiteOrigin}/?tab=auth`;
     const resetCtaBlock = buildEmailCtaBlock("Enter Password Reset Code on Website", resetCtaUrl);
 
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
-        <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ef4444;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Security &amp; Password Management</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: emailLogoUrl, subtitle: "Security & Password Management", accentColor: "#ef4444" })}
 
         <div style="background-color: #fef2f2; padding: 30px; text-align: center; border-radius: 20px; border: 1px solid #fecaca; margin: 24px 0;">
           <div style="display: inline-block; background-color: #ef4444; color: #ffffff; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 1px; margin-bottom: 12px;">
@@ -1813,13 +1807,12 @@ ${trimmed}
 
     console.log(`[SUPPORT ENGINE] Dispatching support confirmation for ticket ${refId} to ${requesterEmail}`);
 
+    const supportLogoUrl = `${resolveRequestOrigin(req)}/favicon-192x192.png?v=2`;
+
     // Email to the student/requester confirming receipt
     const studentHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
-        <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ff6b00;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0;">SHOPIVERSITY</h1>
-          <p style="color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Student Support & Customer Care</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: supportLogoUrl, subtitle: "Student Support & Customer Care" })}
 
         <div style="background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); padding: 24px; border-radius: 18px; margin: 20px 0; border: 1px solid #bfdbfe;">
           <div style="display: inline-block; background-color: #2563eb; color: #ffffff; padding: 3px 10px; border-radius: 999px; font-size: 10px; font-weight: 900; letter-spacing: 1px; margin-bottom: 8px;">
@@ -1876,8 +1869,11 @@ ${trimmed}
     const websiteOrigin = resolveRequestOrigin(req);
     const supportDeskUrl = `${websiteOrigin}/?tab=support`;
     const teamHtml = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px;">
-        <h2 style="color: #ff6b00; margin: 0 0 10px 0;">New Support Ticket Submitted</h2>
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
+        <div style="margin-bottom: 16px;">
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Support Desk Alert" })}
+        </div>
+        <h2 style="color: #0f172a; margin: 0 0 10px 0;">New Support Ticket Submitted</h2>
         <p><strong>Ticket ID:</strong> ${refId}</p>
         <p><strong>From:</strong> ${requesterName} (${requesterEmail})</p>
         <p><strong>Category:</strong> ${category}</p>
@@ -1922,10 +1918,7 @@ ${trimmed}
 
     const thankYouHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
-        <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ff6b00;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Student Voice &amp; Platform Feedback</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Student Voice & Platform Feedback" })}
 
         <div style="background-color: #fef3c7; padding: 24px; border-radius: 18px; margin: 20px 0; border: 1px solid #fcd34d; text-align: center;">
           <h2 style="color: #92400e; font-size: 20px; font-weight: 800; margin: 0 0 8px 0;">Thank You for Your Feedback</h2>
@@ -1965,7 +1958,10 @@ ${trimmed}
 
     // Alert moderation desk
     const teamNotice = `
-      <div style="font-family: sans-serif; padding: 16px;">
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
+        <div style="margin-bottom: 14px;">
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Platform Feedback Desk" })}
+        </div>
         <h3>New User Feedback Received</h3>
         <p><strong>User:</strong> ${requesterName} (${requesterEmail || "Anonymous"})</p>
         <p><strong>Type:</strong> ${feedbackType || "General"}</p>
@@ -2127,7 +2123,7 @@ ${trimmed}
       }
     }
 
-    return "https://shopiversity.app";
+    return DEFAULT_PUBLIC_WEBSITE_ORIGIN;
   }
 
   function sanitizeEmailCtaUrl(rawUrl: string | undefined, publicOrigin: string): string {
@@ -2146,7 +2142,7 @@ ${trimmed}
 
   function buildEmailCtaBlock(ctaLabel: string, ctaUrl: string, subtitle?: string): string {
     const safeLabel = escapeHtml(ctaLabel || "Open Shopiversity Website");
-    const safeUrl = escapeHtml(ctaUrl || "https://shopiversity.app/");
+    const safeUrl = escapeHtml(ctaUrl || `${DEFAULT_PUBLIC_WEBSITE_ORIGIN}/`);
     return `
       <div style="text-align: center; margin: 24px 0 18px 0;">
         <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #ff6b00; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 800; padding: 14px 28px; border-radius: 14px; letter-spacing: 0.3px;">
@@ -2678,8 +2674,8 @@ ${trimmed}
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>Unsubscribed - Shopiversity</title></head>
 <body style="margin:0;padding:32px 16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
   <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;text-align:center;">
-    <img src="${origin}/shopiversity-logo.png" alt="Shopiversity" width="48" height="48" style="border-radius:10px;margin-bottom:12px;" />
-    <h1 style="margin:0 0 8px 0;font-size:22px;font-weight:900;color:#ff6b00;">shopiversity</h1>
+    <img src="${origin}/favicon-192x192.png?v=2" alt="Shopiversity" width="52" height="52" style="border-radius:50%;border:2px solid #fed7aa;padding:3px;background:#ffffff;margin-bottom:12px;" />
+    <h1 style="margin:0 0 8px 0;font-size:22px;font-weight:900;color:#ff6b00;">Shopiversity</h1>
     <h2 style="margin:0 0 12px 0;font-size:18px;font-weight:800;color:#0f172a;">Promotional Emails Unsubscribed</h2>
     <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#475569;">
       ${cleanEmail ? `<strong>${cleanEmail}</strong> has been opted out of Shopiversity promotional &amp; marketing emails.` : "Your email address has been opted out of promotional updates."}
@@ -2897,14 +2893,13 @@ ${trimmed}
         : "Share this PIN strictly during physical handover after inspection.";
     const orderCtaBlock = buildEmailCtaBlock(resolvedCtaLabel, resolvedCtaUrl);
 
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff; color: #0f172a;">
         <div style="display:none;max-height:0px;max-width:0px;overflow:hidden;mso-hide:all;">${cleanStatusTitle} - Order ${cleanOrderId} (${itemTitle}).</div>
         <!-- Header -->
-        <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #ff6b00;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0; letter-spacing: -0.5px;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Verified Campus Escrow Network</p>
-        </div>
+        ${buildEmailBrandHeaderHtml({ logoUrl: emailLogoUrl, subtitle: "Verified Campus Escrow Network" })}
 
         <!-- Hero Status Card -->
         <div style="background-color: #0f172a; background: ${bannerGradient}; padding: 26px; border-radius: 20px; color: #ffffff; margin: 20px 0; text-align: left;">
@@ -3128,9 +3123,8 @@ ${trimmed}
 
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
-        <div style="text-align: center; padding-bottom: 20px;">
-          <h1 style="color: #ff6b00; font-size: 26px; font-weight: 900; margin: 0;">Shopiversity</h1>
-          <p style="color: #64748b; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-top: 4px;">Admin Access Gateway</p>
+        <div style="margin-bottom: 20px;">
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${appOrigin}/favicon-192x192.png?v=2`, subtitle: "Admin Access Gateway" })}
         </div>
         <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 30px; text-align: center; border-radius: 20px; color: #ffffff; margin-bottom: 24px;">
           <div style="display: inline-block; background-color: rgba(255,107,0,0.2); border: 1px solid #ff6b00; color: #ff6b00; padding: 4px 14px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 1px; margin-bottom: 14px;">
@@ -8733,7 +8727,7 @@ const FALLBACK_BANKS = [
           const sendRes = await sendBrevoOrFallbackEmail({
             to: resolved,
             subject: `Shopiversity Order ${displayOrdId}: ${titleVal}`,
-            htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;"><h2 style="color:#ff6b00;margin:0 0 8px 0;">Shopiversity</h2><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${titleVal}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${nameVal},</p><p style="font-size:14px;line-height:1.6;color:#334155;">${msgVal}</p>${buildEmailCtaBlock(roleCtaLabel, roleCtaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Order Reference: ${displayOrdId} | Product: ${prodName}</p></div>`,
+            htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;"><div style="margin-bottom:16px;">${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Verified Order Completion" })}</div><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${titleVal}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${nameVal},</p><p style="font-size:14px;line-height:1.6;color:#334155;">${msgVal}</p>${buildEmailCtaBlock(roleCtaLabel, roleCtaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Order Reference: ${displayOrdId} | Product: ${prodName}</p></div>`,
             textContent: `Shopiversity - ${titleVal}\nOrder: ${displayOrdId}\nHello ${nameVal},\n${msgVal}\n\n${roleCtaLabel}: ${roleCtaUrl}`,
             tags: ["order-lifecycle", "completed"]
           });
