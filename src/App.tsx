@@ -974,6 +974,14 @@ export default function App() {
         setActiveTab("support");
       } else if (tabParam === "feedback" || tabParam === "feedback-help") {
         setActiveTab("feedback-help");
+      } else if (tabParam === "terms") {
+        setActiveTab("terms");
+      } else if (tabParam === "privacy") {
+        setActiveTab("privacy");
+      } else if (tabParam === "refund-policy") {
+        setActiveTab("refund-policy");
+      } else if (tabParam === "cookies") {
+        setActiveTab("cookies");
       } else if (tabParam === "auth" || tabParam === "login") {
         setAuthMode("login");
         setActiveTab("auth");
@@ -990,6 +998,7 @@ export default function App() {
     const adminPortalRequested = urlParams.get('admin_portal') === 'true' || window.location.hash === '#admin-portal';
     const passkeyParam = urlParams.get('passkey');
     if (adminPortalRequested || passkeyParam) {
+      requestedAdminTabRef.current = true;
       setIsSecretAdminModalOpen(true);
       if (passkeyParam) {
         setSecretAdminPasskey(passkeyParam);
@@ -1233,7 +1242,7 @@ export default function App() {
             const isSellerAccount = profile.role === "seller" || profile.activeRole === "seller" || (profile.role !== "buyer" && chosenSessionRole === "seller");
             const isAdminProfile = profile.role === "admin" || isAdminEmailAddress(profile.email || user.email);
 
-            if (requestedAdminTabRef.current && isAdminProfile) {
+            if ((requestedAdminTabRef.current || isAdminSessionUnlocked) && isAdminProfile) {
               requestedAdminTabRef.current = false;
               setActiveTab("admin");
               initialTabSet.current = true;
@@ -2045,7 +2054,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    const wasAdmin = isUserAdmin || currentUser?.role === "admin" || currentUser?.email === "fashinaayomide2005@gmail.com" || currentUser?.email === "fashinaayomide@2005@gmail.com";
+    const wasAdmin = isUserAdmin || currentUser?.role === "admin" || isAdminEmailAddress(currentUser?.email);
     if (wasAdmin) {
       try {
         // Automatically dispatch fresh login credentials and gateway link to email upon logout
@@ -2062,6 +2071,7 @@ export default function App() {
         }).catch((err) => console.warn("Auto logout renewal error:", err));
       } catch (e) {}
     }
+    setIsAdminSessionUnlocked(false);
     signOut(auth);
     if (typeof window !== "undefined") {
       sessionStorage.removeItem("shopiversity_chosen_role");
@@ -2388,29 +2398,8 @@ export default function App() {
           <span className="hidden sm:inline-block text-xs font-bold text-indigo-600 dark:text-indigo-400 font-sans">Admin Operations</span>
         )}
 
-        {/* Right actions: Admin Quick Access, One Dollar, Theme toggle, Cart / Sign Up, and Sign Out */}
+        {/* Right actions: One Dollar, Theme toggle, Cart / Sign Up, and Sign Out */}
         <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-          {currentUser && auth.currentUser && isUserAdmin && (
-            <button
-              id="header-admin-btn"
-              type="button"
-              onClick={() => {
-                setViewingProduct(null);
-                setViewingSellerId(null);
-                setActiveTab(activeTab === "admin" ? (activeRole === "seller" ? "dashboard" : "market") : "admin");
-              }}
-              className={cn(
-                "min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 border",
-                activeTab === "admin"
-                  ? "bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-500/25"
-                  : "bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/50"
-              )}
-              title="Open Admin Operations Dashboard"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-              <span>Admin</span>
-            </button>
-          )}
           {currentUser?.state !== "Logistics Partner" && currentUser?.role !== "logistics" && (
             <button
               id="header-one-dollar-btn"
@@ -2609,6 +2598,13 @@ export default function App() {
                 exit={{ opacity: 0, y: -10 }}
                 className="min-h-full flex flex-col justify-center"
               >
+                {activeTab === "admin" && isAdminSessionUnlocked && (!currentUser || !auth.currentUser) && (
+                  <div className="max-w-md mx-auto w-full mb-4 px-4 py-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 text-center">
+                    <p className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
+                      Admin gateway passkey verified. Sign in with your authorized admin account (e.g. fashinaayomide2005@gmail.com) to open Admin Operations.
+                    </p>
+                  </div>
+                )}
                 <AuthPage 
                   currentUser={currentUser}
                   pendingVerificationEmail={pendingVerificationEmail}
@@ -2645,7 +2641,12 @@ export default function App() {
                     const targetRole = explicitRole ||
                       (verifiedProfile?.role === "seller" || verifiedProfile?.activeRole === "seller" ? "seller" : undefined) ||
                       (savedRole === "seller" ? "seller" : (currentUser?.role === "seller" ? "seller" : "buyer"));
-                    if (pendingOrderRedirectAfterAuth) {
+                    const targetEmailForAdmin = (verifiedProfile?.email || auth.currentUser?.email || "").trim().toLowerCase();
+                    const isVerifiedAdmin = verifiedProfile?.role === "admin" || isAdminEmailAddress(targetEmailForAdmin);
+                    if ((requestedAdminTabRef.current || isAdminSessionUnlocked) && isVerifiedAdmin) {
+                      requestedAdminTabRef.current = false;
+                      setActiveTab("admin");
+                    } else if (pendingOrderRedirectAfterAuth) {
                       setPendingOrderRedirectAfterAuth(false);
                       setActiveRole("buyer");
                       setActiveTab("orders");
@@ -3923,8 +3924,9 @@ export default function App() {
         isOpen={isSecretAdminModalOpen}
         onClose={() => setIsSecretAdminModalOpen(false)}
         initialPasskey={secretAdminPasskey}
-        initialEmail={cleanCurrentEmail || "tommzypolaris@gmail.com"}
+        initialEmail={(typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("email") : null) || cleanCurrentEmail || "fashinaayomide2005@gmail.com"}
         onAdminAuthenticated={() => {
+          requestedAdminTabRef.current = true;
           setIsAdminSessionUnlocked(true);
           setActiveTab("admin");
         }}

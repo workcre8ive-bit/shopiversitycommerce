@@ -57,7 +57,7 @@ export default function CookiesPolicy({ onBack, onOpenCookieSettings }: CookiesP
           <div className="flex items-center gap-2 px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/60 dark:border-slate-800">
             <Cookie className="w-3.5 h-3.5 text-[#ff6b00]" />
             <span className="text-[11px] font-black text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-              Updated: October 2026
+              Updated: December 2026
             </span>
           </div>
         </div>
@@ -199,6 +199,12 @@ export default function CookiesPolicy({ onBack, onOpenCookieSettings }: CookiesP
                   <td className="p-3">Filters products by your selected university campus.</td>
                   <td className="p-3">Persistent</td>
                 </tr>
+                <tr>
+                  <td className="p-3 font-mono text-[11px] font-bold text-slate-900 dark:text-white">shopiversity_auth_mode / session</td>
+                  <td className="p-3"><span className="px-2 py-0.5 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded-full text-[10px] font-bold">Necessary</span></td>
+                  <td className="p-3">Preserves login/verification state and active role during your browser session.</td>
+                  <td className="p-3">Session / until sign-out</td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -270,8 +276,8 @@ export default function CookiesPolicy({ onBack, onOpenCookieSettings }: CookiesP
           <div className="pl-9 space-y-2 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
             <p>
               For questions regarding our use of cookies or local storage, contact our Data Protection Liaison at{" "}
-              <a href="mailto:tommzypolaris@gmail.com" className="font-bold text-[#ff6b00] hover:underline">
-                tommzypolaris@gmail.com
+              <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] hover:underline">
+                mailinfo@shopiversity.shop
               </a>.
             </p>
           </div>

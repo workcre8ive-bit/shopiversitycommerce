@@ -1077,7 +1077,7 @@ ${trimmed}
 
         <div style="text-align: center; color: #94a3b8; font-size: 11px; border-top: 1px solid #f1f5f9; padding-top: 20px;">
           <p style="margin: 0;">Shopiversity Campus Marketplace &bull; Multi-Campus Student Commerce &amp; Escrow System</p>
-          <p style="margin: 4px 0 0 0;">Need support? Contact <a href="mailto:shopiversitycommerce@gmail.com" style="color: #ff6b00; text-decoration: none; font-weight: 700;">shopiversitycommerce@gmail.com</a></p>
+          <p style="margin: 4px 0 0 0;">Need support? Contact <a href="mailto:mailinfo@shopiversity.shop" style="color: #ff6b00; text-decoration: none; font-weight: 700;">mailinfo@shopiversity.shop</a></p>
         </div>
       </div>
     `;
@@ -1801,11 +1801,12 @@ ${trimmed}
     const { userEmail, userName, category, subject, message, mode, ticketId } = req.body;
 
     const requesterEmail = (userEmail || "").trim();
+    const hasValidRequesterEmail = Boolean(requesterEmail && requesterEmail.toLowerCase() !== "guest@shopiversity.com" && requesterEmail.includes("@"));
     const requesterName = userName || "Student";
     const refId = ticketId || `TCK-${Math.floor(100000 + Math.random() * 900000)}`;
-    const teamEmail = "shopiversitycommerce@gmail.com";
+    const teamEmail = (process.env.SUPPORT_TEAM_EMAIL || "mailinfo@shopiversity.shop").trim();
 
-    console.log(`[SUPPORT ENGINE] Dispatching support confirmation for ticket ${refId} to ${requesterEmail}`);
+    console.log(`[SUPPORT ENGINE] Dispatching support confirmation for ticket ${refId} to ${requesterEmail || "no-reply"} and alerting ${teamEmail}`);
 
     const supportLogoUrl = `${resolveRequestOrigin(req)}/favicon-192x192.png?v=2`;
 
@@ -1841,14 +1842,14 @@ ${trimmed}
 
         <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 20px 0;" />
         <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">
-          SHOPIVERSITY Customer Care • <a href="mailto:shopiversitycommerce@gmail.com" style="color: #ff6b00;">shopiversitycommerce@gmail.com</a>
+          SHOPIVERSITY Customer Care • <a href="mailto:mailinfo@shopiversity.shop" style="color: #ff6b00;">mailinfo@shopiversity.shop</a>
         </p>
       </div>
     `;
 
     // 1. Send standardized confirmation (B-29) via unified template engine + audit log
     let studentSent = false;
-    if (requesterEmail) {
+    if (hasValidRequesterEmail) {
       const tplResult = await dispatchTemplatedEmail({
         templateId: "buyer_support_ticket_confirmation",
         recipientEmail: requesterEmail,
@@ -1857,7 +1858,8 @@ ${trimmed}
           buyer_name: requesterName,
           support_ticket_id: refId,
           ticket_category: category || "General Inquiry",
-          ticket_subject: subject || category || "Inquiry Received"
+          ticket_subject: subject || category || "Inquiry Received",
+          support_email: "mailinfo@shopiversity.shop"
         },
         idempotencyKey: `support_ticket_conf_${refId}_${requesterEmail.toLowerCase()}`,
         origin: resolveRequestOrigin(req)
@@ -1865,42 +1867,44 @@ ${trimmed}
       studentSent = tplResult.success;
     }
 
-    // 2. Alert the support team desk
+    // 2. Alert the support team desk at mailinfo@shopiversity.shop
     const websiteOrigin = resolveRequestOrigin(req);
     const supportDeskUrl = `${websiteOrigin}/?tab=support`;
     const teamHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
         <div style="margin-bottom: 16px;">
-          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Support Desk Alert" })}
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Customer Services & Support Desk" })}
         </div>
-        <h2 style="color: #0f172a; margin: 0 0 10px 0;">New Support Ticket Submitted</h2>
+        <h2 style="color: #0f172a; margin: 0 0 10px 0;">New Customer Support Ticket</h2>
         <p><strong>Ticket ID:</strong> ${refId}</p>
-        <p><strong>From:</strong> ${requesterName} (${requesterEmail})</p>
-        <p><strong>Category:</strong> ${category}</p>
-        <p><strong>Subject:</strong> ${subject}</p>
+        <p><strong>From:</strong> ${requesterName} (${requesterEmail || "No email provided"})</p>
+        <p><strong>Category:</strong> ${category || "General Inquiry"}</p>
+        <p><strong>Subject:</strong> ${subject || "Support Inquiry"}</p>
         <div style="background-color: #f1f5f9; padding: 14px; border-radius: 8px; margin: 14px 0;">
           <strong>Message:</strong><br/>
-          ${message ? message.replace(/\n/g, "<br/>") : ""}
+          ${message ? message.replace(/\n/g, "<br/>") : "No message provided"}
         </div>
         ${buildEmailCtaBlock("Open Support Desk on Website", supportDeskUrl)}
         <p style="font-size: 12px; color: #64748b;">Submitted at ${new Date().toISOString()}</p>
       </div>
     `;
 
-    await sendBrevoOrFallbackEmail({
+    const teamDispatch = await sendBrevoOrFallbackEmail({
       to: teamEmail,
-      subject: `[Support Ticket ${refId}] ${category}: ${subject || requesterName}`,
+      subject: `[Support Ticket ${refId}] ${category || "Support"}: ${subject || requesterName}`,
       htmlContent: teamHtml,
-      textContent: `New Support Ticket ${refId}\nFrom: ${requesterName} (${requesterEmail})\nCategory: ${category}\nSubject: ${subject}\n\n${message || ""}\n\nOpen Support Desk on Website: ${supportDeskUrl}`,
-      replyTo: requesterEmail ? { email: requesterEmail, name: requesterName } : undefined,
+      textContent: `New Support Ticket ${refId}\nFrom: ${requesterName} (${requesterEmail || "No email provided"})\nCategory: ${category || "General Inquiry"}\nSubject: ${subject || "Support Inquiry"}\n\n${message || ""}\n\nOpen Support Desk on Website: ${supportDeskUrl}`,
+      replyTo: hasValidRequesterEmail ? { email: requesterEmail, name: requesterName } : undefined,
       tags: ["admin-alert", "support-inbox"]
     });
 
     return res.status(200).json({
       success: true,
       ticketId: refId,
+      teamNotified: teamDispatch.success,
+      teamEmail,
       studentNotified: studentSent,
-      message: `Support ticket ${refId} logged and confirmation dispatched!`
+      message: `Support ticket ${refId} logged and dispatched to ${teamEmail}!`
     });
   });
 
@@ -1908,13 +1912,14 @@ ${trimmed}
   app.post("/api/send-feedback", async (req, res) => {
     const { userEmail, userName, feedbackType, rating, message, campus } = req.body;
     const requesterEmail = (userEmail || "").trim();
+    const hasValidRequesterEmail = Boolean(requesterEmail && requesterEmail.toLowerCase() !== "guest@shopiversity.com" && requesterEmail.includes("@"));
     const requesterName = userName || "Student";
-    const teamEmail = "shopiversitycommerce@gmail.com";
+    const teamEmail = (process.env.FEEDBACK_TEAM_EMAIL || process.env.SUPPORT_TEAM_EMAIL || "mailinfo@shopiversity.shop").trim();
     const websiteOrigin = resolveRequestOrigin(req);
     const marketUrl = `${websiteOrigin}/?tab=market`;
     const feedbackDeskUrl = `${websiteOrigin}/?tab=feedback-help`;
 
-    console.log(`[FEEDBACK ENGINE] User feedback received from ${requesterName} (${requesterEmail})`);
+    console.log(`[FEEDBACK ENGINE] User feedback received from ${requesterName} (${requesterEmail || "anonymous"}), dispatching to ${teamEmail}`);
 
     const thankYouHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
@@ -1941,47 +1946,56 @@ ${trimmed}
 
         <hr style="border: 0; border-top: 1px solid #f1f5f9; margin: 20px 0;" />
         <p style="color: #94a3b8; font-size: 11px; text-align: center; margin: 0;">
-          &copy; 2026 Shopiversity Campus Network. All rights reserved.
+          &copy; 2026 Shopiversity Campus Network &bull; <a href="mailto:mailinfo@shopiversity.shop" style="color: #ff6b00; text-decoration: none;">mailinfo@shopiversity.shop</a>
         </p>
       </div>
     `;
 
-    if (requesterEmail) {
-      await sendBrevoOrFallbackEmail({
+    let studentNotified = false;
+    if (hasValidRequesterEmail) {
+      const ackRes = await sendBrevoOrFallbackEmail({
         to: requesterEmail,
         subject: "Thank you for your feedback on Shopiversity",
         htmlContent: thankYouHtml,
         textContent: `Shopiversity\n\nHi ${requesterName},\nThank you for your feedback (${feedbackType || "General Feedback"}).\n\n${message || ""}\n\nReturn to Shopiversity Marketplace: ${marketUrl}`,
         tags: ["feedback", "user-appreciation"]
       });
+      studentNotified = ackRes.success;
     }
 
-    // Alert moderation desk
+    // Alert feedback & customer care desk at mailinfo@shopiversity.shop
     const teamNotice = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
         <div style="margin-bottom: 14px;">
           ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Platform Feedback Desk" })}
         </div>
-        <h3>New User Feedback Received</h3>
+        <h3 style="color: #0f172a; margin: 0 0 12px 0;">New User Feedback Received</h3>
         <p><strong>User:</strong> ${requesterName} (${requesterEmail || "Anonymous"})</p>
-        <p><strong>Type:</strong> ${feedbackType || "General"}</p>
+        <p><strong>Type:</strong> ${feedbackType || "General Feedback"}</p>
+        ${campus ? `<p><strong>Campus:</strong> ${campus}</p>` : ""}
         <p><strong>Rating:</strong> ${rating || "N/A"}</p>
-        <p><strong>Feedback:</strong><br/>${message}</p>
+        <div style="background-color: #f1f5f9; padding: 14px; border-radius: 8px; margin: 14px 0;">
+          <strong>Feedback:</strong><br/>${message ? message.replace(/\n/g, "<br/>") : "No comment entered"}
+        </div>
         ${buildEmailCtaBlock("Open Feedback Portal on Website", feedbackDeskUrl)}
       </div>
     `;
 
-    await sendBrevoOrFallbackEmail({
+    const teamDispatch = await sendBrevoOrFallbackEmail({
       to: teamEmail,
       subject: `[Feedback] ${feedbackType || "User Review"} from ${requesterName}`,
       htmlContent: teamNotice,
-      textContent: `User Feedback from ${requesterName} (${requesterEmail || "Anonymous"})\nType: ${feedbackType || "General"}\nRating: ${rating || "N/A"}\n\n${message || ""}\n\nOpen Feedback Portal on Website: ${feedbackDeskUrl}`,
+      textContent: `User Feedback from ${requesterName} (${requesterEmail || "Anonymous"})\nType: ${feedbackType || "General"}\nCampus: ${campus || "N/A"}\nRating: ${rating || "N/A"}\n\n${message || ""}\n\nOpen Feedback Portal on Website: ${feedbackDeskUrl}`,
+      replyTo: hasValidRequesterEmail ? { email: requesterEmail, name: requesterName } : undefined,
       tags: ["internal-feedback"]
     });
 
     return res.status(200).json({
       success: true,
-      message: "Feedback received and appreciation email dispatched!"
+      teamNotified: teamDispatch.success,
+      teamEmail,
+      studentNotified,
+      message: `Feedback received and dispatched to ${teamEmail}!`
     });
   });
 
@@ -3152,7 +3166,7 @@ ${trimmed}
 
           <div style="margin-top: 24px; margin-bottom: 12px;">
             <a href="${directLoginLink}" target="_blank" style="display: inline-block; background-color: #ff6b00; color: #ffffff; text-decoration: none; padding: 14px 28px; border-radius: 14px; font-size: 14px; font-weight: 800; letter-spacing: 0.5px;">
-              Open Admin Portal
+              Open Admin Dashboard
             </a>
           </div>
           <p style="color: #64748b; font-size: 11px; margin: 10px 0 0 0; word-break: break-all;">

@@ -57,7 +57,7 @@ export default function RefundPolicy({ onBack, onNavigateSupport }: RefundPolicy
           <div className="flex items-center gap-2 px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/60 dark:border-slate-800">
             <RotateCcw className="w-3.5 h-3.5 text-[#ff6b00]" />
             <span className="text-[11px] font-black text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-              Updated: October 2026
+              Updated: December 2026
             </span>
           </div>
         </div>
@@ -243,7 +243,7 @@ export default function RefundPolicy({ onBack, onNavigateSupport }: RefundPolicy
             <span>Crucial Buyer Protection Notice</span>
           </div>
           <p>
-            Never agree to pay sellers or delivery riders outside the SHOPIVERSITY app. External bank transfers, cash payments without in-app confirmation, and private arrangements automatically void all 72-Hour Escrow Protection and refund eligibility.
+            Never agree to pay sellers or delivery riders outside the SHOPIVERSITY app, and never reveal your 6-digit Delivery PIN before physically receiving and inspecting your item. External transfers or sharing PINs prematurely compromise 72-Hour Escrow Protection.
           </p>
         </div>
 
@@ -260,8 +260,8 @@ export default function RefundPolicy({ onBack, onNavigateSupport }: RefundPolicy
           <div className="pl-9 space-y-2 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
             <p>
               Have questions regarding an active dispute? Reach out to our Dispute Resolution Desk at{" "}
-              <a href="mailto:tommzypolaris@gmail.com" className="font-bold text-[#ff6b00] hover:underline">
-                tommzypolaris@gmail.com
+              <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] hover:underline">
+                mailinfo@shopiversity.shop
               </a>.
             </p>
           </div>

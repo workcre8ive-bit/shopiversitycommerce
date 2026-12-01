@@ -71,7 +71,7 @@ export default function TermsAndConditions({
           </button>
           <div className="flex items-center gap-2 px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700/60">
             <FileText className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">Updated: October 2026</span>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">Updated: December 2026</span>
           </div>
         </div>
       </div>
@@ -137,7 +137,7 @@ export default function TermsAndConditions({
         {/* Entity Info Box */}
         <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-800 text-xs space-y-1">
           <p><strong>Operating Entity:</strong> Shopiversity Technologies Ltd.</p>
-          <p><strong>Jurisdiction:</strong> Federal Republic of Nigeria • Inquiries: <a href="mailto:tommzypolaris@gmail.com" className="font-bold text-[#ff6b00] underline">tommzypolaris@gmail.com</a></p>
+          <p><strong>Jurisdiction:</strong> Federal Republic of Nigeria • Customer Care &amp; Legal Inquiries: <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] underline">mailinfo@shopiversity.shop</a></p>
           <p><strong>Compliance:</strong> Federal Competition and Consumer Protection Act (FCCPA 2018), Nigeria Data Protection Act (NDPA 2023).</p>
         </div>
 
@@ -148,10 +148,11 @@ export default function TermsAndConditions({
             Escrow Mechanism & Payment Before Delivery
           </h3>
           <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>1.1. When an order is paid for, funds are locked in escrow via PCI-DSS certified gateway tokens. The merchant does not receive payout until the buyer taps "Confirm Delivery" or until the 72-hour inspection window elapses.</p>
-            <p>1.2. Upon verified delivery confirmation, funds minus platform maintenance commission (5%) are disbursed to the merchant's linked Nigerian bank account.</p>
-            <p>1.3. <strong>Strict Disablement of Open Direct Messaging:</strong> Open chat messaging is restricted to protect students from social engineering, phishing, and scam links. Order handovers and pickup codes are generated systematically in the interface.</p>
-            <p>1.4. <strong>Prohibition of Off-Platform Payments:</strong> Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests will result in merchant suspension.</p>
+            <p>1.1. When an order is paid for, funds are locked in escrow via PCI-DSS certified gateway tokens. The merchant does not receive payout until delivery handover is verified and the buyer confirms delivery or the 72-hour inspection window elapses.</p>
+            <p>1.2. Upon verified delivery clearance, funds minus platform maintenance commission (5%) are disbursed to the merchant's linked Nigerian bank account.</p>
+            <p>1.3. <strong>Order-Scoped Communication &amp; Verified Handover PINs:</strong> In-app chats and dispatch contact details are strictly scoped to active transactions to prevent phishing and off-platform scams. Pickup and delivery confirmations use dual verification PINs emailed directly to the participating seller, courier, and buyer.</p>
+            <p>1.4. <strong>Prohibition of Off-Platform Payments:</strong> Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests result in account strikes and merchant suspension.</p>
+            <p>1.5. <strong>Campus Logistics, Seller Schedules &amp; Handover Verification:</strong> Sellers determine expected delivery timeframes when listing products and assign verified Campus Logistics couriers for dispatch orders. Couriers must confirm seller pickup using the Seller Handover PIN before transit and must confirm final drop-off using the buyer's 6-digit Delivery PIN. Buyers must never disclose their Delivery PIN prior to physical inspection.</p>
           </div>
         </section>
 
@@ -207,7 +208,7 @@ export default function TermsAndConditions({
           </h3>
           <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
             <p>5.1. Sellers are solely responsible for ensuring that product photographs, graphic assets, and brand names used in their listings do not infringe on any third party's copyrights or registered trademarks.</p>
-            <p>5.2. If you are a copyright or trademark owner and believe content on SHOPIVERSITY infringes your rights, please submit a notice to <a href="mailto:tommzypolaris@gmail.com" className="font-bold text-[#ff6b00] underline">tommzypolaris@gmail.com</a> with the listing URL, description of the work, and proof of rights. We investigate and remove infringing content within 24–48 hours.</p>
+            <p>5.2. If you are a copyright or trademark owner and believe content on SHOPIVERSITY infringes your rights, please submit a notice to <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] underline">mailinfo@shopiversity.shop</a> with the listing URL, description of the work, and proof of rights. We investigate and remove infringing content within 24–48 hours.</p>
           </div>
         </section>
 

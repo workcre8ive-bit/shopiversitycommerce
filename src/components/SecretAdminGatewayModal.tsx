@@ -93,7 +93,7 @@ export default function SecretAdminGatewayModal({
     setError("");
     setSuccessMessage("");
 
-    const targetAdminEmail = (email || initialEmail || "tommzypolaris@gmail.com").trim().toLowerCase();
+    const targetAdminEmail = (email || initialEmail || "fashinaayomide2005@gmail.com").trim().toLowerCase();
     try {
       const res = await fetch("/api/admin/renew-login-session", {
         method: "POST",
@@ -156,7 +156,7 @@ export default function SecretAdminGatewayModal({
               </div>
             </div>
             <p className="text-xs text-slate-300">
-              Authorized portal for <strong className="text-amber-300 font-mono">{(email || initialEmail || "tommzypolaris@gmail.com").trim()}</strong>.
+              Authorized portal for <strong className="text-amber-300 font-mono">{(email || initialEmail || "fashinaayomide2005@gmail.com").trim()}</strong>.
             </p>
           </div>
 
@@ -253,7 +253,7 @@ export default function SecretAdminGatewayModal({
                 )}
               </button>
               <p className="text-[11px] text-center text-slate-400">
-                Target: <strong className="text-slate-600 dark:text-slate-300 font-mono">{(email || initialEmail || "tommzypolaris@gmail.com").trim()}</strong>
+                Target: <strong className="text-slate-600 dark:text-slate-300 font-mono">{(email || initialEmail || "fashinaayomide2005@gmail.com").trim()}</strong>
               </p>
             </div>
           </div>

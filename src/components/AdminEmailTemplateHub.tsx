@@ -119,7 +119,7 @@ export default function AdminEmailTemplateHub({
   }, [filteredTemplates, selectedId]);
 
   const renderedPreview = useMemo(() => {
-    const rawOrigin = typeof window !== "undefined" ? window.location.origin : "https://shopiversity.app";
+    const rawOrigin = typeof window !== "undefined" ? window.location.origin : "https://shopiversity.shop";
     const origin = resolvePublicWebsiteOrigin(rawOrigin);
     const sampleVars = getSampleEmailVariables(selectedTemplate.id, origin);
     return renderShopiversityEmail(selectedTemplate, sampleVars, origin);

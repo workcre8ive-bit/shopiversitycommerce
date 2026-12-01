@@ -11,7 +11,6 @@ import {
   Bell,
   Search,
   User,
-  ShieldAlert,
   History,
   Trash2,
   FileText,
@@ -35,7 +34,6 @@ import { UserProfile } from "../types";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
 import Logo from "./Logo";
-import { isAdminEmailAddress } from "../constants/admins";
 
 interface SidebarProps {
   isOpen: boolean;
@@ -50,13 +48,6 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role, activeRole, onToggleRole, user, onSelectAllCategories }: SidebarProps) {
-  const isSuperAdminEmail = isAdminEmailAddress(user?.email);
-
-  // Always show Admin Operations in sidebar for authorized admins across all views
-  const adminItem = (user?.role === "admin" || isSuperAdminEmail)
-    ? [{ id: "admin", label: "Admin Operations", icon: ShieldAlert }]
-    : [];
-
   const navItems = !user ? [
     { id: "market", label: "Marketplace", icon: Store },
     { id: "one-dollar", label: "One Dollar ($1)", icon: DollarSign },
@@ -65,14 +56,12 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
     { id: "search", label: "Search", icon: Search },
     { id: "logistics", label: "Campus Logistics", icon: Truck },
   ] : (user?.state === "Logistics Partner" || user?.role === "logistics") ? [
-    ...adminItem,
     { id: "logistics", label: "Campus Logistics Hub", icon: Truck },
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "support", label: "Customer Support", icon: HeartHandshake },
     { id: "feedback-help", label: "Feedback & Help", icon: MessageSquare },
     { id: "settings", label: "Settings", icon: Settings },
   ] : (activeRole === "buyer") ? [
-    ...adminItem,
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "market", label: "Marketplace", icon: Store },
     { id: "one-dollar", label: "One Dollar ($1)", icon: DollarSign },
@@ -87,7 +76,6 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "settings", label: "Settings", icon: Settings },
   ] : activeRole === "seller" ? [
-    ...adminItem,
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "one-dollar", label: "One Dollar ($1)", icon: DollarSign },
     { id: "seller-one-dollar", label: "Manage One Dollar", icon: DollarSign },
@@ -104,7 +92,6 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
     { id: "notifications", label: "Notifications", icon: Bell },
     { id: "settings", label: "Settings", icon: Settings },
   ] : [
-    ...adminItem,
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "market", label: "Marketplace", icon: Store },
     { id: "cart", label: "My Cart", icon: ShoppingCart },
@@ -250,7 +237,7 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
                <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-widest">Your Experience</h3>
             </div>
             <div className="space-y-1">
-              {navItems.filter(item => ["auth", "signup", "settings", "orders", "wishlist", "notifications", "messages", "history", "support", "feedback-help", "admin", "payouts"].includes(item.id)).map((item, idx) => (
+              {navItems.filter(item => ["auth", "signup", "settings", "orders", "wishlist", "notifications", "messages", "history", "support", "feedback-help", "payouts"].includes(item.id)).map((item, idx) => (
                 <button
                    key={`nav-exp-${item.id}-${idx}`}
                    onClick={() => {

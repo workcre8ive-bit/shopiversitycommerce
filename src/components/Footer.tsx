@@ -45,6 +45,12 @@ export default function Footer({ setActiveTab, activeTab, onOpenCookieSettings, 
                 <MapPin className="w-3.5 h-3.5 text-[#ff6b00] shrink-0 mt-0.5" />
                 <span>Shopiversity Technologies Ltd. • Serving Universities Nationwide, Nigeria</span>
               </div>
+              <div className="text-xs">
+                <span>Customer Care &amp; Feedback: </span>
+                <a href="mailto:mailinfo@shopiversity.shop" className="text-[#ff6b00] font-bold hover:underline">
+                  mailinfo@shopiversity.shop
+                </a>
+              </div>
             </div>
 
             <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 rounded-full text-[10px] font-black uppercase tracking-wider">
@@ -98,7 +104,21 @@ export default function Footer({ setActiveTab, activeTab, onOpenCookieSettings, 
                     activeTab === "support" ? "text-[#ff6b00]" : "text-slate-400"
                   }`}
                 >
-                  Help & Dispute Support Desk
+                  Help, FAQs &amp; Dispute Support
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("feedback-help");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className={`hover:text-[#ff6b00] transition-colors bg-transparent border-none p-0 cursor-pointer text-left py-1 block ${
+                    activeTab === "feedback-help" ? "text-[#ff6b00]" : "text-slate-400"
+                  }`}
+                >
+                  Feedback &amp; Suggestions
                 </button>
               </li>
             </ul>

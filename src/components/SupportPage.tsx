@@ -42,7 +42,7 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
   const [error, setError] = React.useState<string | null>(null);
   const [expandedFaq, setExpandedFaq] = React.useState<number | null>(null);
 
-  const supportEmail = "tommzypolaris@gmail.com";
+  const supportEmail = "mailinfo@shopiversity.shop";
 
   React.useEffect(() => {
     if (user?.displayName) {
@@ -55,20 +55,19 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
     setIsSubmitting(true);
     setError(null);
 
-    const formattedMsg = `Subject: ${subject}\n\nMessage:\n${message}\n\nSender: ${senderName || "Guest user"} (${user?.email || "No email provided"})`;
-
     try {
       // 1. Write to database
       const currentUid = auth.currentUser?.uid || user?.uid || "guest";
-      const currentEmail = auth.currentUser?.email || user?.email || "guest@shopiversity.com";
-      
+      const currentEmail = (auth.currentUser?.email || user?.email || "").trim();
+
       const ticketData = {
         userId: currentUid,
-        userEmail: currentEmail,
+        userEmail: currentEmail || "guest@shopiversity.com",
         userName: senderName || user?.displayName || "Guest user",
         category: selectedCategory || (mode === "support" ? "Support Inquiry" : "Feedback"),
         mode,
         medium: "email",
+        recipientInbox: supportEmail,
         subject: subject || selectedCategory || "General Inquiry",
         message,
         status: "open",
@@ -76,10 +75,10 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
       };
       const docRef = await addDoc(collection(db, "supportTickets"), ticketData);
 
-      // 2. Dispatch live confirmation email via Brevo backend
+      // 2. Dispatch live email to mailinfo@shopiversity.shop & customer confirmation via Brevo backend
       try {
         if (mode === "support") {
-          await fetch("/api/send-support-ticket", {
+          const res = await fetch("/api/send-support-ticket", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -92,8 +91,11 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
               ticketId: `TCK-${docRef.id.slice(-6).toUpperCase()}`
             })
           });
+          if (!res.ok) {
+            console.warn("Support email dispatch returned non-OK status:", res.status);
+          }
         } else {
-          await fetch("/api/send-feedback", {
+          const res = await fetch("/api/send-feedback", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -104,6 +106,9 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
               campus: user?.campus || "Campus"
             })
           });
+          if (!res.ok) {
+            console.warn("Feedback email dispatch returned non-OK status:", res.status);
+          }
         }
       } catch (emailErr) {
         console.warn("Backend Brevo dispatch notice:", emailErr);
@@ -124,40 +129,48 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
 
   const faqs = [
     {
-      q: "How does SHOPIVERSITY Escrow protect me?",
-      a: "When you purchase an item, your funds are safely held in escrow. They are only released to the vendor after you confirm delivery or after 72 hours pass without any disputes."
+      q: "How does SHOPIVERSITY 72-Hour Escrow protect buyers and sellers?",
+      a: "When you pay via Paystack on SHOPIVERSITY, your money is held safely in escrow. Funds are only released to the seller after delivery/pickup PIN verification is completed and either the buyer confirms satisfaction or the 72-hour inspection window expires without an open dispute."
     },
     {
-      q: "What should I do if my order is not delivered?",
-      a: "Go to the Orders tab and tap 'Raise Dispute'. This freezes the escrow funds immediately and alerts the moderator team to mediate."
+      q: "How do Campus Logistics deliveries and Handover PINs work?",
+      a: "Sellers configure their expected delivery timeframe when listing a product and assign a verified Campus Logistics partner (or update the courier before pickup). When the courier arrives to pick up the package, they verify the Seller Handover PIN emailed to both seller and courier. Upon arrival at the buyer's drop-off point, the courier enters the buyer's 6-digit Delivery PIN (also emailed to both buyer and courier) to advance order tracking to Delivered."
     },
     {
-      q: "Can I pay vendors outside the app?",
-      a: "No! Payments made offline/outside the app are strictly not protected and violate our security guidelines. Always use the secure app payment portal to ensure escrow protection."
+      q: "Should I share my 6-digit Delivery PIN before receiving my item?",
+      a: "Never! Your 6-digit Delivery PIN is proof that the courier has physically handed the package to you. Only provide the PIN after inspecting the parcel in person, and never share it over chat or phone before delivery."
     },
     {
-      q: "How do I verify my Student ID?",
-      a: "Go to Settings, scroll down to the Student Verification section, fill in your details, and submit pictures of your ID for rapid validation."
+      q: "What should I do if my order is delayed, damaged, or not delivered?",
+      a: "Open your Orders tab and tap 'Raise Dispute / Request Refund' within the 72-hour protection window. This immediately freezes escrow payout while our compliance desk reviews order tracking logs, PIN timestamps, and uploaded photos."
     },
     {
-      q: "How do I withdraw my earnings as a seller?",
-      a: "Sellers can link their bank account securely under the 'Earnings & Payouts' tab (or section in Dashboard) and request payouts. All withdrawals are processed within 24 to 48 hours after validation."
+      q: "Can I pay sellers or couriers outside the SHOPIVERSITY app?",
+      a: "No. Off-platform transfers, private cash payments, or bypassing checkout automatically void all 72-Hour Escrow Protection and refund rights, and can trigger account strikes or permanent suspension."
     },
     {
-      q: "What is the strike system and how does it work?",
-      a: "To maintain campus trust, any user who violates listing policies, receives authenticated scam complaints, or attempts off-platform trades will receive strikes. Accumulating 3 strikes results in a permanent system suspension."
+      q: "How do sellers choose delivery timing or change a hired courier?",
+      a: "The delivery timeframe displayed on orders comes directly from the schedule set by the seller on the product listing. While awaiting courier pickup, sellers can monitor their dispatch status or switch to another available campus courier right from their Sales Orders view."
     },
     {
-      q: "Can I sell digital services or only physical goods?",
-      a: "You can sell both! The SHOPIVERSITY marketplace has categories for customized physical materials, student tech/academic services, custom event tickets, and lifestyle needs."
+      q: "How do I verify my Student ID and unlock seller features?",
+      a: "Go to Profile Settings, open the Verification section, enter your campus and academic details, and upload a valid Student ID photo alongside a quick selfie check so buyers can trust your storefront."
     },
     {
-      q: "Are community events and ticket purchases secure?",
-      a: "Yes! All digital and physical tickets purchased directly through the Live Events page and Event Planner section are processed via our secure escrow system, protecting students from gate ticket fraud."
+      q: "How do I withdraw my seller earnings?",
+      a: "Link your Nigerian NUBAN bank account inside 'Earnings & Payouts'. Once an order completes delivery and clears the escrow protection window (minus the 5% platform fee), payouts can be withdrawn directly to your bank account within 24 to 48 hours."
     },
     {
-      q: "Who mediates in case of disputes between buyer and seller?",
-      a: "The SHOPIVERSITY moderator team acts as an unbiased mediator. We review transaction histories, chat records, and any uploaded pictures or delivery confirmations to issue fair refunds or release frozen escrow funds of verified events and trades."
+      q: "What is the One Dollar ($1) section on SHOPIVERSITY?",
+      a: "The One Dollar ($1) marketplace highlights verified campus deals and affordable essentials priced around the $1 / equivalent naira tier, protected by the same Paystack checkout, courier tracking, and 72-hour escrow safeguards."
+    },
+    {
+      q: "What is the 3-strike policy and how does moderation work?",
+      a: "Any user who lists prohibited items, fails verified fulfillment obligations, commits scam attempts, or pushes off-platform payments receives an official strike. Accumulating 3 strikes results in permanent account suspension."
+    },
+    {
+      q: "How do I contact Customer Support or send Feedback directly?",
+      a: "Submit any issue or suggestion using the Customer Support or Feedback & Help forms on this page, or email mailinfo@shopiversity.shop directly. All platform support tickets and feedback submissions are routed straight to mailinfo@shopiversity.shop, with typical replies within 2 hours during 8:00 AM – 10:00 PM."
     }
   ];
 
@@ -180,7 +193,10 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
           <div className="space-y-2">
             <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Authentication Required</h2>
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              You must be signed in to access customer support, report an issue, or suggest app advancements. Please sign in or create an account to proceed.
+              Sign in to submit tracked tickets or feedback directly through the app, or reach our desk anytime at{" "}
+              <a href={`mailto:${supportEmail}`} className="font-bold text-[#ff6b00] underline">
+                {supportEmail}
+              </a>.
             </p>
           </div>
           <div className="flex justify-center">
@@ -233,10 +249,18 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
           
           <p className="text-purple-100 font-medium text-sm sm:text-base max-w-xl">
             {mode === "support" 
-              ? "For any customer or vendor problem about the app, transaction safety, payment errors, listings, or other inquiries."
+              ? "For any customer, vendor, or delivery inquiry regarding escrow safety, payment issues, courier verification, or listings."
               : "Tell us how we can introduce new features, improve the User Experience, or make SHOPIVERSITY more convenient for everyone."
             }
           </p>
+
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-black/20 rounded-xl text-xs font-bold text-white/95">
+            <Mail className="w-3.5 h-3.5 shrink-0" />
+            <span>Direct Desk Inbox:</span>
+            <a href={`mailto:${supportEmail}`} className="underline font-black text-amber-200 hover:text-white">
+              {supportEmail}
+            </a>
+          </div>
         </div>
         <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full -mr-16 -mt-16 blur-2xl opacity-40 pointer-events-none" />
       </div>
@@ -252,16 +276,20 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
               <Send className="w-10 h-10" />
             </div>
             <div className="space-y-2">
-              <h3 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Requirement Dispatched!</h3>
-              <p className="text-sm font-medium text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                Your request details have been opened in your Email Client. Thank you!
+              <h3 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                {mode === "support" ? "Support Request Sent!" : "Feedback Sent!"}
+              </h3>
+              <p className="text-sm font-medium text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Your {mode === "support" ? "customer support inquiry" : "feedback"} has been dispatched to{" "}
+                <strong className="text-slate-800 dark:text-slate-200">{supportEmail}</strong>
+                {user?.email ? ` and a confirmation copy was sent to ${user.email}.` : "."}
               </p>
             </div>
             <button 
               onClick={() => setSubmitted(false)}
               className="px-8 py-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-black uppercase tracking-widest transition-all"
             >
-              Submit Another Inquiry
+              Submit Another {mode === "support" ? "Inquiry" : "Feedback"}
             </button>
           </motion.div>
         ) : (
@@ -305,6 +333,7 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
                 {mode === "support" ? (
                   <>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Order & Delivery Issue">Order & Delivery Issue</option>
+                    <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Courier & Handover PIN Assistance">Courier & Handover PIN Assistance</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Escrow Dispute or Refund">Escrow Dispute or Refund</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Payment Receipt / Failure Notice">Payment Receipt / Failure Notice</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Vendor Listing Issue">Vendor Listing Issue</option>
@@ -316,8 +345,8 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
                   <>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Feature Suggestion / Enhancement Request">Feature Suggestion / Enhancement Request</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="UI/UX Design & Theme Customization">UI/UX Design & Theme Customization</option>
+                    <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Logistics & Delivery Experience">Logistics & Delivery Experience</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Payout & Balances Simplification">Payout & Balances Simplification</option>
-                    <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Community Events feedback">Community Events Feedback</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="Security or Privacy suggestion">Security or Privacy Suggestion</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="General Praise / Review">General Praise / Review</option>
                     <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="others">Others (Specify below)</option>
@@ -355,7 +384,7 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 rows={5}
-                placeholder={mode === "support" ? "What app issue or problem did you experience? Provide as much detail as possible..." : "What is your amazing suggestion to make SHOPIVERSITY better? Be descriptive!"}
+                placeholder={mode === "support" ? "What app issue or problem did you experience? Include your order ID if applicable..." : "What is your suggestion to make SHOPIVERSITY better? Be descriptive!"}
                 className="w-full px-5 py-3.5 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-850 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:border-purple-500 transition-all font-bold text-sm text-slate-900 dark:text-white resize-none"
               />
             </div>
@@ -368,12 +397,12 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Processing...
+                  Sending to {supportEmail}...
                 </>
               ) : (
                 <>
-                  <Mail className="w-4 h-4" />
-                  Open in Mail Client
+                  <Send className="w-4 h-4" />
+                  {mode === "support" ? "Send to Customer Support" : "Send Feedback"}
                 </>
               )}
             </button>
@@ -385,8 +414,8 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
       {mode === "support" && (
         <div className="space-y-6">
           <div className="text-center">
-            <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight italic">Frequently Answered Clear Questions</h2>
-            <p className="text-sm text-slate-400 font-medium">Find answers to urgent campus questions instantly.</p>
+            <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight italic">Frequently Asked Questions</h2>
+            <p className="text-sm text-slate-400 font-medium">Find clear answers on Escrow, Campus Logistics, PIN Verification, and Payouts.</p>
           </div>
           
           <div className="space-y-3">
@@ -402,7 +431,7 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
                     className="w-full flex items-center justify-between p-5 text-left font-bold text-slate-800 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-850 transition-colors"
                   >
                     <span>{f.q}</span>
-                    {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    {isOpen ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}
                   </button>
                   <AnimatePresence>
                     {isOpen && (

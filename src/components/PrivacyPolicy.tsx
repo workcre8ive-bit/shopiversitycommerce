@@ -68,7 +68,7 @@ export default function PrivacyPolicy({ onBack, onNavigateTerms, onNavigateCooki
           <div className="flex items-center gap-2 px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/60 dark:border-slate-800">
             <FileText className="w-3.5 h-3.5 text-slate-400" />
             <span className="text-[11px] font-black text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-              Updated: October 2026
+              Updated: December 2026
             </span>
           </div>
         </div>
@@ -116,7 +116,7 @@ export default function PrivacyPolicy({ onBack, onNavigateTerms, onNavigateCooki
           </div>
           <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Zero Third-Party Ad Pixels</h3>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            We do not embed third-party surveillance ad networks (such as Meta pixel or data brokers). Direct messaging is systematically gated to protect against scamming.
+            We do not embed third-party surveillance ad networks (such as Meta pixel or data brokers). Phone numbers and drop-off addresses remain protected and are revealed strictly for active order fulfillment.
           </p>
         </div>
       </div>
@@ -146,7 +146,10 @@ export default function PrivacyPolicy({ onBack, onNavigateTerms, onNavigateCooki
                 <strong>Student Identity Verification:</strong> Student ID card, matriculation number, or national identification (NIN/BVN verification via regulated APIs) submitted exclusively to unlock seller status and prevent marketplace impersonation.
               </li>
               <li>
-                <strong>Escrow Transaction Logs:</strong> Item details, transaction reference numbers, 6-digit delivery confirmation PINs, timestamped order receipts, and courier handover records.
+                <strong>Escrow Transaction &amp; Logistics Logs:</strong> Item details, transaction reference numbers, Seller Handover PIN &amp; 6-digit Buyer Delivery PIN verification timestamps, campus pickup/drop-off addresses, and courier dispatch contact numbers shared strictly to complete active deliveries.
+              </li>
+              <li>
+                <strong>Customer Support &amp; Feedback Submissions:</strong> Support tickets and platform improvement feedback sent through our portal or to <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] hover:underline">mailinfo@shopiversity.shop</a> are retained solely to resolve issues and improve service quality.
               </li>
               <li>
                 <strong>Settlement Banking Details:</strong> 10-digit NUBAN account number and Nigerian bank code, utilized strictly to disburse approved seller balances via Paystack subaccounts.
@@ -257,9 +260,9 @@ export default function PrivacyPolicy({ onBack, onNavigateTerms, onNavigateCooki
             <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
               <p><strong>Entity:</strong> Shopiversity Technologies Ltd.</p>
               <p><strong>Campus Operations Hub:</strong> Serving Federal, State & Private University Campuses Nationwide, Nigeria</p>
-              <p><strong>Official Inquiries & DPO Email:</strong>{" "}
-                <a href="mailto:tommzypolaris@gmail.com" className="font-bold text-[#ff6b00] hover:underline">
-                  tommzypolaris@gmail.com
+              <p><strong>Official Inquiries &amp; DPO Email:</strong>{" "}
+                <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] hover:underline">
+                  mailinfo@shopiversity.shop
                 </a>
               </p>
               <p><strong>Response Timeframe:</strong> Privacy inquiries and data subject requests are responded to within 48 business hours.</p>

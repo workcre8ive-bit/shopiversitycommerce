@@ -97,7 +97,7 @@ export function buildDefaultEmailVariables(
       : origin
   );
   const supportEmail = String(
-    overrides.support_email || "shopiversitycommerce@gmail.com"
+    overrides.support_email || "mailinfo@shopiversity.shop"
   ).trim();
   const recipientEmail = String(overrides.recipient_email || "").trim();
   const recipientCategory = String(overrides.recipient_category || "").trim();
@@ -113,8 +113,8 @@ export function buildDefaultEmailVariables(
     unsubscribe_url: recipientEmail
       ? `${appOrigin}/api/emails/unsubscribe?email=${encodeURIComponent(recipientEmail)}`
       : `${appOrigin}/?tab=profile&section=email-preferences`,
-    terms_url: `${appOrigin}/?tab=support`,
-    privacy_url: `${appOrigin}/?tab=support`,
+    terms_url: `${appOrigin}/?tab=terms`,
+    privacy_url: `${appOrigin}/?tab=privacy`,
     year: String(new Date().getFullYear()),
     campus_name: "University Main Campus"
   };
