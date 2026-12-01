@@ -3078,9 +3078,17 @@ ${trimmed}
   // Memory store for active valid dynamic admin passkeys
   const activeAdminPasskeys = new Map<string, { passkey: string; token: string; email: string; createdAt: string }>();
 
+  const SOLE_EXECUTIVE_ADMIN_EMAIL = "fashinaayomide2005@gmail.com";
+
   // Verify Admin Dynamic Passkey Endpoint
   app.post("/api/admin/verify-passkey", (req, res) => {
-    const { passkey } = req.body;
+    const { passkey, email } = req.body;
+    if (email && String(email).trim().toLowerCase() !== SOLE_EXECUTIVE_ADMIN_EMAIL) {
+      return res.status(403).json({
+        valid: false,
+        message: `Access denied: Only ${SOLE_EXECUTIVE_ADMIN_EMAIL} is authorized to access the Admin Dashboard.`
+      });
+    }
     if (!passkey) {
       return res.status(400).json({ valid: false, message: "Passkey is required" });
     }
@@ -3102,7 +3110,7 @@ ${trimmed}
     if (matched || isMasterKey) {
       return res.status(200).json({
         valid: true,
-        adminEmail: details?.email || "fashinaayomide2005@gmail.com",
+        adminEmail: SOLE_EXECUTIVE_ADMIN_EMAIL,
         sessionToken: details?.token || "ADM-TOKEN-AUTHORIZED",
         verifiedAt: new Date().toISOString()
       });
@@ -3113,10 +3121,10 @@ ${trimmed}
 
   // Admin Login Session Renewal & Credentials Email Dispatch
   app.post("/api/admin/renew-login-session", async (req, res) => {
-    const { adminEmail, sessionCode, accessKey, username, role, targetNotificationEmail, origin: clientOrigin, triggerReason } = req.body;
-    const primaryTargetEmail = "fashinaayomide2005@gmail.com";
-    const requestedEmail = targetNotificationEmail || adminEmail || primaryTargetEmail;
-    const recipients = Array.from(new Set([primaryTargetEmail, requestedEmail?.trim()].filter(Boolean)));
+    const { sessionCode, accessKey, username, origin: clientOrigin, triggerReason } = req.body;
+    const primaryTargetEmail = SOLE_EXECUTIVE_ADMIN_EMAIL;
+    const requestedEmail = primaryTargetEmail;
+    const recipients = [primaryTargetEmail];
 
     const renewalTimestamp = new Date().toISOString();
     const tokenDisplay = sessionCode || Math.random().toString(36).substring(2, 10).toUpperCase();
@@ -3855,12 +3863,7 @@ Return ONLY a JSON object:
   ]);
 
   const ADMIN_ALLOWLIST_EMAILS = new Set([
-    "fashinaayomide2005@gmail.com",
-    "fashinaayomide@2005@gmail.com",
-    "fashinaayomide12005@gmail.com",
-    "shopiversitycommerce@gmail.com",
-    "tommzypolaris@gmail.com",
-    "fashopcommerce@gmail.com"
+    "fashinaayomide2005@gmail.com"
   ]);
 
   function detectEscrowPayKeyEnv(key: string): EscrowPayEnvironment | "unknown" {
@@ -4382,21 +4385,8 @@ Return ONLY a JSON object:
   }
 
   async function isVerifiedAdminCaller(caller: { uid: string | null; email: string | null }): Promise<boolean> {
-    if (!caller.uid) return false;
-    if (caller.email && ADMIN_ALLOWLIST_EMAILS.has(caller.email.toLowerCase())) {
-      return true;
-    }
-    if (firebaseAdminDb && isAdminDbAuthorized) {
-      try {
-        const userSnap = await firebaseAdminDb.collection("users").doc(caller.uid).get();
-        if (userSnap.exists && userSnap.data()?.role === "admin") {
-          return true;
-        }
-      } catch {
-        // Fallback to email allowlist only
-      }
-    }
-    return false;
+    if (!caller.uid || !caller.email) return false;
+    return ADMIN_ALLOWLIST_EMAILS.has(caller.email.trim().toLowerCase());
   }
 
   async function ensureEscrowPayParty(params: {

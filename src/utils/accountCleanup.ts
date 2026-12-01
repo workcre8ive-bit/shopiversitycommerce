@@ -79,15 +79,34 @@ export async function verifyFirebaseAuthUserExists(user: FirebaseUser | null | u
     const errMsg = String(errData?.error?.message || "").toUpperCase();
     if (
       errMsg.includes("USER_NOT_FOUND") ||
-      errMsg.includes("USER_DISABLED") ||
-      errMsg.includes("INVALID_ID_TOKEN")
+      errMsg.includes("USER_DISABLED")
     ) {
       return false;
     }
 
-    if (errMsg.includes("TOKEN_EXPIRED")) {
+    if (errMsg.includes("TOKEN_EXPIRED") || errMsg.includes("INVALID_ID_TOKEN")) {
       try {
-        await user.getIdToken(true);
+        const refreshedToken = await user.getIdToken(true);
+        if (errMsg.includes("INVALID_ID_TOKEN") && refreshedToken) {
+          const retryRes = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idToken: refreshedToken })
+          });
+          if (retryRes.ok) {
+            const retryData = await retryRes.json().catch(() => null);
+            if (retryData && Array.isArray(retryData.users)) {
+              if (retryData.users.length === 0) return false;
+              const found = retryData.users.find((u: any) => u?.localId === user.uid);
+              return Boolean(found && !found.disabled);
+            }
+          }
+          const retryErr = await retryRes.json().catch(() => null);
+          const retryMsg = String(retryErr?.error?.message || "").toUpperCase();
+          if (retryMsg.includes("USER_NOT_FOUND") || retryMsg.includes("USER_DISABLED")) {
+            return false;
+          }
+        }
         return true;
       } catch (refreshErr: any) {
         const code = String(refreshErr?.code || "");
@@ -606,12 +625,29 @@ export async function cascadeDeleteUserAccount(
  */
 export function hasValidSellerStorefront(seller?: UserProfile | null): boolean {
   if (!seller || seller.isDeleted) return false;
-  if (seller.state === "Logistics Partner") return false;
-  if (seller.role !== "seller" && seller.role !== "both" && seller.role !== "admin") return false;
+  if (seller.state === "Logistics Partner" || seller.role === ("logistics" as any)) return false;
+
+  const isVendorRole =
+    seller.role === "seller" ||
+    seller.role === "both" ||
+    seller.activeRole === "seller";
 
   const bizName = (seller.businessName || "").trim();
   const settingsBizName = (seller.storefrontSettings?.businessName || "").trim();
-  return Boolean(bizName || settingsBizName || seller.storefrontSettings);
+  const hasExplicitStorefront = Boolean(bizName || settingsBizName || seller.storefrontSettings);
+
+  if (seller.role === "admin" && !isVendorRole && !hasExplicitStorefront) {
+    return false;
+  }
+  if (!isVendorRole && !hasExplicitStorefront) {
+    return false;
+  }
+
+  return Boolean(
+    hasExplicitStorefront ||
+    (seller.displayName || "").trim() ||
+    (seller.username || "").trim()
+  );
 }
 
 /**

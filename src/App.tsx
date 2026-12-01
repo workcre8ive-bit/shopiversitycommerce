@@ -17,7 +17,8 @@ import {
   limit
 } from "firebase/firestore";
 import { Product, UserProfile, CartItem, Notification, OneDollarListing } from "./types";
-import { ADMIN_EMAILS, isAdminEmailAddress } from "./constants/admins";
+import { PRIMARY_ADMIN_EMAIL, ADMIN_EMAILS, isAdminEmailAddress } from "./constants/admins";
+import { POPULAR_SCHOOL_PICKUP_LOCATIONS } from "./constants/locations";
 import { resolvePublicWebsiteOrigin } from "../shared/emailTemplates";
 import { useOneDollarRate, getCachedOneDollarListings, setCachedOneDollarListings, clampOneDollarUsd, computeOneDollarNgn, formatUsd } from "./lib/oneDollarRate";
 import {
@@ -437,6 +438,7 @@ export default function App() {
   const [filterVendor, setFilterVendor] = React.useState("All");
   const [filterCondition, setFilterCondition] = React.useState("All");
   const [filterPriceRange, setFilterPriceRange] = React.useState("All");
+  const [filterSchool, setFilterSchool] = React.useState("All");
   const [cart, setCart] = React.useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem("shopiversity_cart");
@@ -641,7 +643,7 @@ export default function App() {
     return () => {
       if (filterTimerRef.current) clearTimeout(filterTimerRef.current);
     };
-  }, [searchQuery, filterCategory, filterVendor, filterCondition, filterPriceRange, viewingSellerId]);
+  }, [searchQuery, filterCategory, filterVendor, filterCondition, filterPriceRange, filterSchool, viewingSellerId]);
 
   const mainContentRef = React.useRef<HTMLElement | null>(null);
 
@@ -699,7 +701,7 @@ export default function App() {
     }
     return "buyer";
   });
-  const [authMode, setAuthMode] = React.useState<"login" | "signup">("signup");
+  const [authMode, setAuthMode] = React.useState<"login" | "signup">("login");
   const [authRole, setAuthRole] = React.useState<"buyer" | "seller">("buyer");
   const [chatWithUserId, setChatWithUserId] = React.useState<string | null>(null);
   const [isCartOpen, setIsCartOpen] = React.useState(false);
@@ -707,8 +709,13 @@ export default function App() {
   const [isCookieSettingsOpen, setIsCookieSettingsOpen] = React.useState(false);
   const [isSecretAdminModalOpen, setIsSecretAdminModalOpen] = React.useState(false);
   const [isAdminSessionUnlocked, setIsAdminSessionUnlocked] = React.useState(false);
+  const [isAdminLoginFlow, setIsAdminLoginFlow] = React.useState(false);
   const [secretAdminPasskey, setSecretAdminPasskey] = React.useState("");
   const requestedAdminTabRef = React.useRef(false);
+  const isAdminLoginFlowRef = React.useRef(false);
+  React.useEffect(() => {
+    isAdminLoginFlowRef.current = isAdminLoginFlow;
+  }, [isAdminLoginFlow]);
   const [notificationView, setNotificationView] = React.useState<"unread" | "read">("unread");
   const [connectionError, setConnectionError] = React.useState<string | null>(null);
   const [needsProfile, setNeedsProfile] = React.useState(false);
@@ -758,6 +765,13 @@ export default function App() {
         setIsVerifyingNewSignup(true);
         return;
       }
+      if ((requestedAdminTabRef.current || isAdminLoginFlow) && isAdminEmailAddress(currentUser.email || auth.currentUser?.email)) {
+        requestedAdminTabRef.current = false;
+        setIsAdminLoginFlow(false);
+        setIsAdminSessionUnlocked(true);
+        setActiveTab("admin");
+        return;
+      }
       const isSeller = currentUser.role === "seller" || 
                        currentUser.activeRole === "seller" || 
                        sessionStorage.getItem("shopiversity_chosen_role") === "seller";
@@ -769,7 +783,7 @@ export default function App() {
         setActiveTab("market");
       }
     }
-  }, [currentUser, activeTab, isVerifyingNewSignup, setActiveTab]);
+  }, [currentUser, activeTab, isVerifyingNewSignup, isAdminLoginFlow, setActiveTab]);
 
   const handleGoBack = React.useCallback(() => {
     if (viewingProduct) {
@@ -1092,6 +1106,18 @@ export default function App() {
 
     let unsubscribeProfile: (() => void) | null = null;
     let unsubscribeNotifs: (() => void) | null = null;
+    let authChangeSeq = 0;
+
+    const cleanupUserListeners = () => {
+      if (unsubscribeProfile) {
+        unsubscribeProfile();
+        unsubscribeProfile = null;
+      }
+      if (unsubscribeNotifs) {
+        unsubscribeNotifs();
+        unsubscribeNotifs = null;
+      }
+    };
 
     const checkAndCascadeIfAuthDeleted = async (user: any): Promise<boolean> => {
       if (!user || !user.uid) return false;
@@ -1122,12 +1148,14 @@ export default function App() {
     };
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      const currentSeq = ++authChangeSeq;
+      cleanupUserListeners();
       if (user) {
         if (!currentUserRef.current && !needsProfileRef.current && isInitialSplashActiveRef.current) {
           setAuthLoading(true);
         }
         const wasDeletedInAuth = await checkAndCascadeIfAuthDeleted(user);
-        if (wasDeletedInAuth) {
+        if (wasDeletedInAuth || currentSeq !== authChangeSeq) {
           return;
         }
         unsubscribeProfile = onSnapshot(doc(db, "users", user.uid), async (docSnap) => {
@@ -1150,8 +1178,12 @@ export default function App() {
               setPendingProfileSync(user.uid, false);
             }
             
-            // ADMIN CHECK: Only grant admin privileges AFTER email verification succeeds, and never override a Seller account's role
-            const cleanProfileEmail = (profile.email || "").trim().toLowerCase();
+            // ADMIN CHECK: Only grant admin privileges to the sole executive admin email
+            const cleanProfileEmail = (profile.email || user.email || "").trim().toLowerCase();
+            if (isAdminEmailAddress(cleanProfileEmail) && profile.isSuspended) {
+              profile = { ...profile, isSuspended: false, suspendedUntil: undefined } as UserProfile;
+              updateDoc(doc(db, "users", profile.uid), { isSuspended: false, suspendedUntil: null }).catch(() => {});
+            }
             if (
               cleanProfileEmail &&
               ADMIN_EMAILS.includes(cleanProfileEmail) &&
@@ -1208,7 +1240,7 @@ export default function App() {
             setCachedUserProfile(profile);
 
             // If the user has not completed verification, do NOT log them in yet — keep them pinned on the verification screen!
-            if (profile.isVerified === false || (!profile.isVerified && profile.role !== "admin")) {
+            if (profile.isVerified === false || (!profile.isVerified && !isAdminEmailAddress(cleanProfileEmail))) {
               setCurrentUser(null);
               if (profile.state === "Logistics Partner" || profile.role === "logistics") {
                 setActiveTab("logistics");
@@ -1240,10 +1272,12 @@ export default function App() {
 
             const chosenSessionRole = typeof window !== "undefined" ? sessionStorage.getItem("shopiversity_chosen_role") : null;
             const isSellerAccount = profile.role === "seller" || profile.activeRole === "seller" || (profile.role !== "buyer" && chosenSessionRole === "seller");
-            const isAdminProfile = profile.role === "admin" || isAdminEmailAddress(profile.email || user.email);
+            const isAdminProfile = isAdminEmailAddress(profile.email || user.email);
 
-            if ((requestedAdminTabRef.current || isAdminSessionUnlocked) && isAdminProfile) {
+            if ((requestedAdminTabRef.current || isAdminSessionUnlocked || isAdminLoginFlowRef.current) && isAdminProfile) {
               requestedAdminTabRef.current = false;
+              setIsAdminLoginFlow(false);
+              setIsAdminSessionUnlocked(true);
               setActiveTab("admin");
               initialTabSet.current = true;
             } else if (profile.state === "Logistics Partner" || profile.role === "logistics") {
@@ -1488,8 +1522,9 @@ export default function App() {
                   setActiveTab("signup");
                 }
               }
-            } else if (!cachedProfile && user.emailVerified) {
+            } else if (!cachedProfile && (user.emailVerified || hasPendingVerifySync(user.uid) || isAdminEmailAddress(user.email))) {
               const chosenSessionRole = typeof window !== "undefined" ? sessionStorage.getItem("shopiversity_chosen_role") : null;
+              const isAdminFallback = isAdminEmailAddress(user.email);
               const fallbackRole: "buyer" | "seller" = chosenSessionRole === "seller" ? "seller" : "buyer";
               const cleanEmail = (user.email || "").trim().toLowerCase();
               const synthesized: UserProfile = {
@@ -1498,20 +1533,20 @@ export default function App() {
                 username: generateSmartUsername(user.displayName || cleanEmail || "User"),
                 email: cleanEmail,
                 phoneNumber: user.phoneNumber || "",
-                role: fallbackRole,
-                activeRole: fallbackRole,
+                role: isAdminFallback ? "admin" : fallbackRole,
+                activeRole: isAdminFallback ? "buyer" : fallbackRole,
                 isVerified: true,
                 isSuspended: false,
                 reportCount: 0,
                 createdAt: user.metadata?.creationTime || new Date().toISOString(),
-                profileCompleted: false
+                profileCompleted: isAdminFallback
               };
               setCachedUserProfile(synthesized);
               setPendingVerificationEmail("");
               setCurrentUser(synthesized);
-              setActiveRole(fallbackRole);
+              setActiveRole(isAdminFallback ? "buyer" : fallbackRole);
               if (!isVerifyingNewSignupRef.current && (!initialTabSet.current || activeTabRef.current === "auth" || activeTabRef.current === "signup")) {
-                setActiveTab(fallbackRole === "seller" ? "dashboard" : "market");
+                setActiveTab(isAdminFallback ? "market" : (fallbackRole === "seller" ? "dashboard" : "market"));
                 initialTabSet.current = true;
               }
             }
@@ -1598,7 +1633,12 @@ export default function App() {
       handleFirestoreError(error, OperationType.LIST, "products");
     });
 
-    const oneDollarQ = query(collection(db, "oneDollarListings"), where("status", "==", "approved"), limit(24));
+    const oneDollarQ = query(
+      collection(db, "oneDollarListings"),
+      where("status", "==", "approved"),
+      where("isActive", "==", true),
+      limit(24)
+    );
     const unsubscribeOneDollar = onSnapshot(oneDollarQ, (snapshot) => {
       const docs = snapshot.docs
         .map(d => ({ id: d.id, ...d.data() } as OneDollarListing))
@@ -1613,8 +1653,7 @@ export default function App() {
       console.warn("One Dollar listings subscription notice:", error);
     });
 
-    // Fetch sellers once with a 15-minute cache instead of opening a real-time onSnapshot listener on the entire users collection
-    // (Subscribing to all users on every page load was rapidly exhausting the 50,000 daily free-tier Firestore reads)
+    // Fetch sellers with a short cache across both `role in ["seller", "both"]` and `activeRole == "seller"`
     let isUnmounted = false;
     const { sellers: cachedSellers, isFresh: sellersCacheFresh } = getCachedSellers();
     if (cachedSellers.length > 0) {
@@ -1629,11 +1668,20 @@ export default function App() {
       }
       setUsersLoaded(true);
     }
-    if (!sellersCacheFresh) {
-      getDocs(query(collection(db, "users"), where("role", "in", ["seller", "both"]))).then((snapshot) => {
+
+    const fetchAllVendorStorefronts = async () => {
+      try {
+        const [roleSnap, activeRoleSnap] = await Promise.all([
+          getDocs(query(collection(db, "users"), where("role", "in", ["seller", "both"]))),
+          getDocs(query(collection(db, "users"), where("activeRole", "==", "seller"))).catch(() => ({ docs: [] } as any))
+        ]);
         if (isUnmounted) return;
-        const allFetchedSellers = snapshot.docs
-          .map(docSnap => ({ uid: docSnap.id, ...docSnap.data() } as UserProfile));
+        const mergedMap = new Map<string, UserProfile>();
+        [...roleSnap.docs, ...activeRoleSnap.docs].forEach((docSnap: any) => {
+          const data = { uid: docSnap.id, ...docSnap.data() } as UserProfile;
+          mergedMap.set(docSnap.id, data);
+        });
+        const allFetchedSellers = Array.from(mergedMap.values());
         const validSellersList = allFetchedSellers.filter(u => hasValidSellerStorefront(u));
         const noStorefrontIds = allFetchedSellers
           .filter(u => u.uid && !hasValidSellerStorefront(u))
@@ -1646,7 +1694,7 @@ export default function App() {
         }
         setCachedSellers(validSellersList);
         setUsersLoaded(true);
-      }).catch((error) => {
+      } catch (error) {
         if (isUnmounted) return;
         setUsersLoaded(true);
         if (isFirestoreQuotaError(error)) {
@@ -1655,8 +1703,33 @@ export default function App() {
           return;
         }
         console.error("Error loading sellers for storefront search:", error);
-      });
+      }
+    };
+
+    if (!sellersCacheFresh) {
+      void fetchAllVendorStorefronts();
     }
+
+    const handleSellersUpdated = (e: any) => {
+      const detail = e?.detail;
+      if (detail?.uid) {
+        setSellers((prev) => {
+          const next = prev.map((s) =>
+            s.uid === detail.uid
+              ? {
+                  ...s,
+                  businessName: detail.businessName ?? s.businessName,
+                  storefrontSettings: detail.storefrontSettings ?? s.storefrontSettings
+                }
+              : s
+          );
+          setCachedSellers(next);
+          return next;
+        });
+      }
+      void fetchAllVendorStorefronts();
+    };
+    window.addEventListener("sellers-updated", handleSellersUpdated);
 
     // Live Watchdog: Detect immediately when the currently signed-in account is deleted in Firebase Console -> Authentication -> Users
     // (Uses Identity Toolkit accounts:lookup — zero Firestore reads; full offline audit runs on-demand via Admin Sync Firebase Auth button)
@@ -1708,6 +1781,7 @@ export default function App() {
       window.removeEventListener('edit-seller-product', handleEditSellerProduct);
       window.removeEventListener('switch-tab', handleSwitchTabEvent);
       window.removeEventListener('account-deleted', handleAccountDeleted);
+      window.removeEventListener("sellers-updated", handleSellersUpdated);
       window.removeEventListener("focus", runActiveAuthCheck);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.clearInterval(authSyncInterval);
@@ -1720,30 +1794,103 @@ export default function App() {
     };
   }, []);
 
-  const filteredProducts = Array.from(new Map<string, Product>(products.filter((p) => {
-    // 3-Day stock refill window: if stock reached 0, seller has 3 days (72 hours) to refill before removal from marketplace
+  const genericSchoolPlaceholders = React.useMemo(
+    () =>
+      new Set([
+        "all",
+        "general",
+        "on campus",
+        "campus area",
+        "campus vendor",
+        "university campus",
+        "online/remote",
+        "✍️ other / custom school location...",
+        ...POPULAR_SCHOOL_PICKUP_LOCATIONS.map((loc) => loc.toLowerCase()),
+      ]),
+    []
+  );
+
+  const resolveProductTertiarySchool = React.useCallback(
+    (p: Product): string => {
+      const seller = p.sellerId ? sellersMap[p.sellerId] : undefined;
+      const candidates = [
+        p.pickupSchool,
+        seller?.schoolName,
+        seller?.campus,
+        (seller as any)?.school,
+        p.schoolLocation,
+      ];
+      for (const raw of candidates) {
+        const cleaned = typeof raw === "string" ? raw.trim() : "";
+        if (!cleaned) continue;
+        if (genericSchoolPlaceholders.has(cleaned.toLowerCase())) continue;
+        return cleaned;
+      }
+      return "";
+    },
+    [sellersMap, genericSchoolPlaceholders]
+  );
+
+  const baseMarketplaceProducts = React.useMemo(() => {
     const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
-    const isOutOfStockOver3Days = (p.stock !== undefined && p.stock <= 0) && (
-      p.outOfStockAt 
-        ? (Date.now() - new Date(p.outOfStockAt).getTime() > THREE_DAYS_MS) 
-        : false
+    return Array.from(
+      new Map<string, Product>(
+        products
+          .filter((p) => {
+            // 3-Day stock refill window: if stock reached 0, seller has 3 days (72 hours) to refill before removal from marketplace
+            const isOutOfStockOver3Days =
+              p.stock !== undefined &&
+              p.stock <= 0 &&
+              (p.outOfStockAt
+                ? Date.now() - new Date(p.outOfStockAt).getTime() > THREE_DAYS_MS
+                : false);
+
+            if (p.isDeleted || p.isDraft || p.status === "draft" || p.isHibernated || p.isArchived || isOutOfStockOver3Days) return false;
+
+            // Never show products whose seller account is missing or lacks a valid storefront
+            if (!p.sellerId) return false;
+            if (invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return false;
+            if (usersLoaded && sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return false;
+            if (usersLoaded && checkedSellerIdsRef.current.has(p.sellerId) && !sellersMap[p.sellerId]) return false;
+            if (existingUserIds.size > 0 && !existingUserIds.has(p.sellerId) && checkedSellerIdsRef.current.has(p.sellerId)) return false;
+
+            // Services should not be in general marketplace, only on Services tab
+            if (p.type === "service") return false;
+
+            // Strictly exclude logistics from marketplace storefront products
+            if (p.category === "Logistics & Errands" || p.category === "Logistics") return false;
+
+            return true;
+          })
+          .map((p) => [p.id, p])
+      ).values()
     );
+  }, [products, invalidSellerIds, missingSellerIds, usersLoaded, sellersMap, existingUserIds]);
 
-    if (p.isDeleted || p.isDraft || p.status === "draft" || p.isHibernated || p.isArchived || isOutOfStockOver3Days) return false;
+  const listedSchools = React.useMemo(() => {
+    const schoolCounts = new Map<string, { label: string; count: number }>();
+    for (const p of baseMarketplaceProducts) {
+      if (viewingSellerId && p.sellerId !== viewingSellerId) continue;
+      const schoolLabel = resolveProductTertiarySchool(p);
+      if (!schoolLabel) continue;
+      const key = schoolLabel.toLowerCase();
+      const existing = schoolCounts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        schoolCounts.set(key, { label: schoolLabel, count: 1 });
+      }
+    }
+    return Array.from(schoolCounts.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [baseMarketplaceProducts, viewingSellerId, resolveProductTertiarySchool]);
 
-    // Never show products whose seller account is missing or lacks a valid storefront
-    if (!p.sellerId) return false;
-    if (invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return false;
-    if (usersLoaded && sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return false;
-    if (usersLoaded && checkedSellerIdsRef.current.has(p.sellerId) && !sellersMap[p.sellerId]) return false;
-    if (existingUserIds.size > 0 && !existingUserIds.has(p.sellerId) && checkedSellerIdsRef.current.has(p.sellerId)) return false;
-    
-    // Services should not be in general marketplace, only on Services tab
-    if (p.type === "service") return false;
+  React.useEffect(() => {
+    if (filterSchool !== "All" && !listedSchools.some((s) => s.label.toLowerCase() === filterSchool.toLowerCase())) {
+      setFilterSchool("All");
+    }
+  }, [filterSchool, listedSchools]);
 
-    // Strictly exclude logistics from marketplace storefront products
-    if (p.category === "Logistics & Errands" || p.category === "Logistics") return false;
-    
+  const filteredProducts = baseMarketplaceProducts.filter((p) => {
     const STOP_WORDS = new Set([
       "i", "want", "to", "find", "get", "need", "search", "for", "please", "buy", "a", "an", "the", "some", "any", "is", "are", "of", "in", "on", "at", "by", "with", "from", "and", "or"
     ]);
@@ -1763,7 +1910,7 @@ export default function App() {
         
       if (finalQueryWords.length === 0) return true;
       
-      const targetText = `${p.name} ${p.description || ""} ${p.category || ""} ${p.sellerName || ""}`.toLowerCase();
+      const targetText = `${p.name} ${p.description || ""} ${p.category || ""} ${p.sellerName || ""} ${resolveProductTertiarySchool(p)}`.toLowerCase();
       
       const matchesAllWords = finalQueryWords.every(word => targetText.includes(word));
       const hasSellerOwnershipMatch = (viewingSellerId ? true : (currentUser ? p.sellerId !== currentUser.uid : true));
@@ -1773,6 +1920,8 @@ export default function App() {
     const matchesVendor = filterVendor === "All" || p.sellerName === filterVendor;
     const matchesCondition = filterCondition === "All" || p.condition === filterCondition;
     const matchesSeller = !viewingSellerId || p.sellerId === viewingSellerId;
+    const productSchool = resolveProductTertiarySchool(p);
+    const matchesSchool = filterSchool === "All" || productSchool.toLowerCase() === filterSchool.toLowerCase();
     
     let matchesPrice = true;
     if (filterPriceRange !== "All") {
@@ -1784,8 +1933,8 @@ export default function App() {
       }
     }
 
-    return matchesSearch && matchesCategory && matchesVendor && matchesCondition && matchesPrice && matchesSeller;
-  }).map(p => [p.id, p])).values());
+    return matchesSearch && matchesCategory && matchesVendor && matchesCondition && matchesPrice && matchesSeller && matchesSchool;
+  });
 
   const vendorNames = Array.from(new Set(filteredProducts.map(p => p.sellerName).filter(Boolean))).sort();
   const categories = ALL_CATEGORIES;
@@ -2054,7 +2203,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    const wasAdmin = isUserAdmin || currentUser?.role === "admin" || isAdminEmailAddress(currentUser?.email);
+    const wasAdmin = isAdminEmailAddress(currentUser?.email || auth.currentUser?.email);
     if (wasAdmin) {
       try {
         // Automatically dispatch fresh login credentials and gateway link to email upon logout
@@ -2062,9 +2211,9 @@ export default function App() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            adminEmail: "fashinaayomide2005@gmail.com",
+            adminEmail: PRIMARY_ADMIN_EMAIL,
             adminName: currentUser?.displayName || "Executive Super-Admin",
-            targetNotificationEmail: "fashinaayomide2005@gmail.com",
+            targetNotificationEmail: PRIMARY_ADMIN_EMAIL,
             triggerReason: "Automatic Fresh Credentials on Logout",
             origin: resolvePublicWebsiteOrigin(window.location.origin)
           })
@@ -2072,6 +2221,8 @@ export default function App() {
       } catch (e) {}
     }
     setIsAdminSessionUnlocked(false);
+    setIsAdminLoginFlow(false);
+    requestedAdminTabRef.current = false;
     signOut(auth);
     if (typeof window !== "undefined") {
       sessionStorage.removeItem("shopiversity_chosen_role");
@@ -2242,7 +2393,7 @@ export default function App() {
     }).catch(console.error);
   }
 
-  if (currentUser && !isSuspensionExpired && (currentUser.isSuspended || (currentUser.strikeCount !== undefined && currentUser.strikeCount >= 3))) {
+  if (currentUser && !isAdminEmailAddress(currentUser.email || auth.currentUser?.email) && !isSuspensionExpired && (currentUser.isSuspended || (currentUser.strikeCount !== undefined && currentUser.strikeCount >= 3))) {
     const isPermanent = !currentUser.suspendedUntil || (currentUser.strikeCount !== undefined && currentUser.strikeCount >= 3) || currentUser.banType === "permanent";
     const untilDateFormatted = currentUser.suspendedUntil ? new Date(currentUser.suspendedUntil).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : null;
 
@@ -2295,15 +2446,34 @@ export default function App() {
   const isTabRestricted = restrictedTabs.includes(activeTab);
   
   const cleanCurrentEmail = (currentUser?.email || auth.currentUser?.email || "").trim().toLowerCase();
-  const isUserAdmin =
-    isAdminSessionUnlocked ||
-    currentUser?.role === "admin" ||
-    isAdminEmailAddress(cleanCurrentEmail);
+  // Strictly allow ONLY fashinaayomide2005@gmail.com to access Admin Dashboard
+  const isUserAdmin = isAdminEmailAddress(cleanCurrentEmail);
 
-  // Double check admin access once auth settles
-  if (activeTab === "admin" && !isUserAdmin) {
-    if (requestedAdminTabRef.current && !isSecretAdminModalOpen) {
+  const handleOpenAdminLogin = () => {
+    if (cleanCurrentEmail && isUserAdmin) {
+      setIsAdminSessionUnlocked(true);
+      setIsAdminLoginFlow(false);
       requestedAdminTabRef.current = false;
+      setActiveTab("admin");
+      scrollToTop();
+      return;
+    }
+    if (cleanCurrentEmail && !isUserAdmin) {
+      setIsSecretAdminModalOpen(true);
+      return;
+    }
+    requestedAdminTabRef.current = true;
+    setIsAdminLoginFlow(true);
+    setViewingProduct(null);
+    setViewingSellerId(null);
+    setAuthMode("login");
+    setActiveTab("auth");
+    scrollToTop();
+  };
+
+  // Block any signed-in non-admin account from staying on the admin tab
+  if (activeTab === "admin" && cleanCurrentEmail && !isUserAdmin) {
+    if (!isSecretAdminModalOpen) {
       setIsSecretAdminModalOpen(true);
     }
     setActiveTab("market");
@@ -2428,7 +2598,7 @@ export default function App() {
               <button 
                 id="header-signin-btn"
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (typeof window !== "undefined") {
                     sessionStorage.removeItem("shopiversity_verifying_email");
                     sessionStorage.removeItem("shopiversity_in_signup");
@@ -2436,7 +2606,8 @@ export default function App() {
                     sessionStorage.setItem("shopiversity_auth_mode", "login");
                   }
                   if (auth.currentUser && !currentUser?.isVerified) {
-                    signOut(auth).catch(() => {});
+                    await signOut(auth).catch(() => {});
+                    setCurrentUser(null);
                   }
                   isVerifyingNewSignupRef.current = false;
                   setIsVerifyingNewSignup(false);
@@ -2598,10 +2769,10 @@ export default function App() {
                 exit={{ opacity: 0, y: -10 }}
                 className="min-h-full flex flex-col justify-center"
               >
-                {activeTab === "admin" && isAdminSessionUnlocked && (!currentUser || !auth.currentUser) && (
+                {(activeTab === "admin" || isAdminLoginFlow) && (!currentUser || !auth.currentUser) && (
                   <div className="max-w-md mx-auto w-full mb-4 px-4 py-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 text-center">
                     <p className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
-                      Admin gateway passkey verified. Sign in with your authorized admin account (e.g. fashinaayomide2005@gmail.com) to open Admin Operations.
+                      Admin Dashboard Login · Sign in strictly with <span className="font-mono">{PRIMARY_ADMIN_EMAIL}</span> to open Admin Operations.
                     </p>
                   </div>
                 )}
@@ -2611,6 +2782,13 @@ export default function App() {
                   initialNeedsProfile={needsProfile} 
                   initialMode={authMode} 
                   initialRole={authRole}
+                  isAdminLoginMode={isAdminLoginFlow || activeTab === "admin"}
+                  onCancelAdminLogin={() => {
+                    requestedAdminTabRef.current = false;
+                    setIsAdminLoginFlow(false);
+                    setActiveTab("auth");
+                  }}
+                  onOpenAdminLogin={handleOpenAdminLogin}
                   onRoleChange={(chosenRole) => setAuthRole(chosenRole)}
                   setActiveTab={setActiveTab}
                   onOpenCookieSettings={() => setIsCookieSettingsOpen(true)}
@@ -2628,6 +2806,11 @@ export default function App() {
                       setPendingVerificationEmail("");
                     }
                   }}
+                  onClearPendingVerification={() => {
+                    isVerifyingNewSignupRef.current = false;
+                    setIsVerifyingNewSignup(false);
+                    setPendingVerificationEmail("");
+                  }}
                   onGoToMarket={(preferredRole?: "buyer" | "seller", verifiedProfile?: UserProfile) => {
                     isVerifyingNewSignupRef.current = false;
                     setIsVerifyingNewSignup(false);
@@ -2642,9 +2825,11 @@ export default function App() {
                       (verifiedProfile?.role === "seller" || verifiedProfile?.activeRole === "seller" ? "seller" : undefined) ||
                       (savedRole === "seller" ? "seller" : (currentUser?.role === "seller" ? "seller" : "buyer"));
                     const targetEmailForAdmin = (verifiedProfile?.email || auth.currentUser?.email || "").trim().toLowerCase();
-                    const isVerifiedAdmin = verifiedProfile?.role === "admin" || isAdminEmailAddress(targetEmailForAdmin);
-                    if ((requestedAdminTabRef.current || isAdminSessionUnlocked) && isVerifiedAdmin) {
+                    const isVerifiedAdmin = isAdminEmailAddress(targetEmailForAdmin);
+                    if ((requestedAdminTabRef.current || isAdminSessionUnlocked || isAdminLoginFlow) && isVerifiedAdmin) {
                       requestedAdminTabRef.current = false;
+                      setIsAdminLoginFlow(false);
+                      setIsAdminSessionUnlocked(true);
                       setActiveTab("admin");
                     } else if (pendingOrderRedirectAfterAuth) {
                       setPendingOrderRedirectAfterAuth(false);
@@ -2821,6 +3006,90 @@ export default function App() {
                       }}
                     />
 
+                    {/* Campus Storefronts Showcase */}
+                    {sellers.length > 0 && (
+                      <div className="px-4 lg:px-8 pt-6 max-w-[1600px] mx-auto">
+                        <div className="flex items-center justify-between gap-3 mb-4">
+                          <div>
+                            <div className="flex items-center gap-2 mb-1">
+                              <div className="w-5 h-1 bg-[#ff6b00] rounded-sm" />
+                              <p className="text-[10px] font-bold text-[#ff6b00] uppercase tracking-wider">Verified Student Shops</p>
+                            </div>
+                            <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-zinc-100 tracking-tight">
+                              Campus Storefronts ({sellers.length})
+                            </h2>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchType("storefronts");
+                              setSearchQuery("");
+                              setActiveTab("search");
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/30 dark:hover:bg-orange-950/50 text-[#ff6b00] text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border border-orange-200/70 dark:border-orange-800/50 shrink-0"
+                          >
+                            <span>View All</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-stretch gap-3.5 overflow-x-auto pb-3 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
+                          {sellers.map((seller, sIdx) => {
+                            const storeName = seller.storefrontSettings?.businessName?.trim() || seller.businessName?.trim() || seller.displayName?.trim() || "Campus Storefront";
+                            const accent = seller.storefrontSettings?.primaryColor || "#ff6b00";
+                            const bannerUrl = seller.storefrontSettings?.bannerUrl;
+                            const sellerProductCount = products.filter(p => p.sellerId === seller.uid && !p.isDeleted && !p.isDraft && p.status !== "draft").length;
+                            return (
+                              <div
+                                key={`market-sf-${seller.uid || sIdx}-${sIdx}`}
+                                onClick={() => {
+                                  setViewingSellerId(seller.uid);
+                                  setActiveTab("market");
+                                }}
+                                className="w-[240px] sm:w-[270px] shrink-0 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-200/80 dark:border-zinc-800 overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer flex flex-col group"
+                              >
+                                <div className="h-20 relative overflow-hidden bg-slate-100 dark:bg-zinc-950">
+                                  {bannerUrl ? (
+                                    <img src={bannerUrl} alt={storeName} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" referrerPolicy="no-referrer" />
+                                  ) : (
+                                    <div className="w-full h-full opacity-20" style={{ background: `linear-gradient(135deg, ${accent}, #f59e0b)` }} />
+                                  )}
+                                  <div className="absolute top-2.5 right-2.5 bg-white/95 dark:bg-zinc-900/95 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shadow-sm" style={{ color: accent }}>
+                                    {sellerProductCount} {sellerProductCount === 1 ? "Item" : "Items"}
+                                  </div>
+                                </div>
+                                <div className="p-4 flex flex-col flex-1 gap-1.5 text-left">
+                                  <div className="flex items-center gap-2.5">
+                                    <img
+                                      src={seller.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(storeName)}&background=ff6b00&color=fff`}
+                                      alt={storeName}
+                                      className="w-9 h-9 rounded-xl object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">{storeName}</h3>
+                                      <p className="text-[10px] font-semibold text-slate-400 dark:text-zinc-500 truncate">
+                                        {seller.campus || seller.schoolName || seller.displayName || "Campus Vendor"}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 line-clamp-2 mt-1 flex-1">
+                                    {seller.storefrontSettings?.businessBio || seller.description || "Explore verified campus listings & fast escrow checkout."}
+                                  </p>
+                                  <div className="pt-2 mt-1 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between">
+                                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Storefront</span>
+                                    <span className="text-[11px] font-black flex items-center gap-1 group-hover:translate-x-0.5 transition-transform" style={{ color: accent }}>
+                                      Visit Store <ArrowRight className="w-3 h-3" />
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="px-4 max-w-[1600px] mx-auto mt-4 space-y-6">
                   <div id="product-grid" className="pt-2">
                     <motion.div 
@@ -2839,7 +3108,26 @@ export default function App() {
                           {viewingSellerId ? "Seller Store Directory" : (filterCategory === "All" ? "Department Recommendations" : `${filterCategory} Department`)}
                         </h2>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Filter by listed tertiary school"
+                          value={filterSchool}
+                          onChange={(e) => setFilterSchool(e.target.value)}
+                          className="h-10 max-w-full sm:max-w-[260px] px-3.5 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-750 rounded-2xl text-xs font-bold text-slate-700 dark:text-zinc-200 outline-none focus:border-[#ff6b00] hover:border-orange-400 transition-all shadow-sm cursor-pointer truncate"
+                        >
+                          <option className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100" value="All">
+                            {listedSchools.length > 0 ? `All Listed Schools (${listedSchools.length})` : "All Listed Schools"}
+                          </option>
+                          {listedSchools.map((school) => (
+                            <option
+                              key={`school-filter-${school.label}`}
+                              value={school.label}
+                              className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                            >
+                              {school.label} ({school.count})
+                            </option>
+                          ))}
+                        </select>
                         <select 
                           value={filterCondition}
                           onChange={(e) => setFilterCondition(e.target.value)}
@@ -2884,11 +3172,24 @@ export default function App() {
                       })}
                     </div>
 
-                    <div className="flex items-center gap-2 mb-6 mt-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-6 mt-6">
+                      <div className="flex items-center gap-2">
                         <div className="w-1.5 h-4 bg-orange-500 rounded-sm" />
-                       <h3 className="text-xs font-bold text-slate-800 dark:text-zinc-200 uppercase tracking-wide">
-                         {viewingSellerId ? "Department Results" : (filterCategory === "All" ? "Featured Deals & Recommendations" : `Results in ${filterCategory}`)}
-                       </h3>
+                        <h3 className="text-xs font-bold text-slate-800 dark:text-zinc-200 uppercase tracking-wide">
+                          {viewingSellerId ? "Department Results" : (filterCategory === "All" ? "Featured Deals & Recommendations" : `Results in ${filterCategory}`)}
+                          {filterSchool !== "All" ? ` · ${filterSchool}` : ""}
+                        </h3>
+                      </div>
+                      {filterSchool !== "All" && (
+                        <button
+                          type="button"
+                          onClick={() => setFilterSchool("All")}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800/60 text-[#ff6b00] text-[11px] font-bold cursor-pointer hover:bg-orange-100 transition-colors"
+                        >
+                          <span>School: {filterSchool}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 lg:gap-6">
@@ -2897,8 +3198,23 @@ export default function App() {
                           <ProductCardSkeleton key={`product-skeleton-${idx}`} />
                         ))
                       ) : filteredProducts.length === 0 ? (
-                        <div className="col-span-full py-20 text-center">
+                        <div className="col-span-full py-20 text-center space-y-3">
                           <p className="text-slate-500 font-bold uppercase tracking-widest text-xs">No items found</p>
+                          {(filterSchool !== "All" || filterCategory !== "All" || filterCondition !== "All" || filterPriceRange !== "All" || searchQuery) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFilterSchool("All");
+                                setFilterCategory("All");
+                                setFilterCondition("All");
+                                setFilterPriceRange("All");
+                                setSearchQuery("");
+                              }}
+                              className="px-4 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-[#ff6b00] border border-orange-200 dark:border-orange-800/60 text-xs font-bold cursor-pointer hover:bg-orange-100 transition-colors"
+                            >
+                              Reset Filters
+                            </button>
+                          )}
                         </div>
                       ) : (
                         filteredProducts.map((p, pIdx) => (
@@ -3046,14 +3362,14 @@ export default function App() {
                     // STOREFRONT SEARCH RENDERING
                     if (searchType === "storefronts") {
                       const matchingSellers = sellers.filter(s => {
-                        const hasStorefront = s.businessName || s.storefrontSettings?.businessName;
-                        if (!hasStorefront) return false;
+                        if (!hasValidSellerStorefront(s)) return false;
                         if (!searchQuery.trim()) return true; // show all storefronts by default if query is blank
                         const q = searchQuery.toLowerCase().trim();
-                        const bizName = (s.businessName || s.storefrontSettings?.businessName || "").toLowerCase();
+                        const bizName = (s.storefrontSettings?.businessName || s.businessName || "").toLowerCase();
                         const displayName = (s.displayName || "").toLowerCase();
                         const bizBio = (s.storefrontSettings?.businessBio || s.description || "").toLowerCase();
-                        return bizName.includes(q) || displayName.includes(q) || bizBio.includes(q);
+                        const campusText = (s.campus || s.schoolName || "").toLowerCase();
+                        return bizName.includes(q) || displayName.includes(q) || bizBio.includes(q) || campusText.includes(q);
                       });
 
                       if (matchingSellers.length === 0) {
@@ -3062,7 +3378,9 @@ export default function App() {
                             <Store className="w-16 h-16 text-slate-350 dark:text-zinc-650 mx-auto mb-4" />
                             <h3 className="text-lg font-bold text-slate-800 dark:text-zinc-200">No matching storefronts found</h3>
                             <p className="text-slate-500 dark:text-slate-400 text-sm max-w-sm mx-auto mt-2 leading-relaxed">
-                              No student stores matched "<span className="font-semibold text-slate-700 dark:text-zinc-350">{searchQuery}</span>". Try another query or list your own storefront!
+                              {searchQuery.trim()
+                                ? <>No student stores matched "<span className="font-semibold text-slate-700 dark:text-zinc-350">{searchQuery}</span>". Try another query or list your own storefront!</>
+                                : "No active student storefronts are available right now."}
                             </p>
                           </div>
                         );
@@ -3075,11 +3393,13 @@ export default function App() {
                               Found {matchingSellers.length} student storefront{matchingSellers.length === 1 ? '' : 's'}
                             </h3>
                           </div>
-                          <div className="grid grid-cols-1 gap-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                             {matchingSellers.map((seller, sellerIdx) => {
-                              const bizName = seller.businessName || seller.storefrontSettings?.businessName || seller.displayName;
+                              const bizName = seller.storefrontSettings?.businessName?.trim() || seller.businessName?.trim() || seller.displayName?.trim() || "Campus Storefront";
                               const bannerUrl = seller.storefrontSettings?.bannerUrl;
+                              const accent = seller.storefrontSettings?.primaryColor || "#ff6b00";
                               const bioText = seller.storefrontSettings?.businessBio || seller.description || "Welcome to my official campus storefront! Fast delivery and reliable quality guaranteed.";
+                              const sellerProductCount = products.filter(p => p.sellerId === seller.uid && !p.isDeleted && !p.isDraft && p.status !== "draft").length;
                               return (
                                 <motion.div
                                   key={`storefront-card-${seller.uid || sellerIdx}-${sellerIdx}`}
@@ -3096,29 +3416,44 @@ export default function App() {
                                         referrerPolicy="no-referrer"
                                       />
                                     ) : (
-                                      <div className="w-full h-full bg-gradient-to-r from-orange-400/20 to-amber-500/20 flex items-center justify-center">
-                                        <Store className="w-8 h-8 text-orange-400" />
+                                      <div className="w-full h-full flex items-center justify-center opacity-25" style={{ background: `linear-gradient(135deg, ${accent}, #f59e0b)` }}>
+                                        <Store className="w-8 h-8 text-white" />
                                       </div>
                                     )}
-                                    <div className="absolute top-3 right-3 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-sm px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest text-[#ff6b00]">
-                                      Storefront
+                                    <div className="absolute top-3 right-3 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-sm px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest" style={{ color: accent }}>
+                                      {sellerProductCount} {sellerProductCount === 1 ? "Item" : "Items"}
                                     </div>
                                   </div>
 
                                   {/* Content */}
-                                  <div className="p-6 flex flex-col flex-1 gap-2 text-left">
-                                    <h4 className="text-lg font-black text-slate-900 dark:text-white line-clamp-1">{bizName}</h4>
-                                    <p className="text-xs text-slate-400 dark:text-zinc-500 font-semibold uppercase tracking-widest">Owner: {seller.displayName}</p>
+                                  <div className="p-5 sm:p-6 flex flex-col flex-1 gap-2 text-left">
+                                    <div className="flex items-center gap-3">
+                                      <img
+                                        src={seller.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(bizName)}&background=ff6b00&color=fff`}
+                                        alt={bizName}
+                                        className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                                        referrerPolicy="no-referrer"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <h4 className="text-base sm:text-lg font-black text-slate-900 dark:text-white truncate">{bizName}</h4>
+                                        <p className="text-[11px] text-slate-400 dark:text-zinc-500 font-semibold uppercase tracking-widest truncate">
+                                          Owner: {seller.displayName || "Campus Vendor"}
+                                        </p>
+                                      </div>
+                                    </div>
                                     <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium line-clamp-3 mt-1 flex-1">{bioText}</p>
                                     
                                     <div className="pt-4 border-t border-slate-100 dark:border-zinc-850/80 flex items-center justify-between gap-2 mt-2">
-                                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-sans">Campus Vendor</span>
+                                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-sans truncate">
+                                        {seller.campus || seller.schoolName || "Campus Vendor"}
+                                      </span>
                                       <button
                                         onClick={() => {
                                           setViewingSellerId(seller.uid);
                                           setActiveTab("market");
                                         }}
-                                        className="h-10 px-5 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border-none outline-none"
+                                        className="h-10 px-4 sm:px-5 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer border-none outline-none shrink-0 hover:brightness-110"
+                                        style={{ backgroundColor: accent }}
                                       >
                                         Visit Store
                                         <ArrowRight className="w-3.5 h-3.5" />
@@ -3550,6 +3885,7 @@ export default function App() {
               setActiveTab={setActiveTab} 
               activeTab={activeTab} 
               onOpenCookieSettings={() => setIsCookieSettingsOpen(true)}
+              onOpenAdminLogin={handleOpenAdminLogin}
               onLogoClick={handleLogoHomeClick}
               currentUser={currentUser}
               activeRole={activeRole}
@@ -3924,11 +4260,39 @@ export default function App() {
         isOpen={isSecretAdminModalOpen}
         onClose={() => setIsSecretAdminModalOpen(false)}
         initialPasskey={secretAdminPasskey}
-        initialEmail={(typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("email") : null) || cleanCurrentEmail || "fashinaayomide2005@gmail.com"}
-        onAdminAuthenticated={() => {
+        initialEmail={PRIMARY_ADMIN_EMAIL}
+        currentSignedInEmail={cleanCurrentEmail}
+        onOpenAuthLogin={() => {
           requestedAdminTabRef.current = true;
-          setIsAdminSessionUnlocked(true);
-          setActiveTab("admin");
+          setIsAdminLoginFlow(true);
+          setAuthMode("login");
+          setActiveTab("auth");
+          scrollToTop();
+        }}
+        onSwitchAccount={async () => {
+          setIsAdminSessionUnlocked(false);
+          await signOut(auth).catch(() => {});
+          setCurrentUser(null);
+          requestedAdminTabRef.current = true;
+          setIsAdminLoginFlow(true);
+          setAuthMode("login");
+          setActiveTab("auth");
+          scrollToTop();
+        }}
+        onAdminAuthenticated={() => {
+          if (isAdminEmailAddress(cleanCurrentEmail)) {
+            requestedAdminTabRef.current = false;
+            setIsAdminLoginFlow(false);
+            setIsAdminSessionUnlocked(true);
+            setActiveTab("admin");
+          } else {
+            requestedAdminTabRef.current = true;
+            setIsAdminLoginFlow(true);
+            setIsAdminSessionUnlocked(true);
+            setAuthMode("login");
+            setActiveTab("auth");
+          }
+          scrollToTop();
         }}
       />
     </motion.div>

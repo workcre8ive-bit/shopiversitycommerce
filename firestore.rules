@@ -78,25 +78,11 @@ service cloud.firestore {
     }
 
     function isAdminEmail() {
-      return isAuthenticated() && (
-        request.auth.token.email == "tommzypolaris@gmail.com" ||
-        request.auth.token.email == "fashinaayomide2005@gmail.com" ||
-        request.auth.token.email == "fashinaayomide@2005@gmail.com" ||
-        request.auth.token.email == "fashinaayomide12005@gmail.com" ||
-        request.auth.token.email == "fashinaayomide@12005@gmail.com" ||
-        request.auth.token.email == "campulzycommerce@gmail.com" ||
-        request.auth.token.email == "fashopcommerce@gmail.com" ||
-        request.auth.token.email == "shopiversitycommerce@gmail.com" ||
-        request.auth.token.email == "oluwatomisinadebiyi01@gmail.com"
-      );
+      return isAuthenticated() && request.auth.token.email == "fashinaayomide2005@gmail.com";
     }
 
     function isAdmin() {
-      return isAdminEmail() || (
-        isAuthenticated() && 
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin'
-      );
+      return isAdminEmail();
     }
 
     function isSuspended() {

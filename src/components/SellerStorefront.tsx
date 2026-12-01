@@ -273,7 +273,7 @@ export default function SellerStorefront({ sellerId, currentUser, previewSetting
           </div>
           <div>
             <h2 className={cn("text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white", getThemeClasses())} style={{ color: colors.primary }}>
-              {settings.businessName || seller.displayName}
+              {settings.businessName || seller.businessName || seller.displayName || "Campus Storefront"}
             </h2>
             {(settings.businessBio || (seller as any).description) && (
               <p className="text-sm font-semibold text-slate-500 dark:text-slate-400 mt-1 max-w-xl italic">
@@ -326,7 +326,9 @@ export default function SellerStorefront({ sellerId, currentUser, previewSetting
           </div>
           <div>
             <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Typical Payouts</p>
-            <p className="text-sm font-bold text-slate-900 dark:text-white">Active Since {new Date(seller.createdAt).getFullYear()}</p>
+            <p className="text-sm font-bold text-slate-900 dark:text-white">
+              Active Since {seller.createdAt && !Number.isNaN(new Date(seller.createdAt).getTime()) ? new Date(seller.createdAt).getFullYear() : new Date().getFullYear()}
+            </p>
           </div>
         </div>
       </div>
@@ -447,7 +449,9 @@ export default function SellerStorefront({ sellerId, currentUser, previewSetting
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="flex-1 text-left">
-          <h1 className={cn("text-2xl font-black italic tracking-tighter text-slate-900 dark:text-white", getThemeClasses())} style={{ color: colors.primary }}>{settings.businessName || `${seller.displayName}'s Store`}</h1>
+          <h1 className={cn("text-2xl font-black italic tracking-tighter text-slate-900 dark:text-white", getThemeClasses())} style={{ color: colors.primary }}>
+            {settings.businessName || seller.businessName || `${seller.displayName || "Campus"}'s Store`}
+          </h1>
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em]">{seller.campus || "CAMPUS STORE"}</p>
         </div>
         <button 
@@ -455,7 +459,7 @@ export default function SellerStorefront({ sellerId, currentUser, previewSetting
             const shareUrl = `${window.location.origin}${window.location.pathname}?seller=${sellerId}`;
             if (navigator.share) {
               navigator.share({
-                title: `${settings.businessName || seller.displayName}'s Store on SHOPIVERSITY`,
+                title: `${settings.businessName || seller.businessName || seller.displayName || "Campus"}'s Store on SHOPIVERSITY`,
                 url: shareUrl
               }).catch(() => {});
             } else {

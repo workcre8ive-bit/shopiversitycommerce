@@ -4,7 +4,7 @@ const PROFILE_PREFIX = "shopiversity_cached_profile_";
 const PENDING_SYNC_PREFIX = "shopiversity_pending_profile_sync_";
 const PENDING_VERIFY_PREFIX = "shopiversity_pending_verify_";
 const PRODUCTS_CACHE_KEY = "shopiversity_cached_products_v1";
-const SELLERS_CACHE_KEY = "shopiversity_cached_sellers_v1";
+const SELLERS_CACHE_KEY = "shopiversity_cached_sellers_v2";
 
 export function getCachedUserProfile(uid?: string | null): UserProfile | null {
   if (typeof window === "undefined" || !uid) return null;
@@ -103,7 +103,7 @@ export function setCachedProducts(products: Product[]): void {
   }
 }
 
-export function getCachedSellers(maxAgeMs = 15 * 60 * 1000): { sellers: UserProfile[]; isFresh: boolean } {
+export function getCachedSellers(maxAgeMs = 3 * 60 * 1000): { sellers: UserProfile[]; isFresh: boolean } {
   if (typeof window === "undefined") return { sellers: [], isFresh: false };
   try {
     const raw = sessionStorage.getItem(SELLERS_CACHE_KEY) || localStorage.getItem(SELLERS_CACHE_KEY);
@@ -128,6 +128,18 @@ export function setCachedSellers(sellers: UserProfile[]): void {
     const payload = JSON.stringify({ timestamp: Date.now(), sellers });
     sessionStorage.setItem(SELLERS_CACHE_KEY, payload);
     localStorage.setItem(SELLERS_CACHE_KEY, payload);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearCachedSellers(): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem(SELLERS_CACHE_KEY);
+    localStorage.removeItem(SELLERS_CACHE_KEY);
+    sessionStorage.removeItem("shopiversity_cached_sellers_v1");
+    localStorage.removeItem("shopiversity_cached_sellers_v1");
   } catch {
     // Ignore storage errors
   }

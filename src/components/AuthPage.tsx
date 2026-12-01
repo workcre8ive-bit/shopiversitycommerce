@@ -58,12 +58,14 @@ import { cn } from "../lib/utils";
 import { generateSmartUsername, cascadeDeleteUserAccount, verifyFirebaseAuthUserExists } from "../utils/accountCleanup";
 import { triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import { UserProfile, Notification } from "../types";
+import { PRIMARY_ADMIN_EMAIL, isAdminEmailAddress } from "../constants/admins";
 import { handleFirestoreError, OperationType, getFirestoreErrorMessage, isFirestoreQuotaError } from "../lib/firebase-errors";
 import {
   getCachedUserProfile,
   setCachedUserProfile,
   hasPendingProfileSync,
   setPendingProfileSync,
+  hasPendingVerifySync,
   setPendingVerifySync
 } from "../lib/profileCache";
 import { compressImage } from "../lib/imageUtils";
@@ -93,11 +95,15 @@ export default function AuthPage({
   initialNeedsProfile = false,
   initialMode,
   initialRole,
+  isAdminLoginMode = false,
+  onCancelAdminLogin,
+  onOpenAdminLogin,
   onRoleChange,
   onModeChange,
   onGoToMarket,
   onNavigateToLogistics,
   onVerificationScreenChange,
+  onClearPendingVerification,
   setActiveTab,
   onOpenCookieSettings
 }: { 
@@ -106,11 +112,15 @@ export default function AuthPage({
   initialNeedsProfile?: boolean;
   initialMode?: "login" | "signup";
   initialRole?: "buyer" | "seller";
+  isAdminLoginMode?: boolean;
+  onCancelAdminLogin?: () => void;
+  onOpenAdminLogin?: () => void;
   onRoleChange?: (role: "buyer" | "seller") => void;
   onModeChange?: (mode: "login" | "signup") => void;
   onGoToMarket?: (targetRole?: "buyer" | "seller", verifiedProfile?: UserProfile) => void;
   onNavigateToLogistics?: () => void;
   onVerificationScreenChange?: (isVerifying: boolean) => void;
+  onClearPendingVerification?: () => void;
   setActiveTab?: (tab: string) => void;
   onOpenCookieSettings?: () => void;
 }) {
@@ -147,12 +157,14 @@ export default function AuthPage({
     setIsLogin(loginMode);
     setStep(1);
     setError("");
+    setGoogleBlockedInIframe(false);
     setFieldErrors({});
     if (loginMode) {
       setIsVerifyingEmail(false);
       setIsVerifyingPhone(false);
       setIsVerificationChoice(false);
       setIsVerificationSuccess(false);
+      setIsGoogleSellerVerifying(false);
       setEnteredOtpCode("");
       setBrevoNotice("");
       if (typeof window !== "undefined") {
@@ -160,6 +172,9 @@ export default function AuthPage({
         sessionStorage.removeItem("shopiversity_in_signup");
         sessionStorage.removeItem("shopiversity_google_pending");
         sessionStorage.setItem("shopiversity_auth_mode", "login");
+      }
+      if (onClearPendingVerification) {
+        onClearPendingVerification();
       }
       if (onVerificationScreenChange) {
         onVerificationScreenChange(false);
@@ -189,6 +204,7 @@ export default function AuthPage({
   const [step, setStep] = React.useState(1);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [googleBlockedInIframe, setGoogleBlockedInIframe] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
   const [currentBgIndex, setCurrentBgIndex] = React.useState(0);
   const [errorPopup, setErrorPopup] = React.useState<{
@@ -208,12 +224,14 @@ export default function AuthPage({
     if (!initialNeedsProfile && initialMode) {
       const targetIsLogin = initialMode === "login";
       setIsLogin(targetIsLogin);
-      if (targetIsLogin && !pendingVerificationEmail && !currentUser) {
+      if (targetIsLogin && !pendingVerificationEmail && (!currentUser || currentUser.isVerified !== false)) {
         setIsVerifyingEmail(false);
         setIsVerifyingPhone(false);
         setIsVerificationChoice(false);
+        setIsGoogleSellerVerifying(false);
         setStep(1);
         setError("");
+        setGoogleBlockedInIframe(false);
         setFieldErrors({});
         if (onVerificationScreenChange) {
           onVerificationScreenChange(false);
@@ -226,11 +244,12 @@ export default function AuthPage({
         if (!currentlyVerifying) {
           setStep(1);
           setError("");
+          setGoogleBlockedInIframe(false);
           setFieldErrors({});
         }
       }
     }
-  }, [initialMode, initialNeedsProfile]);
+  }, [initialMode, initialNeedsProfile, pendingVerificationEmail]);
 
   // Background picture rotation every 3.5 seconds
   React.useEffect(() => {
@@ -264,7 +283,17 @@ export default function AuthPage({
     }
   }, [firstName, lastName]);
   const [username, setUsername] = React.useState("");
-  const [email, setEmail] = React.useState("");
+  const [email, setEmail] = React.useState(() => (isAdminLoginMode ? PRIMARY_ADMIN_EMAIL : ""));
+
+  React.useEffect(() => {
+    if (isAdminLoginMode) {
+      setIsLogin(true);
+      setStep(1);
+      setError("");
+      setFieldErrors({});
+      setEmail(PRIMARY_ADMIN_EMAIL);
+    }
+  }, [isAdminLoginMode]);
   const [state, setState] = React.useState("");
   const [city, setCity] = React.useState("");
   const [stateSearch, setStateSearch] = React.useState("");
@@ -794,6 +823,12 @@ export default function AuthPage({
         const cleanEmail = email.trim().toLowerCase();
         const rawTrimmedEmail = email.trim();
 
+        if (isAdminLoginMode && !isAdminEmailAddress(cleanEmail)) {
+          setError(`Access denied: Only ${PRIMARY_ADMIN_EMAIL} can log into the Admin Dashboard.`);
+          setLoading(false);
+          return;
+        }
+
         try {
           const userCredential = await signInWithEmailAndPassword(auth, email.trim(), password);
           const user = userCredential.user;
@@ -814,8 +849,9 @@ export default function AuthPage({
                 userDocExists = true;
                 userData = cached;
                 quotaFallbackUsed = true;
-              } else if (user.emailVerified) {
+              } else if (user.emailVerified || hasPendingVerifySync(user.uid) || isAdminEmailAddress(user.email || cleanEmail)) {
                 const chosenRole = typeof window !== "undefined" && sessionStorage.getItem("shopiversity_chosen_role") === "seller" ? "seller" : "buyer";
+                const resolvedAdmin = isAdminEmailAddress(user.email || cleanEmail);
                 userDocExists = true;
                 quotaFallbackUsed = true;
                 userData = {
@@ -824,13 +860,13 @@ export default function AuthPage({
                   username: generateSmartUsername(user.displayName || cleanEmail || "User"),
                   email: (user.email || cleanEmail).toLowerCase(),
                   phoneNumber: user.phoneNumber || "",
-                  role: chosenRole,
-                  activeRole: chosenRole,
+                  role: resolvedAdmin ? "admin" : chosenRole,
+                  activeRole: resolvedAdmin ? "buyer" : chosenRole,
                   isVerified: true,
                   isSuspended: false,
                   reportCount: 0,
                   createdAt: user.metadata?.creationTime || new Date().toISOString(),
-                  profileCompleted: false
+                  profileCompleted: resolvedAdmin
                 } as UserProfile;
               } else {
                 setError("Daily database read quota reached, and no verified local session cache exists for this device yet. If you haven't verified your email, tap below or use Continue with Google.");
@@ -845,7 +881,7 @@ export default function AuthPage({
           }
 
           if (!userDocExists) {
-            // Check if this UID is a Logistics Partner or has an unsynced local profile
+            // Check if this UID is a Logistics Partner, has an unsynced local profile, or has an existing profile by email
             const pendingCached = hasPendingProfileSync(user.uid) ? getCachedUserProfile(user.uid) : null;
             if (pendingCached) {
               userDocExists = true;
@@ -859,8 +895,52 @@ export default function AuthPage({
                 if (logCompDoc.exists()) {
                   userDocExists = true;
                   userData = { role: "logistics", state: "Logistics Partner", email: user.email || cleanEmail };
+                } else if (cleanEmail) {
+                  const [emailSnap, logEmailSnap] = await Promise.all([
+                    getDocs(query(collection(db, "users"), where("email", "==", cleanEmail))).catch(() => ({ docs: [] } as any)),
+                    getDocs(query(collection(db, "logistics_companies"), where("email", "==", cleanEmail))).catch(() => ({ docs: [] } as any))
+                  ]);
+                  if (!logEmailSnap.empty) {
+                    userDocExists = true;
+                    userData = { role: "logistics", state: "Logistics Partner", email: cleanEmail };
+                  } else if (!emailSnap.empty) {
+                    const activeMatched = emailSnap.docs
+                      .map((d: any) => ({ uid: d.id, ...d.data() }))
+                      .filter((d: any) => !d.isDeleted);
+                    const picked = activeMatched.find((d: any) => d.isVerified && !d.isSuspended) || activeMatched.find((d: any) => d.isVerified) || activeMatched[0];
+                    if (picked) {
+                      const migrated = { ...picked, uid: user.uid, hasPassword: true };
+                      delete migrated.id;
+                      await setDoc(doc(db, "users", user.uid), migrated, { merge: true }).catch(() => {});
+                      userDocExists = true;
+                      userData = migrated;
+                    }
+                  }
                 }
               } catch {}
+
+              if (!userDocExists && isAdminEmailAddress(cleanEmail)) {
+                const fallbackAdminProfile: UserProfile = {
+                  uid: user.uid,
+                  displayName: user.displayName || "Shopiversity Admin",
+                  username: generateSmartUsername(user.displayName || "Admin"),
+                  email: cleanEmail,
+                  phoneNumber: user.phoneNumber || "",
+                  role: "admin",
+                  activeRole: "buyer",
+                  strikeCount: 0,
+                  isVerified: true,
+                  isSuspended: false,
+                  reportCount: 0,
+                  createdAt: user.metadata?.creationTime || new Date().toISOString(),
+                  profileCompleted: true,
+                  authProvider: "password",
+                  hasPassword: true
+                };
+                await setDoc(doc(db, "users", user.uid), fallbackAdminProfile, { merge: true }).catch(() => {});
+                userDocExists = true;
+                userData = fallbackAdminProfile;
+              }
             }
           }
 
@@ -899,13 +979,34 @@ export default function AuthPage({
           }
 
           if (userDocExists && userData) {
-            if (userData.isSuspended) {
+            const isTempSuspensionExpired = Boolean(
+              userData.isSuspended &&
+              userData.suspendedUntil &&
+              new Date(userData.suspendedUntil).getTime() <= Date.now()
+            );
+            if (isTempSuspensionExpired) {
+              userData = { ...userData, isSuspended: false, suspendedUntil: null };
+              await updateDoc(doc(db, "users", user.uid), {
+                isSuspended: false,
+                suspendedUntil: null
+              }).catch(() => {});
+            }
+
+            if (userData.isSuspended && isAdminEmailAddress(cleanEmail)) {
+              userData = { ...userData, isSuspended: false, suspendedUntil: null };
+              await updateDoc(doc(db, "users", user.uid), {
+                isSuspended: false,
+                suspendedUntil: null
+              }).catch(() => {});
+            } else if (userData.isSuspended) {
               await signOut(auth);
-              setError("Your account has been suspended for violating SHOPIVERSITY terms. Please contact support if you believe this is a mistake.");
+              const reasonText = userData.suspensionReason ? ` Reason: ${userData.suspensionReason}.` : "";
+              const untilText = userData.suspendedUntil ? ` Scheduled reactivation: ${new Date(userData.suspendedUntil).toLocaleString()}.` : "";
+              setError(`Your account (${cleanEmail}) is currently suspended.${reasonText}${untilText} Please contact support or ask an active admin to lift the suspension.`);
               setLoading(false);
               return;
             }
-            if (userData.strikeCount >= 3) {
+            if (userData.strikeCount >= 3 && !isAdminEmailAddress(cleanEmail)) {
               await signOut(auth);
               setError("Your account has been permanently suspended due to receiving 3 strikes. Please contact support.");
               setLoading(false);
@@ -1013,11 +1114,16 @@ export default function AuthPage({
                   isLogisticsAccount = true;
                 }
                 preCheckSucceeded = true;
-                if (usersLowerSnap.empty && usersRawSnap.empty) {
+                const combinedDocs = [...usersLowerSnap.docs, ...usersRawSnap.docs].filter((d: any) => !d.data()?.isDeleted);
+                if (combinedDocs.length === 0) {
                   preCheckConfirmedNotFound = true;
                 } else {
-                  matchedUserDocData = (!usersLowerSnap.empty ? usersLowerSnap.docs[0] : usersRawSnap.docs[0]).data();
-                  if (matchedUserDocData?.role === "logistics") {
+                  const allMatched = combinedDocs.map((d: any) => d.data());
+                  matchedUserDocData =
+                    allMatched.find((d: any) => d.hasPassword || d.authProvider === "password") ||
+                    allMatched.find((d: any) => d.isVerified) ||
+                    allMatched[0];
+                  if (matchedUserDocData?.role === "logistics" && !matchedUserDocData?.hasPassword) {
                     isLogisticsAccount = true;
                   }
                 }
@@ -2150,6 +2256,12 @@ export default function AuthPage({
 
   const processGoogleUser = async (user: any) => {
     const cleanGoogleEmail = (user.email || "").toLowerCase().trim();
+    if (isAdminLoginMode && !isAdminEmailAddress(cleanGoogleEmail)) {
+      await signOut(auth).catch(() => {});
+      setError(`Access denied: Signed in with ${cleanGoogleEmail || "another email"}. Only ${PRIMARY_ADMIN_EMAIL} can log into the Admin Dashboard.`);
+      setLoading(false);
+      return;
+    }
     const authMode = typeof window !== "undefined" ? sessionStorage.getItem("shopiversity_auth_mode") : null;
     const isInLoginMode = isLogin || authMode === "login";
     let isLogisticsEmail = false;
@@ -2163,23 +2275,70 @@ export default function AuthPage({
         userDocExists = true;
         userDocData = userDoc.data();
       } else if (cleanGoogleEmail) {
-        // Any docs matching this email with a different UID came from an account deleted in Firebase Authentication: purge them cleanly
         const [emailSnap, staleLogSnap] = await Promise.all([
           getDocs(query(collection(db, "users"), where("email", "==", cleanGoogleEmail))).catch(() => ({ docs: [] } as any)),
           getDocs(query(collection(db, "logistics_companies"), where("email", "==", cleanGoogleEmail))).catch(() => ({ docs: [] } as any))
         ]);
-        const staleGoogleUids = new Set<string>();
-        for (const d of [...emailSnap.docs, ...staleLogSnap.docs]) {
-          if (d.id && d.id !== user.uid) {
-            staleGoogleUids.add(d.id);
-          }
+        if (staleLogSnap.docs.length > 0) {
+          isLogisticsEmail = true;
         }
-        for (const staleUid of staleGoogleUids) {
-          await cascadeDeleteUserAccount(staleUid, undefined, {
-            skipAuthDelete: true,
-            skipOrderGuards: true,
-            skipEmail: true
-          });
+        const activeEmailDocs = emailSnap.docs
+          .map((d: any) => ({ docId: d.id, ...d.data() }))
+          .filter((d: any) => !d.isDeleted);
+
+        if (isInLoginMode && activeEmailDocs.length > 0) {
+          // Recover/link existing active profile matching this Google email instead of deleting it
+          const picked =
+            activeEmailDocs.find((d: any) => d.isVerified && !d.isSuspended) ||
+            activeEmailDocs.find((d: any) => d.isVerified) ||
+            activeEmailDocs[0];
+          const migrated = {
+            ...picked,
+            uid: user.uid,
+            email: cleanGoogleEmail,
+            isGoogleAccount: true
+          };
+          delete migrated.docId;
+          await setDoc(doc(db, "users", user.uid), migrated, { merge: true }).catch(() => {});
+          userDocExists = true;
+          userDocData = migrated;
+        } else if (isInLoginMode && isAdminEmailAddress(cleanGoogleEmail)) {
+          const recoveredAdmin: UserProfile = {
+            uid: user.uid,
+            displayName: user.displayName || "Shopiversity Admin",
+            username: generateSmartUsername(user.displayName || "Admin"),
+            email: cleanGoogleEmail,
+            phoneNumber: user.phoneNumber || "",
+            role: "admin",
+            activeRole: "buyer",
+            strikeCount: 0,
+            isVerified: true,
+            isSuspended: false,
+            reportCount: 0,
+            createdAt: user.metadata?.creationTime || new Date().toISOString(),
+            profileCompleted: true,
+            authProvider: "google",
+            isGoogleAccount: true,
+            hasPassword: false
+          };
+          await setDoc(doc(db, "users", user.uid), recoveredAdmin, { merge: true }).catch(() => {});
+          userDocExists = true;
+          userDocData = recoveredAdmin;
+        } else if (!isInLoginMode) {
+          // During explicit Sign Up, purge stale docs left from an Auth-deleted account before creating fresh profile
+          const staleGoogleUids = new Set<string>();
+          for (const d of [...emailSnap.docs, ...staleLogSnap.docs]) {
+            if (d.id && d.id !== user.uid) {
+              staleGoogleUids.add(d.id);
+            }
+          }
+          for (const staleUid of staleGoogleUids) {
+            await cascadeDeleteUserAccount(staleUid, undefined, {
+              skipAuthDelete: true,
+              skipOrderGuards: true,
+              skipEmail: true
+            });
+          }
         }
       }
     } catch (e) {
@@ -2196,8 +2355,9 @@ export default function AuthPage({
         } else if (!isInLoginMode) {
           // New Google signup during quota limit: proceed with local cache + pending sync
           userDocExists = false;
-        } else if (user.emailVerified) {
+        } else if (user.emailVerified || hasPendingVerifySync(user.uid) || isAdminEmailAddress(cleanGoogleEmail)) {
           const chosenRole = typeof window !== "undefined" && sessionStorage.getItem("shopiversity_chosen_role") === "seller" ? "seller" : "buyer";
+          const resolvedAdmin = isAdminEmailAddress(cleanGoogleEmail);
           userDocExists = true;
           userDocData = {
             uid: user.uid,
@@ -2205,13 +2365,13 @@ export default function AuthPage({
             username: generateSmartUsername(user.displayName || "User"),
             email: cleanGoogleEmail,
             phoneNumber: user.phoneNumber || "",
-            role: chosenRole,
-            activeRole: chosenRole,
+            role: resolvedAdmin ? "admin" : chosenRole,
+            activeRole: resolvedAdmin ? "buyer" : chosenRole,
             isVerified: true,
             isSuspended: false,
             reportCount: 0,
             createdAt: user.metadata?.creationTime || new Date().toISOString(),
-            profileCompleted: false,
+            profileCompleted: resolvedAdmin,
             authProvider: "google",
             isGoogleAccount: true,
             hasPassword: false
@@ -2400,14 +2560,34 @@ export default function AuthPage({
       setLoading(false);
       return;
     } else {
-      const profile = userDocData as UserProfile;
-      if (profile.isSuspended) {
+      let profile = userDocData as UserProfile;
+      const isGoogleTempExpired = Boolean(
+        profile.isSuspended &&
+        profile.suspendedUntil &&
+        new Date(profile.suspendedUntil).getTime() <= Date.now()
+      );
+      if (isGoogleTempExpired) {
+        profile = { ...profile, isSuspended: false, suspendedUntil: undefined };
+        await updateDoc(doc(db, "users", user.uid), {
+          isSuspended: false,
+          suspendedUntil: null
+        }).catch(() => {});
+      }
+      if (profile.isSuspended && isAdminEmailAddress(cleanGoogleEmail)) {
+        profile = { ...profile, isSuspended: false, suspendedUntil: undefined };
+        await updateDoc(doc(db, "users", user.uid), {
+          isSuspended: false,
+          suspendedUntil: null
+        }).catch(() => {});
+      } else if (profile.isSuspended) {
         await signOut(auth);
-        setError("Your account has been suspended for violating SHOPIVERSITY terms.");
+        const reasonText = profile.suspensionReason ? ` Reason: ${profile.suspensionReason}.` : "";
+        const untilText = profile.suspendedUntil ? ` Scheduled reactivation: ${new Date(profile.suspendedUntil).toLocaleString()}.` : "";
+        setError(`Your account (${cleanGoogleEmail}) is currently suspended.${reasonText}${untilText} Please contact support or ask an active admin to lift the suspension.`);
         setLoading(false);
         return;
       }
-      if (profile.strikeCount >= 3) {
+      if (profile.strikeCount !== undefined && profile.strikeCount >= 3 && !isAdminEmailAddress(cleanGoogleEmail)) {
         await signOut(auth);
         setError("Your account has been permanently suspended due to receiving 3 strikes.");
         setLoading(false);
@@ -2527,6 +2707,7 @@ export default function AuthPage({
 
   const handleGoogleSignIn = async () => {
     setError("");
+    setGoogleBlockedInIframe(false);
     setLoading(true);
     sessionStorage.setItem("shopiversity_auth_mode", isLogin ? "login" : "signup");
     if (!isLogin) {
@@ -2553,7 +2734,7 @@ export default function AuthPage({
         }
         if (code === "auth/unauthorized-domain") {
           const host = window.location.hostname;
-          setError(`Google Sign-In: The current domain "${host}" is not listed in your Firebase Authorized Domains. In Firebase Console, go to Authentication -> Settings -> Authorized domains and add "${host}". You can also sign up using Email & Password.`);
+          setError(`Google Sign-In blocked: The current domain "${host}" must be added to Firebase Console -> Authentication -> Settings -> Authorized domains. You can also sign in using Email & Password.`);
           setLoading(false);
           sessionStorage.removeItem("shopiversity_in_signup");
           sessionStorage.removeItem("shopiversity_google_pending");
@@ -2565,7 +2746,8 @@ export default function AuthPage({
             await signInWithRedirect(auth, googleProvider);
             return;
           } else {
-            setError("Google sign-in popup was blocked by your browser. Please allow popups for this site or use Email & Password.");
+            setGoogleBlockedInIframe(true);
+            setError("Google sign-in popup was blocked inside this embedded preview frame. Open Shopiversity in a full browser tab to sign in with Google, or use Email & Password.");
             setLoading(false);
             sessionStorage.removeItem("shopiversity_in_signup");
             sessionStorage.removeItem("shopiversity_google_pending");
@@ -2586,7 +2768,7 @@ export default function AuthPage({
         setError("");
       } else if (errorCode === "auth/unauthorized-domain") {
         const host = window.location.hostname;
-        setError(`Google Sign-In: The domain "${host}" is not authorized in Firebase. Please add "${host}" to Firebase Console > Authentication > Settings > Authorized Domains.`);
+        setError(`Google Sign-In blocked: Please add "${host}" to Firebase Console > Authentication > Settings > Authorized Domains.`);
       } else {
         console.error("Google Sign-In Error:", err);
         setError(err.message || "Google Sign-In failed. Please try signing in with email & password.");
@@ -3596,42 +3778,78 @@ export default function AuthPage({
                 )}
 
                 {error && (
-                  <div className="mb-4 p-3 bg-red-50 dark:bg-red-950/20 border border-red-150 dark:border-red-900/40 rounded text-red-705 dark:text-red-400 text-xs font-semibold leading-relaxed">
+                  <div className="mb-4 p-3 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 rounded-xl text-red-700 dark:text-red-400 text-xs font-semibold leading-relaxed space-y-2">
                     <p>{error}</p>
+                    {googleBlockedInIframe && typeof window !== "undefined" && (
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-[11px] transition-colors"
+                      >
+                        Open in Full Browser Tab for Google Sign-In
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {isAdminLoginMode && (
+                  <div className="mb-4 p-3.5 rounded-2xl bg-slate-900 dark:bg-indigo-950/70 border border-orange-500/40 text-white space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-orange-400">
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        Admin Dashboard Login
+                      </span>
+                      {onCancelAdminLogin && (
+                        <button
+                          type="button"
+                          onClick={onCancelAdminLogin}
+                          className="text-[11px] font-bold text-slate-300 hover:text-white underline bg-transparent border-none cursor-pointer"
+                        >
+                          Standard Login
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-200 leading-relaxed">
+                      Restricted exclusively to <strong className="font-mono text-amber-300">{PRIMARY_ADMIN_EMAIL}</strong>. All other email addresses are blocked.
+                    </p>
                   </div>
                 )}
 
                 {/* Responsive Mobile-First Sign In / Sign Up Mode Switcher */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-zinc-800/90 rounded-xl mb-4 border border-slate-200/70 dark:border-zinc-700/70">
-                  <button
-                    type="button"
-                    onClick={() => switchAuthMode(true)}
-                    className={cn(
-                      "min-h-[40px] sm:min-h-[38px] py-2 px-3 rounded-lg text-xs sm:text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation select-none whitespace-nowrap active:scale-95",
-                      isLogin
-                        ? "bg-white dark:bg-zinc-900 text-[#ff6b00] shadow-sm border border-slate-200/80 dark:border-zinc-700"
-                        : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
-                    )}
-                  >
-                    <span>Sign In</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchAuthMode(false)}
-                    className={cn(
-                      "min-h-[40px] sm:min-h-[38px] py-2 px-3 rounded-lg text-xs sm:text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation select-none whitespace-nowrap active:scale-95",
-                      !isLogin
-                        ? "bg-[#ff6b00] text-white shadow-sm"
-                        : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
-                    )}
-                  >
-                    <span>Sign Up</span>
-                  </button>
-                </div>
+                {!isAdminLoginMode && (
+                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-zinc-800/90 rounded-xl mb-4 border border-slate-200/70 dark:border-zinc-700/70">
+                    <button
+                      type="button"
+                      onClick={() => switchAuthMode(true)}
+                      className={cn(
+                        "min-h-[40px] sm:min-h-[38px] py-2 px-3 rounded-lg text-xs sm:text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation select-none whitespace-nowrap active:scale-95",
+                        isLogin
+                          ? "bg-white dark:bg-zinc-900 text-[#ff6b00] shadow-sm border border-slate-200/80 dark:border-zinc-700"
+                          : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
+                      )}
+                    >
+                      <span>Sign In</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchAuthMode(false)}
+                      className={cn(
+                        "min-h-[40px] sm:min-h-[38px] py-2 px-3 rounded-lg text-xs sm:text-[13px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation select-none whitespace-nowrap active:scale-95",
+                        !isLogin
+                          ? "bg-[#ff6b00] text-white shadow-sm"
+                          : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
+                      )}
+                    >
+                      <span>Sign Up</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 dark:text-zinc-100 leading-tight">
-                    {isLogin ? "Sign-In" : "Create Account"}
+                    {isAdminLoginMode ? "Admin Sign-In" : (isLogin ? "Sign-In" : "Create Account")}
                   </h1>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -4222,6 +4440,7 @@ export default function AuthPage({
           }} 
           activeTab={isLogin ? "auth" : "signup"} 
           onOpenCookieSettings={onOpenCookieSettings}
+          onOpenAdminLogin={onOpenAdminLogin}
         />
       </div>
     </div>

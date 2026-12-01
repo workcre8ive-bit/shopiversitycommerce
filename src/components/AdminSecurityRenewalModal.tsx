@@ -172,7 +172,7 @@ export default function AdminSecurityRenewalModal({
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-slate-500 font-bold">Initiating Account:</span>
-                    <span className="font-bold text-slate-700 dark:text-slate-300">{currentUser?.email || "tommzypolaris@gmail.com"}</span>
+                    <span className="font-bold text-slate-700 dark:text-slate-300">{currentUser?.email || "fashinaayomide2005@gmail.com"}</span>
                   </div>
                 </div>
               </div>

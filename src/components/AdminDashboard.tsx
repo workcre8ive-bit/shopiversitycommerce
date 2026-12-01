@@ -65,7 +65,34 @@ interface AdminDashboardProps {
   onBack?: () => void;
 }
 
-export default function AdminDashboard({ currentUser, onBack }: AdminDashboardProps) {
+export default function AdminDashboard(props: AdminDashboardProps) {
+  if (!isAdminEmailAddress(props.currentUser?.email)) {
+    return (
+      <div className="max-w-lg mx-auto my-16 p-8 bg-white dark:bg-slate-900 rounded-3xl border border-red-200 dark:border-red-900/40 text-center space-y-4 shadow-lg">
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 dark:bg-red-950/40 text-red-600 flex items-center justify-center">
+          <ShieldAlert className="w-7 h-7" />
+        </div>
+        <h2 className="text-xl font-black text-slate-900 dark:text-white">Restricted Admin Portal</h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+          Access is restricted strictly to <strong className="font-mono text-slate-800 dark:text-slate-200">fashinaayomide2005@gmail.com</strong>.
+        </p>
+        {props.onBack && (
+          <button
+            type="button"
+            onClick={props.onBack}
+            className="px-5 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl text-xs font-bold cursor-pointer"
+          >
+            Back to Marketplace
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return <AdminDashboardContent {...props} />;
+}
+
+function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<"analytics" | "users" | "products" | "one-dollar" | "escrowpay" | "payouts" | "reports" | "moderation" | "email">("analytics");
   
   // Real Firestore Collections State

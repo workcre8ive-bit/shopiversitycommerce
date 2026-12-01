@@ -251,6 +251,15 @@ export default function StorefrontSettingsTab({ user }: StorefrontSettingsTabPro
         publicContact: null,
         businessName: settings.businessName || ""
       });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("sellers-updated", {
+          detail: {
+            uid: user.uid,
+            businessName: settings.businessName || user.businessName || "",
+            storefrontSettings: nextSettings
+          }
+        }));
+      }
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
     } catch (error) {

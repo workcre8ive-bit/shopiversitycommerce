@@ -1,17 +1,18 @@
 import React from "react";
-import { ShieldCheck, HelpCircle, Heart, Store, FileText, ArrowRight, Sparkles, AlertCircle, Cookie, RotateCcw, MapPin } from "lucide-react";
+import { ShieldCheck, HelpCircle, Heart, Store, FileText, ArrowRight, Sparkles, AlertCircle, Cookie, RotateCcw, MapPin, Lock } from "lucide-react";
 import Logo from "./Logo";
 
 interface FooterProps {
   setActiveTab: (tab: string) => void;
   activeTab: string;
   onOpenCookieSettings?: () => void;
+  onOpenAdminLogin?: () => void;
   onLogoClick?: () => void;
   currentUser?: any;
   activeRole?: string;
 }
 
-export default function Footer({ setActiveTab, activeTab, onOpenCookieSettings, onLogoClick, currentUser, activeRole }: FooterProps) {
+export default function Footer({ setActiveTab, activeTab, onOpenCookieSettings, onOpenAdminLogin, onLogoClick, currentUser, activeRole }: FooterProps) {
   const handleLogoClick = () => {
     if (onLogoClick) {
       onLogoClick();
@@ -195,6 +196,20 @@ export default function Footer({ setActiveTab, activeTab, onOpenCookieSettings, 
                   >
                     <Cookie className="w-3 h-3 text-[#ff6b00]" />
                     <span>Manage Cookie Preferences</span>
+                  </button>
+                </li>
+              )}
+              {onOpenAdminLogin && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={onOpenAdminLogin}
+                    className={`hover:text-[#ff6b00] transition-colors bg-transparent border-none p-0 cursor-pointer text-left py-1 flex items-center gap-1.5 ${
+                      activeTab === "admin" ? "text-[#ff6b00]" : "text-slate-400"
+                    }`}
+                  >
+                    <Lock className="w-3 h-3 text-[#ff6b00]" />
+                    <span>Admin Dashboard Login</span>
                   </button>
                 </li>
               )}
