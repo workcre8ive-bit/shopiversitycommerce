@@ -71,6 +71,13 @@ export interface UserProfile {
   recipientCode?: string;
   subaccountCode?: string;
   hibernatedUntil?: string;
+  hibernatedAt?: string;
+  isHibernated?: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
+  chatSuspendedUntil?: string;
+  productSuspendedUntil?: string;
+  unbanHistory?: Array<{ action: string; timestamp: string; reason?: string; actor?: string }>;
   profileCompleted?: boolean;
   hasMadePurchase?: boolean;
   bankDetails?: {
@@ -235,9 +242,12 @@ export interface Order {
   uniqueOrderId?: string;
   uniqueProductId?: string;
   buyerId: string;
+  buyerCode?: string;
   buyerName: string;
   buyerPhone: string;
   sellerId: string;
+  sellerCode?: string;
+  logisticsCode?: string;
   productId: string;
   productName: string;
   productImageUrl?: string;
@@ -654,3 +664,82 @@ export interface EventGuest {
   name: string;
   status: "invited" | "attending" | "declined";
 }
+
+export type UserInteractionAction =
+  | "view"
+  | "cart_add"
+  | "cart_remove"
+  | "wishlist_add"
+  | "order_placed"
+  | "product_deleted"
+  | "delivery";
+
+export interface UserInteraction {
+  id: string;
+  userId: string;
+  userCode?: string;
+  userName?: string;
+  userEmail?: string;
+  productId: string;
+  productName: string;
+  productPrice: number;
+  productImageUrl?: string;
+  category?: string;
+  sellerId?: string;
+  sellerName?: string;
+  action: UserInteractionAction;
+  quantity?: number;
+  amountPaid?: number;
+  orderId?: string;
+  notes?: string;
+  timestamp: string;
+}
+
+export interface DeletedUserArchive {
+  id: string;
+  uid: string;
+  userCode: string;
+  email: string;
+  displayName: string;
+  username?: string;
+  role?: string;
+  phoneNumber?: string;
+  schoolName?: string;
+  state?: string;
+  profile: UserProfile;
+  deletedAt: string;
+  deletedBy?: string;
+  restoredAt?: string;
+  totalPaid: number;
+  totalSellerRevenue: number;
+  totalDelivered: number;
+  orderedProducts: any[];
+  soldProducts: any[];
+  deletedProducts: any[];
+  cartInteractions: any[];
+  viewedProducts: any[];
+  wishlistedProducts: any[];
+  deliveredOrders: any[];
+  ordersSnapshot: any[];
+  productsSnapshot: any[];
+}
+
+export interface AdminInboxMessage {
+  id: string;
+  source: "support" | "feedback" | "email_dispatch" | "system";
+  ticketId?: string;
+  fromEmail: string;
+  fromName: string;
+  userId?: string;
+  userCode?: string;
+  toEmail: string;
+  forwardedTo?: string;
+  category?: string;
+  subject: string;
+  message: string;
+  status: "unread" | "open" | "replied" | "resolved";
+  createdAt: string;
+  repliedAt?: string;
+  replyMessage?: string;
+}
+

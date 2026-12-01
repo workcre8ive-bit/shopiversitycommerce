@@ -14,6 +14,7 @@ import {
   onSnapshot
 } from "firebase/firestore";
 import { Product, WishlistItem, UserProfile } from "../types";
+import { trackUserInteraction } from "./interactionTracker";
 
 export const WISHLIST_UPDATED_EVENT = "shopiversity-wishlist-updated";
 
@@ -79,6 +80,18 @@ export async function toggleWishlist(
       };
 
       await setDoc(wishlistDocRef, wishlistItem);
+
+      void trackUserInteraction({
+        action: "wishlist_add",
+        productId: product.id,
+        productName: product.name || "Product",
+        productPrice: wishlistItem.productPrice,
+        productImageUrl: wishlistItem.productImageUrl,
+        category: product.category,
+        sellerId: product.sellerId,
+        sellerName: product.sellerName,
+        user: user as any
+      });
 
       try {
         await updateDoc(userDocRef, {

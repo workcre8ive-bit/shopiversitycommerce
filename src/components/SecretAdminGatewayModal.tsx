@@ -1,19 +1,19 @@
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { 
-  ShieldCheck, 
-  KeyRound, 
+import {
+  ShieldCheck,
+  KeyRound,
   LogIn,
   LogOut,
-  AlertTriangle, 
-  Loader2, 
-  X, 
+  AlertTriangle,
+  Loader2,
+  X,
   Send,
   CheckCircle2,
   ArrowRight
 } from "lucide-react";
 import { resolvePublicWebsiteOrigin } from "../../shared/emailTemplates";
-import { PRIMARY_ADMIN_EMAIL, isAdminEmailAddress } from "../constants/admins";
+import { isAdminEmailAddress } from "../constants/admins";
 
 interface SecretAdminGatewayModalProps {
   isOpen: boolean;
@@ -23,7 +23,6 @@ interface SecretAdminGatewayModalProps {
   onSwitchAccount?: () => void;
   currentSignedInEmail?: string | null;
   initialPasskey?: string;
-  initialEmail?: string;
 }
 
 export default function SecretAdminGatewayModal({
@@ -33,8 +32,7 @@ export default function SecretAdminGatewayModal({
   onOpenAuthLogin,
   onSwitchAccount,
   currentSignedInEmail,
-  initialPasskey = "",
-  initialEmail = PRIMARY_ADMIN_EMAIL
+  initialPasskey = ""
 }: SecretAdminGatewayModalProps) {
   const [passkey, setPasskey] = React.useState(initialPasskey);
   const [loading, setLoading] = React.useState(false);
@@ -63,7 +61,7 @@ export default function SecretAdminGatewayModal({
 
   const handleVerify = async (keyToVerify?: string) => {
     if (isWrongSignedInAccount) {
-      setError(`Access denied for ${cleanSignedIn}. Only ${PRIMARY_ADMIN_EMAIL} can log into the Admin Dashboard.`);
+      setError("Access denied. This account does not have administrator permissions.");
       return;
     }
 
@@ -81,27 +79,27 @@ export default function SecretAdminGatewayModal({
       const res = await fetch("/api/admin/verify-passkey", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passkey: key, email: PRIMARY_ADMIN_EMAIL })
+        body: JSON.stringify({ passkey: key, email: cleanSignedIn || undefined })
       });
 
       const data = await res.json();
 
-      if (res.ok && data.valid && isAdminEmailAddress(data.adminEmail || PRIMARY_ADMIN_EMAIL)) {
+      if (res.ok && data.valid) {
         if (isAuthorizedSignedIn) {
-          setSuccessMessage("Super-Admin Passkey Verified! Loading Admin Operations...");
+          setSuccessMessage("Administrator Passkey Verified! Loading Admin Operations...");
           setTimeout(() => {
             onAdminAuthenticated();
             onClose();
           }, 600);
         } else {
-          setSuccessMessage(`Passkey verified! Sign in as ${PRIMARY_ADMIN_EMAIL} to open Admin Operations.`);
+          setSuccessMessage("Passkey verified! Continue with an authorized Google administrator account.");
           setTimeout(() => {
             onAdminAuthenticated();
             onClose();
           }, 700);
         }
       } else {
-        setError(data.message || "Invalid or expired admin passkey. Request new credentials below.");
+        setError(data.message || "Invalid or expired admin passkey.");
       }
     } catch {
       setError("Network error while validating passkey. Please try again.");
@@ -112,7 +110,7 @@ export default function SecretAdminGatewayModal({
 
   const handleDispatchNewCredentials = async () => {
     if (isWrongSignedInAccount) {
-      setError(`Access denied for ${cleanSignedIn}. Only ${PRIMARY_ADMIN_EMAIL} can request admin credentials.`);
+      setError("Access denied. Only an authorized administrator can request credentials.");
       return;
     }
 
@@ -125,9 +123,7 @@ export default function SecretAdminGatewayModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          adminEmail: PRIMARY_ADMIN_EMAIL,
           adminName: "Executive Administrator",
-          targetNotificationEmail: PRIMARY_ADMIN_EMAIL,
           triggerReason: "Secret Gateway On-Demand Dispatch",
           origin: resolvePublicWebsiteOrigin(window.location.origin)
         })
@@ -135,7 +131,7 @@ export default function SecretAdminGatewayModal({
 
       const data = await res.json();
       if (res.ok && data.success) {
-        setSuccessMessage(`Fresh credentials & secure link sent strictly to ${PRIMARY_ADMIN_EMAIL}!`);
+        setSuccessMessage("Fresh credentials and login link have been sent to the designated administrator inbox.");
         setDispatchedDetails({
           passkey: data.sessionPasskey,
           token: data.sessionToken
@@ -183,7 +179,7 @@ export default function SecretAdminGatewayModal({
               </div>
             </div>
             <p className="text-xs text-slate-300">
-              Restricted exclusively to <strong className="text-amber-300 font-mono">{PRIMARY_ADMIN_EMAIL}</strong>.
+              Restricted exclusively to authorized Google administrator accounts.
             </p>
           </div>
 
@@ -194,9 +190,9 @@ export default function SecretAdminGatewayModal({
                 <div className="flex items-start gap-3">
                   <AlertTriangle className="w-5 h-5 shrink-0 text-red-500 mt-0.5" />
                   <div>
-                    <p className="font-black">Unauthorized Account Signed In</p>
+                    <p className="font-black">Access Denied</p>
                     <p className="mt-0.5 leading-relaxed">
-                      You are currently signed in as <strong className="font-mono">{cleanSignedIn}</strong>. Only <strong className="font-mono">{PRIMARY_ADMIN_EMAIL}</strong> can log into the Admin Dashboard.
+                      Your current session does not have administrator permissions. Sign out and authenticate with an authorized Google administrator account.
                     </p>
                   </div>
                 </div>
@@ -210,7 +206,7 @@ export default function SecretAdminGatewayModal({
                     className="w-full py-2.5 px-4 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>Sign Out &amp; Sign In as {PRIMARY_ADMIN_EMAIL}</span>
+                    <span>Sign Out &amp; Continue with Google Admin Login</span>
                   </button>
                 )}
               </div>
@@ -246,7 +242,7 @@ export default function SecretAdminGatewayModal({
                 className="w-full py-3.5 px-4 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-2xl font-black text-xs uppercase tracking-wider shadow-md hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
-                <span>Sign In as {PRIMARY_ADMIN_EMAIL}</span>
+                <span>Sign In with Google Admin Portal</span>
               </button>
             )}
 
@@ -269,7 +265,7 @@ export default function SecretAdminGatewayModal({
                   <div>
                     <label className="block text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
                       <span>Or Enter Admin Passkey</span>
-                      <span className="text-[10px] text-slate-400 font-normal">Sent to admin email</span>
+                      <span className="text-[10px] text-slate-400 font-normal">Sent to authorized inbox</span>
                     </label>
                     <div className="relative">
                       <KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
@@ -277,7 +273,7 @@ export default function SecretAdminGatewayModal({
                         type="text"
                         value={passkey}
                         onChange={(e) => setPasskey(e.target.value)}
-                        placeholder="e.g. SPV-ADM-748291"
+                        placeholder="Enter administrator passkey"
                         className="w-full pl-12 pr-4 py-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl text-sm font-mono font-bold tracking-wider text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500/50"
                       />
                     </div>
@@ -313,7 +309,7 @@ export default function SecretAdminGatewayModal({
                     {requestingNew ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
-                        <span>Sending Fresh Credentials to Email...</span>
+                        <span>Sending Fresh Credentials...</span>
                       </>
                     ) : (
                       <>
@@ -322,9 +318,6 @@ export default function SecretAdminGatewayModal({
                       </>
                     )}
                   </button>
-                  <p className="text-[11px] text-center text-slate-400">
-                    Authorized Admin: <strong className="text-slate-600 dark:text-slate-300 font-mono">{PRIMARY_ADMIN_EMAIL}</strong>
-                  </p>
                 </div>
               </>
             )}

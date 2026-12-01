@@ -74,6 +74,29 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
         createdAt: new Date().toISOString()
       };
       const docRef = await addDoc(collection(db, "supportTickets"), ticketData);
+      const generatedTicketId = `TCK-${docRef.id.slice(-6).toUpperCase()}`;
+
+      // 1b. Persist into admin_inbox for live Admin Dashboard Desk viewing
+      try {
+        const userCode = user?.uniqueCode || user?.userCode || (currentUid !== "guest" ? `USR-${currentUid.substring(0, 6).toUpperCase()}` : "USR-GUEST");
+        await addDoc(collection(db, "admin_inbox"), {
+          source: mode === "feedback" ? "feedback" : "support",
+          ticketId: generatedTicketId,
+          fromEmail: currentEmail || "guest@shopiversity.com",
+          fromName: senderName || user?.displayName || "Guest user",
+          userId: currentUid,
+          userCode,
+          toEmail: supportEmail,
+          forwardedTo: "executive-desk",
+          category: selectedCategory || (mode === "support" ? "Support Inquiry" : "Feedback"),
+          subject: subject || selectedCategory || "General Inquiry",
+          message,
+          status: "unread",
+          createdAt: new Date().toISOString()
+        });
+      } catch (inboxErr) {
+        console.warn("Admin inbox mirror write notice:", inboxErr);
+      }
 
       // 2. Dispatch live email to mailinfo@shopiversity.shop & customer confirmation via Brevo backend
       try {
@@ -88,7 +111,7 @@ export default function SupportPage({ user, onBack, mode = "support" }: SupportP
               subject: subject || "Support Request",
               message,
               mode,
-              ticketId: `TCK-${docRef.id.slice(-6).toUpperCase()}`
+              ticketId: generatedTicketId
             })
           });
           if (!res.ok) {

@@ -252,6 +252,113 @@ export async function cascadeDeleteUserAccount(
       );
     }
 
+    // 0D. Archive full Admin dossier snapshot BEFORE deletion so deleted accounts remain inspectable in Admin Dashboard
+    try {
+      const [
+        bOrdersSnap,
+        sOrdersSnap,
+        lOrdersSnap,
+        sProdSnap,
+        uProdSnap,
+        ixSnap,
+        histSnap,
+        wishSnap
+      ] = await Promise.all([
+        getDocs(query(collection(db, "orders"), where("buyerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "orders"), where("sellerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "orders"), where("logisticsId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "products"), where("sellerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "products"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "user_interactions"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "product_history"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "wishlists"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any))
+      ]);
+
+      const buyerOrdersData = bOrdersSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+      const sellerOrdersData = sOrdersSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+      const logisticsOrdersData = lOrdersSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+      const prodDocsMap = new Map<string, any>();
+      [...sProdSnap.docs, ...uProdSnap.docs].forEach((d: any) => prodDocsMap.set(d.id, { id: d.id, ...d.data() }));
+      const productsSnapshot = Array.from(prodDocsMap.values());
+      const interactionsData = ixSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+      const historyData = histSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+      const wishlistData = wishSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+
+      const userCode = String(
+        userSnapshot?.uniqueCode || userSnapshot?.userCode || `USR-${uid.substring(0, 6).toUpperCase()}`
+      ).toUpperCase();
+
+      const totalPaid = buyerOrdersData.reduce((sum: number, o: any) => sum + Number(o.totalPrice || 0), 0);
+      const totalSellerRevenue = sellerOrdersData.reduce((sum: number, o: any) => sum + Number(o.sellerEarnings || o.totalPrice || 0), 0);
+
+      const cartInteractions = interactionsData
+        .filter((ix: any) => ix.action === "cart_add" || ix.action === "cart_remove")
+        .slice(0, 100);
+      const deletedProductsIx = interactionsData
+        .filter((ix: any) => ix.action === "product_deleted")
+        .slice(0, 100);
+      const viewedProductsIx = [
+        ...interactionsData.filter((ix: any) => ix.action === "view"),
+        ...historyData.map((h: any) => ({
+          productId: h.productId,
+          productName: h.productName,
+          productPrice: h.productPrice,
+          productImageUrl: h.productImageUrl,
+          timestamp: h.viewedAt
+        }))
+      ].slice(0, 100);
+      const wishlistedProductsIx = [
+        ...interactionsData.filter((ix: any) => ix.action === "wishlist_add"),
+        ...wishlistData.map((w: any) => ({
+          productId: w.productId,
+          productName: w.productName,
+          productPrice: w.productPrice,
+          productImageUrl: w.productImageUrl,
+          timestamp: w.createdAt
+        }))
+      ].slice(0, 100);
+
+      const archivePayload = {
+        uid,
+        userCode,
+        email: capturedEmail.toLowerCase(),
+        displayName: capturedName,
+        username: String(userSnapshot?.username || ""),
+        role: capturedRole,
+        phoneNumber: String(userSnapshot?.phoneNumber || userSnapshot?.phone || ""),
+        schoolName: String(userSnapshot?.schoolName || userSnapshot?.school || ""),
+        state: String(userSnapshot?.state || ""),
+        profile: {
+          ...(userSnapshot || {}),
+          uid,
+          uniqueCode: userCode,
+          email: capturedEmail.toLowerCase(),
+          displayName: capturedName,
+          role: capturedRole,
+          isDeleted: true,
+          deletedAt: new Date().toISOString()
+        },
+        deletedAt: new Date().toISOString(),
+        deletedBy: auth.currentUser?.email || "user_or_admin",
+        totalPaid,
+        totalSellerRevenue,
+        totalDelivered: logisticsOrdersData.length,
+        orderedProducts: buyerOrdersData.slice(0, 100),
+        soldProducts: sellerOrdersData.slice(0, 100),
+        deletedProducts: [...deletedProductsIx, ...productsSnapshot.map((p: any) => ({ ...p, deletedReason: "account_deleted" }))].slice(0, 100),
+        cartInteractions,
+        viewedProducts: viewedProductsIx,
+        wishlistedProducts: wishlistedProductsIx,
+        deliveredOrders: logisticsOrdersData.slice(0, 100),
+        ordersSnapshot: Array.from(new Map([...buyerOrdersData, ...sellerOrdersData, ...logisticsOrdersData].map((o: any) => [o.id, o])).values()).slice(0, 150),
+        productsSnapshot: productsSnapshot.slice(0, 150)
+      };
+
+      await setDoc(doc(db, "deleted_user_archives", uid), archivePayload, { merge: true });
+    } catch (archiveErr) {
+      console.warn("[CASCADE DELETE] Archive snapshot notice:", archiveErr);
+    }
+
     console.log(`[CASCADE DELETE] Eligibility passed. Beginning complete purge of account ${uid} across Firebase and website...`);
 
     let deletedProductsCount = 0;
