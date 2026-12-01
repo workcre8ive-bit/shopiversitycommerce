@@ -83,6 +83,7 @@ import Footer from "./components/Footer";
 import OneDollarBanner from "./components/OneDollarBanner";
 import OneDollarSection from "./components/OneDollarSection";
 import EscrowReturnPage from "./components/EscrowReturnPage";
+import InfiniteMarqueeTrack from "./components/InfiniteMarqueeTrack";
 import { cn } from "./lib/utils";
 import { 
   Search, 
@@ -131,6 +132,20 @@ const ALL_CATEGORIES = [
   "Creative & Design", "Academic & Tutoring", "Home & Personal Care", "Tech & Digital", 
   "Logistics & Errands", "Sports & Outdoors", "Musical Instruments", 
   "Collectibles & Art", "Jobs & Internships", "Other"
+];
+
+const MARKETPLACE_FILTER_CATEGORIES = [
+  "All",
+  ...ALL_CATEGORIES.filter(
+    (c) =>
+      ![
+        "Creative & Design",
+        "Academic & Tutoring",
+        "Tech & Digital",
+        "Logistics & Errands",
+        "Jobs & Internships",
+      ].includes(c)
+  ),
 ];
 
 const getCategoryEmoji = (category: string) => {
@@ -3033,15 +3048,21 @@ export default function App() {
                           </button>
                         </div>
 
-                        <div className="flex items-stretch gap-3.5 overflow-x-auto pb-3 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
-                          {sellers.map((seller, sIdx) => {
+                        <InfiniteMarqueeTrack<UserProfile>
+                          items={sellers}
+                          speedPxPerSec={34}
+                          gapClassName="gap-3.5"
+                          trackClassName="items-stretch"
+                          className="pb-3 -mx-4 px-4 sm:mx-0 sm:px-0"
+                          ariaLabel="Campus Storefronts"
+                          renderItem={(seller, copyKey) => {
                             const storeName = seller.storefrontSettings?.businessName?.trim() || seller.businessName?.trim() || seller.displayName?.trim() || "Campus Storefront";
                             const accent = seller.storefrontSettings?.primaryColor || "#ff6b00";
                             const bannerUrl = seller.storefrontSettings?.bannerUrl;
                             const sellerProductCount = products.filter(p => p.sellerId === seller.uid && !p.isDeleted && !p.isDraft && p.status !== "draft").length;
                             return (
                               <div
-                                key={`market-sf-${seller.uid || sIdx}-${sIdx}`}
+                                key={`market-sf-${seller.uid || "seller"}-${copyKey}`}
                                 onClick={() => {
                                   setViewingSellerId(seller.uid);
                                   setActiveTab("market");
@@ -3085,8 +3106,8 @@ export default function App() {
                                 </div>
                               </div>
                             );
-                          })}
-                        </div>
+                          }}
+                        />
                       </div>
                     )}
 
@@ -3151,13 +3172,20 @@ export default function App() {
                       </div>
                     </motion.div>
 
-                    {/* Horizontally Scrollable Category Pill Navigation */}
-                    <div className="flex items-center gap-2.5 overflow-x-auto pb-4 pt-1 scrollbar-none -mx-4 px-4 sm:mx-0 sm:px-0">
-                      {["All", ...ALL_CATEGORIES.filter(c => !["Creative & Design", "Academic & Tutoring", "Tech & Digital", "Logistics & Errands", "Jobs & Internships"].includes(c))].map((category, catIdx) => {
+                    {/* Endless-Loop Category Pill Navigation */}
+                    <InfiniteMarqueeTrack<string>
+                      items={MARKETPLACE_FILTER_CATEGORIES}
+                      speedPxPerSec={28}
+                      gapClassName="gap-2.5"
+                      trackClassName="items-center"
+                      className="pb-4 pt-1 -mx-4 px-4 sm:mx-0 sm:px-0"
+                      ariaLabel="Marketplace Categories"
+                      renderItem={(category, copyKey) => {
                         const isSelected = filterCategory === category;
                         return (
                           <button
-                            key={`cat-pill-${category}-${catIdx}`}
+                            key={`cat-pill-${category}-${copyKey}`}
+                            type="button"
                             onClick={() => setFilterCategory(category)}
                             className={cn(
                               "whitespace-nowrap px-4 py-2 rounded-full text-xs font-semibold transition-all duration-300 border select-none cursor-pointer shrink-0 shadow-sm",
@@ -3169,8 +3197,8 @@ export default function App() {
                             {getCategoryEmoji(category)}
                           </button>
                         );
-                      })}
-                    </div>
+                      }}
+                    />
 
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-6 mt-6">
                       <div className="flex items-center gap-2">

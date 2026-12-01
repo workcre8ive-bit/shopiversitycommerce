@@ -64,6 +64,7 @@ export interface UserProfile {
   country?: string;
   businessPhoneNumber?: string;
   businessName?: string;
+  description?: string;
   sellerType?: "goods" | "services" | "both";
   gender?: "male" | "female" | "other";
   paystackConnected?: boolean;
