@@ -2527,7 +2527,7 @@ export default function App() {
 
 
         {/* Content Area */}
-        <main ref={mainContentRef} id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto bg-white dark:bg-zinc-950 scroll-smooth outline-none">
+        <main ref={mainContentRef} id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto overflow-x-hidden bg-white dark:bg-zinc-950 scroll-smooth outline-none">
           {firestoreQuotaExceeded && (
             <div className="bg-red-500/10 dark:bg-red-950/50 border-b border-red-500/30 px-4 py-3 text-xs text-red-900 dark:text-red-200 flex items-start sm:items-center justify-between gap-3 font-medium">
               <div className="flex items-start sm:items-center gap-2.5">
@@ -3604,7 +3604,7 @@ export default function App() {
           setActiveTab("support");
           scrollToTop();
         }}
-        className="fixed bottom-6 right-6 z-[150] w-14 h-14 bg-[#ff6b00] text-white rounded-2xl shadow-2xl shadow-orange-500/20 flex items-center justify-center group cursor-grab active:cursor-grabbing hover:bg-orange-600"
+        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[150] w-12 h-12 sm:w-14 sm:h-14 bg-[#ff6b00] text-white rounded-2xl shadow-2xl shadow-orange-500/20 flex items-center justify-center group cursor-grab active:cursor-grabbing hover:bg-orange-600"
         title="Customer Support (Drag to move me!)"
       >
         <HelpCircle className="w-6 h-6" />

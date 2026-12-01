@@ -2860,13 +2860,13 @@ export default function LogisticsHub({
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-zinc-950 font-sans transition-colors duration-300 pb-24">
       {/* Top Banner Header */}
-      <div className="bg-white dark:bg-zinc-900 border-b border-slate-200/80 dark:border-zinc-800 py-4 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+      <div className="bg-white dark:bg-zinc-900 border-b border-slate-200/80 dark:border-zinc-800 py-3.5 sm:py-4 px-3.5 sm:px-6">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <Logo showText={false} />
             <div className="h-7 w-px bg-slate-200 dark:bg-zinc-800 hidden sm:block" />
-            <div>
-              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-zinc-100 leading-tight flex items-center gap-2">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-zinc-100 leading-tight flex flex-wrap items-center gap-2">
                 <span>Shopiversity Logistics</span>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 border border-orange-200/70 dark:border-orange-900/50">
                   Fleet Portal
@@ -2886,7 +2886,7 @@ export default function LogisticsHub({
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 mt-6">
+      <div className="max-w-7xl mx-auto px-3.5 sm:px-6 mt-4 sm:mt-6">
         {/* Alerts / Error Messages */}
         {error && (
           <div className="mb-4 p-4 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 rounded-2xl flex items-start gap-2.5 text-sm font-semibold">
@@ -3537,22 +3537,22 @@ export default function LogisticsHub({
                 .filter((j) => j.status === "delivered")
                 .reduce((sum, j) => sum + (j.deliveryPrice || 0), 0);
               return (
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
                   <button
                     type="button"
                     onClick={() => setActiveTab("available-jobs")}
                     className={cn(
-                      "text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border transition-all cursor-pointer",
+                      "text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
                       activeTab === "available-jobs"
                         ? "border-orange-500/70 ring-1 ring-orange-500/20"
                         : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Available Jobs</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Available Jobs</span>
                       <Package className="w-4 h-4 text-orange-600 shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       {availableJobs.length}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
@@ -3564,17 +3564,17 @@ export default function LogisticsHub({
                     type="button"
                     onClick={() => setActiveTab("active-deliveries")}
                     className={cn(
-                      "text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border transition-all cursor-pointer",
+                      "text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
                       activeTab === "active-deliveries"
                         ? "border-orange-500/70 ring-1 ring-orange-500/20"
                         : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">In Progress</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">In Progress</span>
                       <Truck className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       {activeDeliveries.length}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
@@ -3586,17 +3586,17 @@ export default function LogisticsHub({
                     type="button"
                     onClick={() => setActiveTab("history")}
                     className={cn(
-                      "text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border transition-all cursor-pointer",
+                      "text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
                       activeTab === "history"
                         ? "border-orange-500/70 ring-1 ring-orange-500/20"
                         : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Completed</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Completed</span>
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       {historyDeliveredCount}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
@@ -3607,13 +3607,13 @@ export default function LogisticsHub({
                   <button
                     type="button"
                     onClick={() => setActiveTab("history")}
-                    className="text-left bg-white dark:bg-zinc-900 p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer"
+                    className="text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer min-w-0"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">Settled Earnings</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Settled Earnings</span>
                       <DollarSign className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums">
+                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       ₦{totalSettledFare.toLocaleString()}
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
@@ -3667,7 +3667,7 @@ export default function LogisticsHub({
                 </div>
 
                 {/* Tab Navigation Menu */}
-                <nav aria-label="Logistics navigation" className="bg-white dark:bg-zinc-900 p-2 rounded-2xl border border-slate-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1">
+                <nav aria-label="Logistics navigation" className="bg-white dark:bg-zinc-900 p-2 rounded-2xl border border-slate-200/80 dark:border-zinc-800 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1.5 lg:gap-1">
                   {[
                     { id: "available-jobs", label: "Available Jobs", count: availableJobs.length, icon: Package },
                     { id: "active-deliveries", label: "Active Shipments", count: activeDeliveries.length, icon: Truck },
@@ -3681,19 +3681,19 @@ export default function LogisticsHub({
                         type="button"
                         onClick={() => setActiveTab(tab.id as any)}
                         className={cn(
-                          "w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold tracking-tight transition-colors text-left cursor-pointer border",
+                          "w-full min-h-[44px] flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-bold tracking-tight transition-colors text-left cursor-pointer border min-w-0",
                           isActive
                             ? "bg-orange-50 dark:bg-orange-950/30 text-orange-700 dark:text-orange-400 border-orange-200 dark:border-orange-900/60"
                             : "text-slate-600 dark:text-zinc-400 border-transparent hover:bg-slate-50 dark:hover:bg-zinc-850"
                         )}
                       >
-                        <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
                           <tab.icon className="w-4 h-4 shrink-0" />
                           <span className="truncate">{tab.label}</span>
                         </span>
                         {tab.count !== null && (
                           <span className={cn(
-                            "px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums shrink-0",
+                            "px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black tabular-nums shrink-0",
                             isActive
                               ? "bg-orange-600 text-white"
                               : "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300"
@@ -3748,7 +3748,7 @@ export default function LogisticsHub({
                         <button
                           type="button"
                           onClick={() => setActiveTab("available-jobs")}
-                          className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border-none shrink-0 whitespace-nowrap"
+                          className="w-full sm:w-auto min-h-[42px] px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border-none shrink-0 whitespace-nowrap flex items-center justify-center"
                         >
                           Review Offers
                         </button>
@@ -3834,11 +3834,11 @@ export default function LogisticsHub({
 
               {/* SUBVIEW 4: COMPANY PROFILE & PROFILE EDITOR */}
               {activeTab === "profile" && (
-                <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 p-6 sm:p-8 rounded-2xl space-y-6">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-zinc-850 pb-6">
+                <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 p-4 sm:p-6 lg:p-8 rounded-2xl space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-zinc-850 pb-5 sm:pb-6">
                     <div>
-                      <h3 className="text-xl font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2">
-                        <Building className="w-5 h-5 text-orange-600" />
+                      <h3 className="text-lg sm:text-xl font-black text-slate-800 dark:text-zinc-100 flex items-center gap-2">
+                        <Building className="w-5 h-5 text-orange-600 shrink-0" />
                         <span>Logistics Company Fleet Profile</span>
                       </h3>
                       <p className="text-xs text-slate-500">Manage dispatch pricing, fleet vehicles, campuses, and operating hours</p>
@@ -3852,7 +3852,7 @@ export default function LogisticsHub({
                         setProfileSuccessMsg("");
                       }}
                       className={cn(
-                        "px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer border-none",
+                        "w-full sm:w-auto min-h-[42px] px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer border-none shrink-0",
                         isEditingProfile
                           ? "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300"
                           : "bg-orange-600 hover:bg-orange-700 text-white shadow-md shadow-orange-500/15"
@@ -4214,18 +4214,18 @@ export default function LogisticsHub({
                       </div>
 
                       {/* Action buttons */}
-                      <div className="pt-4 flex items-center justify-end gap-3 border-t border-slate-100 dark:border-zinc-850">
+                      <div className="pt-4 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-3 border-t border-slate-100 dark:border-zinc-850">
                         <button
                           type="button"
                           onClick={() => setIsEditingProfile(false)}
-                          className="px-5 h-11 rounded-xl text-xs font-bold text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer border-none"
+                          className="w-full sm:w-auto px-5 h-11 rounded-xl text-xs font-bold text-slate-600 dark:text-zinc-300 bg-slate-100 dark:bg-zinc-800 sm:bg-transparent hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer border-none"
                         >
                           Cancel
                         </button>
                         <button
                           type="submit"
                           disabled={savingProfile}
-                          className="px-6 h-11 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-md shadow-orange-500/15 disabled:opacity-50 border-none"
+                          className="w-full sm:w-auto px-6 h-11 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-orange-500/15 disabled:opacity-50 border-none"
                         >
                           {savingProfile ? (
                             <>
@@ -4243,10 +4243,10 @@ export default function LogisticsHub({
 
                   {/* Danger Zone: Permanent Company Deletion */}
                   <div className="mt-8 pt-6 border-t border-red-100 dark:border-red-950/40">
-                    <div className="p-5 bg-red-50/60 dark:bg-red-950/20 border border-red-200/80 dark:border-red-900/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="p-4 sm:p-5 bg-red-50/60 dark:bg-red-950/20 border border-red-200/80 dark:border-red-900/40 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div>
                         <h4 className="text-sm font-black text-red-600 dark:text-red-400 flex items-center gap-1.5">
-                          <AlertTriangle className="w-4 h-4" />
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
                           Delete Logistics Company Account
                         </h4>
                         <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
@@ -4256,7 +4256,7 @@ export default function LogisticsHub({
                       <button
                         type="button"
                         onClick={() => setShowDeleteCompanyModal(true)}
-                        className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-md shadow-red-500/15 shrink-0 border-none"
+                        className="w-full sm:w-auto min-h-[44px] px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-red-500/15 shrink-0 border-none"
                       >
                         <Trash2 className="w-4 h-4" />
                         Delete Company Account
@@ -4278,7 +4278,7 @@ export default function LogisticsHub({
                 initial={{ opacity: 0, scale: 0.95, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
-                className="bg-white dark:bg-zinc-900 rounded-[2.5rem] p-6 sm:p-8 max-w-md w-full shadow-2xl border border-slate-100 dark:border-zinc-800 space-y-5"
+                className="bg-white dark:bg-zinc-900 rounded-3xl sm:rounded-[2.5rem] p-5 sm:p-8 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-100 dark:border-zinc-800 space-y-5"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -4465,7 +4465,7 @@ export default function LogisticsHub({
                 initial={{ opacity: 0, scale: 0.95, y: 20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5"
+                className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-3xl p-5 sm:p-8 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-5"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -4600,7 +4600,7 @@ export default function LogisticsHub({
                 initial={{ opacity: 0, scale: 0.95, y: 15 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                className="bg-white dark:bg-zinc-900 border border-red-200 dark:border-red-900/50 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5"
+                className="bg-white dark:bg-zinc-900 border border-red-200 dark:border-red-900/50 rounded-3xl p-5 sm:p-8 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-5"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-2xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
@@ -4631,7 +4631,7 @@ export default function LogisticsHub({
                   </div>
                 )}
 
-                <div className="flex items-center gap-3 pt-2">
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-3 pt-2">
                   <button
                     type="button"
                     disabled={deleteCompanyLoading}
@@ -4639,7 +4639,7 @@ export default function LogisticsHub({
                       setShowDeleteCompanyModal(false);
                       setDeleteCompanyError("");
                     }}
-                    className="flex-1 h-11 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl font-bold text-xs transition-all cursor-pointer border-none"
+                    className="w-full sm:flex-1 min-h-[44px] h-11 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-300 rounded-xl font-bold text-xs transition-all cursor-pointer border-none"
                   >
                     Cancel
                   </button>
@@ -4647,7 +4647,7 @@ export default function LogisticsHub({
                     type="button"
                     disabled={deleteCompanyLoading}
                     onClick={handleDeleteCompanyAccount}
-                    className="flex-1 h-11 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md shadow-red-600/20 border-none"
+                    className="w-full sm:flex-1 min-h-[44px] h-11 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md shadow-red-600/20 border-none"
                   >
                     {deleteCompanyLoading ? (
                       <>

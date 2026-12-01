@@ -103,8 +103,8 @@ function BeautifulDropdown<T extends string>({
               exit={{ opacity: 0, y: 4, scale: 0.95 }}
               transition={{ duration: 0.15 }}
               className={cn(
-                "absolute top-full mt-2 w-56 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl z-50 p-1.5 space-y-0.5 overflow-hidden",
-                align === 'right' ? "right-0" : "left-0"
+                "absolute top-full mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl z-50 p-1.5 space-y-0.5 overflow-hidden",
+                align === 'right' ? "left-0 sm:left-auto sm:right-0" : "left-0"
               )}
             >
               {options.map((option, optIdx) => {
@@ -621,9 +621,9 @@ export default function SalesAnalytics({
   };
 
   return (
-    <div className={cn("space-y-6 text-slate-900 dark:text-white", className)}>
+    <div className={cn("space-y-5 sm:space-y-6 text-slate-900 dark:text-white", className)}>
       {/* Top Header & Period Selector Controls */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[2rem] p-6 lg:p-8 shadow-xl relative overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 lg:p-8 shadow-xl relative overflow-hidden">
         <div className="absolute -top-12 -right-12 w-64 h-64 bg-purple-500/10 dark:bg-purple-500/15 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-12 -left-12 w-64 h-64 bg-blue-500/10 dark:bg-blue-500/15 rounded-full blur-3xl pointer-events-none" />
 
@@ -704,11 +704,11 @@ export default function SalesAnalytics({
             )}
 
             {/* Export Sales Report Button with Beautiful Menu */}
-            <div className="relative inline-block">
+            <div className="relative inline-block w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setIsExportMenuOpen(!isExportMenuOpen)}
-                className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-black text-xs rounded-2xl shadow-lg shadow-purple-600/20 flex items-center gap-2 cursor-pointer transition-all active:scale-95 border-none"
+                className="w-full sm:w-auto justify-center min-h-[42px] px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-black text-xs rounded-2xl shadow-lg shadow-purple-600/20 flex items-center gap-2 cursor-pointer transition-all active:scale-95 border-none"
               >
                 <Download className="w-4 h-4" />
                 <span>Export Report</span>
@@ -724,7 +724,7 @@ export default function SalesAnalytics({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 4, scale: 0.95 }}
                       transition={{ duration: 0.15 }}
-                      className="absolute top-full right-0 mt-2 w-60 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl z-50 p-2 space-y-1 overflow-hidden"
+                      className="absolute top-full left-0 sm:left-auto sm:right-0 mt-2 w-60 max-w-[calc(100vw-2rem)] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl z-50 p-2 space-y-1 overflow-hidden"
                     >
                       <div className="px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 border-b border-slate-100 dark:border-slate-800">
                         Export Sales Records
@@ -766,42 +766,42 @@ export default function SalesAnalytics({
         </div>
 
         {/* Date Window Display Ribbon */}
-        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-semibold">
-          <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+        <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-2 text-slate-700 dark:text-slate-300">
             <Calendar className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
             <span>Active Period Window:</span>
-            <span className="px-3 py-1 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 text-purple-700 dark:text-purple-300 rounded-xl font-bold font-mono">
+            <span className="px-2.5 sm:px-3 py-1 bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60 text-purple-700 dark:text-purple-300 rounded-xl font-bold font-mono text-[11px] sm:text-xs">
               {periodInfo.dateRangeText}
             </span>
           </div>
 
           <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 text-[11px]">
-            <Clock className="w-3.5 h-3.5" />
+            <Clock className="w-3.5 h-3.5 shrink-0" />
             <span>{periodInfo.subText}</span>
           </div>
         </div>
       </div>
 
       {/* Main KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Total Sales Card */}
         <motion.div 
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-lg relative overflow-hidden group"
+          className="p-4 sm:p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-lg relative overflow-hidden group"
         >
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between mb-3 sm:mb-4">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Total Revenue ({period})
             </span>
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
-              <DollarSign className="w-5 h-5" />
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold shrink-0">
+              <DollarSign className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <div className="text-2xl lg:text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white">
+          <div className="text-xl sm:text-2xl lg:text-3xl font-black font-mono tracking-tight text-slate-900 dark:text-white break-words">
             {currencySymbol}{totalSalesAmount.toLocaleString()}
           </div>
-          <div className="mt-3 flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-bold">
+          <div className="mt-2.5 sm:mt-3 flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400 font-bold">
             <ArrowUpRight className="w-4 h-4" />
             <span>{periodOrders.length} order{periodOrders.length === 1 ? '' : 's'} placed</span>
           </div>
@@ -812,7 +812,7 @@ export default function SalesAnalytics({
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.05 }}
-          className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-lg relative overflow-hidden group"
+          className="p-4 sm:p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-lg relative overflow-hidden group"
         >
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -835,9 +835,9 @@ export default function SalesAnalytics({
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1 }}
-          className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-lg relative overflow-hidden group col-span-1 sm:col-span-2 lg:col-span-2"
+          className="p-4 sm:p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-lg relative overflow-hidden group col-span-1 sm:col-span-2 lg:col-span-2"
         >
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <Award className="w-4 h-4 text-amber-500" />
               Most Sold Product
@@ -884,7 +884,7 @@ export default function SalesAnalytics({
       </div>
 
       {/* Visual Chart Section */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[2.5rem] p-6 lg:p-8 shadow-xl space-y-6">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-6 lg:p-8 shadow-xl space-y-5 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-lg font-black text-slate-900 dark:text-white font-display flex items-center gap-2">
@@ -951,10 +951,10 @@ export default function SalesAnalytics({
         </div>
 
         {/* Chart Canvas */}
-        <div className="h-72 w-full pt-4">
+        <div className="h-60 sm:h-72 w-full pt-2 sm:pt-4">
           <ResponsiveContainer width="100%" height="100%">
             {chartType === 'area' ? (
-              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#9333ea" stopOpacity={0.4} />
@@ -964,12 +964,13 @@ export default function SalesAnalytics({
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" opacity={0.3} />
                 <XAxis 
                   dataKey="name" 
-                  tick={{ fontSize: 11, fill: '#94a3b8', fontWeight: 600 }} 
+                  tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} 
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis 
-                  tick={{ fontSize: 11, fill: '#94a3b8', fontWeight: 600 }} 
+                  width={48}
+                  tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} 
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(val) => `${currencySymbol}${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`}
@@ -1003,16 +1004,17 @@ export default function SalesAnalytics({
                 />
               </AreaChart>
             ) : (
-              <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <BarChart data={chartData} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" opacity={0.3} />
                 <XAxis 
                   dataKey="name" 
-                  tick={{ fontSize: 11, fill: '#94a3b8', fontWeight: 600 }} 
+                  tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} 
                   axisLine={false}
                   tickLine={false}
                 />
                 <YAxis 
-                  tick={{ fontSize: 11, fill: '#94a3b8', fontWeight: 600 }} 
+                  width={48}
+                  tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} 
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(val) => `${currencySymbol}${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`}
@@ -1052,19 +1054,19 @@ export default function SalesAnalytics({
       </div>
 
       {/* Table of Recent Sales */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-[2.5rem] p-6 lg:p-8 shadow-xl space-y-6">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-6 lg:p-8 shadow-xl space-y-5 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-lg font-black text-slate-900 dark:text-white font-display flex items-center gap-2">
-              <ShoppingBag className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-              Recent Sales Orders Table
+              <ShoppingBag className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0" />
+              Recent Sales Orders
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Breakdown of individual transactions including date, product, quantity, and total amount
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
             {/* Search Input */}
             <div className="relative flex-1 sm:w-60">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -1073,24 +1075,102 @@ export default function SalesAnalytics({
                 placeholder="Search orders or buyers..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs focus:outline-none focus:border-purple-500 text-slate-900 dark:text-white font-medium"
+                className="w-full h-10 sm:h-9 pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs focus:outline-none focus:border-purple-500 text-slate-900 dark:text-white font-medium"
               />
             </div>
 
             {/* Beautiful Custom Status Dropdown */}
-            <BeautifulDropdown
-              value={statusFilter}
-              options={statusOptions}
-              onChange={(val) => setStatusFilter(val)}
-              label="Filter"
-              icon={<Filter className="w-3.5 h-3.5" />}
-              align="right"
-            />
+            <div className="self-start sm:self-auto">
+              <BeautifulDropdown
+                value={statusFilter}
+                options={statusOptions}
+                onChange={(val) => setStatusFilter(val)}
+                label="Filter"
+                icon={<Filter className="w-3.5 h-3.5" />}
+                align="right"
+              />
+            </div>
           </div>
         </div>
 
-        {/* Sales Table */}
-        <div className="overflow-x-auto">
+        {/* Mobile Card View (< md) */}
+        <div className="md:hidden space-y-3">
+          {filteredRecentSales.length === 0 ? (
+            <div className="py-10 text-center text-slate-400">
+              <Package className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-700 mb-2" />
+              <p className="font-bold text-slate-600 dark:text-slate-300 text-sm">No sales recorded</p>
+              <p className="text-xs text-slate-400 mt-1">
+                {searchQuery ? "No sales match your search criteria." : "No orders found for the selected time period or status filter."}
+              </p>
+            </div>
+          ) : (
+            filteredRecentSales.map((order, oIdx) => {
+              const dateFormatted = order.createdAt
+                ? new Date(order.createdAt).toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  })
+                : 'N/A';
+
+              return (
+                <div
+                  key={`sale-mobile-${order.id || oIdx}-${oIdx}`}
+                  className="p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
+                        {order.productImageUrl ? (
+                          <img
+                            src={order.productImageUrl}
+                            alt={order.productName}
+                            className="w-full h-full object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : (
+                          <Package className="w-4 h-4 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                          {order.productName || 'Order Item'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          Buyer: {order.buyerName || 'Student Buyer'} • Qty {order.quantity || 1}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-black font-mono text-slate-900 dark:text-white text-sm shrink-0 tabular-nums">
+                      {currencySymbol}{(order.totalPrice || 0).toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-slate-700/60 text-[11px]">
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      {dateFormatted}
+                    </span>
+                    <span className={cn(
+                      "px-2.5 py-0.5 rounded-full text-[10px] font-bold capitalize",
+                      order.status === 'completed' || order.status === 'delivered'
+                        ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60"
+                        : order.status === 'accepted' || order.status === 'out_for_delivery'
+                        ? "bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60"
+                        : "bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60"
+                    )}>
+                      {order.status?.replace(/_/g, ' ') || 'pending'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Sales Table (>= md) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 dark:text-slate-500 uppercase tracking-widest font-black text-[10px]">

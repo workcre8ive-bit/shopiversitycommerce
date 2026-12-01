@@ -289,7 +289,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
   };
 
   return (
-    <div className="space-y-8 text-left">
+    <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 sm:pb-16 space-y-6 sm:space-y-8 text-left overflow-x-hidden">
       {/* Welcome Header */}
       <motion.div 
         initial={{ opacity: 0, y: -12 }}
@@ -297,23 +297,23 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
         transition={{ duration: 0.5, ease: "easeOut" }}
         className="flex flex-col md:flex-row md:items-center justify-between gap-4"
       >
-        <div className="flex items-center gap-4">
+        <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0">
           {onBack && (
             <button 
               onClick={onBack}
-              className="p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm hover:scale-105 transition-all text-slate-600 dark:text-slate-400 group cursor-pointer"
+              className="p-2.5 sm:p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm hover:scale-105 transition-all text-slate-600 dark:text-slate-400 group cursor-pointer shrink-0"
               title="Back"
             >
               <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
             </button>
           )}
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00] text-[10px] font-black uppercase tracking-wider border border-orange-200 dark:border-orange-800/60">
                 Customer Account
               </span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+            <h2 className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight break-words">
               Welcome back, {user.displayName || "Customer"}!
             </h2>
             <p className="text-slate-500 dark:text-slate-400 font-medium text-xs sm:text-sm">
@@ -323,32 +323,32 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
         </div>
 
         {/* Section Navigation Switcher */}
-        <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/60 shrink-0 self-start md:self-auto">
+        <div className="w-full sm:w-auto grid grid-cols-2 sm:flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/60 shrink-0">
           <button
             type="button"
             onClick={() => setActiveSection("overview")}
             className={cn(
-              "px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer touch-manipulation",
+              "px-3 sm:px-4 min-h-[42px] sm:min-h-[38px] py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer touch-manipulation",
               activeSection === "overview"
                 ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm"
                 : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
             )}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
+            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
             <span>Overview</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveSection("wishlist")}
             className={cn(
-              "px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer touch-manipulation",
+              "px-3 sm:px-4 min-h-[42px] sm:min-h-[38px] py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer touch-manipulation",
               activeSection === "wishlist"
                 ? "bg-rose-500 text-white shadow-sm"
                 : "text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
             )}
           >
-            <Heart className={cn("w-3.5 h-3.5", activeSection === "wishlist" ? "fill-current" : "")} />
-            <span>Wishlist ({wishlistItems.length})</span>
+            <Heart className={cn("w-3.5 h-3.5 shrink-0", activeSection === "wishlist" ? "fill-current" : "")} />
+            <span className="truncate">Wishlist ({wishlistItems.length})</span>
           </button>
         </div>
       </motion.div>
@@ -366,7 +366,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
       />
 
       {/* 4-Stat Metric Cards Grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-5">
         <StatCard 
           icon={ShoppingBag} 
           label="Total Orders" 
@@ -428,11 +428,11 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setActiveTab("market")}
-                  className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  className="w-full sm:w-auto justify-center min-h-[42px] px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Discover More Deals</span>
@@ -544,7 +544,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                         <button
                           type="button"
                           onClick={() => handleViewWishlistProduct(item)}
-                          className="h-9 px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-zinc-200 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer"
+                          className="min-h-[40px] px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-zinc-200 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>View</span>
@@ -553,7 +553,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                         <button
                           type="button"
                           onClick={(e) => handleAddWishlistToCart(item, e)}
-                          className="h-9 px-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                          className="min-h-[40px] px-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 shadow-sm cursor-pointer"
                         >
                           <ShoppingCart className="w-3.5 h-3.5" />
                           <span>Cart</span>
@@ -571,10 +571,10 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="grid grid-cols-1 lg:grid-cols-3 gap-8"
+            className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8"
           >
             {/* Left Columns - Activities */}
-            <div className="lg:col-span-2 space-y-8">
+            <div className="lg:col-span-2 space-y-6 sm:space-y-8 min-w-0">
               {/* Wishlist Quick Highlight */}
               {wishlistItems.length > 0 && (
                 <div className="space-y-4">
@@ -629,28 +629,28 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                     View All <ArrowRight className="w-3 h-3 text-[#ff6b00]" />
                   </button>
                 </div>
-                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-none hover:border-orange-500/30 dark:hover:border-orange-500/20 transition-all">
+                <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-none hover:border-orange-500/30 dark:hover:border-orange-500/20 transition-all">
                   {recentOrders.length === 0 ? (
-                    <div className="p-12 text-center">
+                    <div className="p-10 sm:p-12 text-center">
                       <ShoppingBag className="w-12 h-12 text-slate-100 dark:text-slate-800 mx-auto mb-4" />
                       <p className="text-sm text-slate-400 font-medium">No orders yet</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-50 dark:divide-slate-800/50">
                       {recentOrders.map((order, orderIdx) => (
-                        <div key={`recent-order-${order.id || orderIdx}-${orderIdx}`} className="p-6 flex items-center justify-between hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
-                          <div className="flex items-center gap-4">
-                            <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-                              <Package className="w-6 h-6" />
+                        <div key={`recent-order-${order.id || orderIdx}-${orderIdx}`} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
+                          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                              <Package className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
-                            <div>
-                              <p className="text-sm font-bold text-slate-900 dark:text-white truncate max-w-[180px] sm:max-w-none">{order.productName}</p>
-                              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">₦{order.totalPrice.toLocaleString()}</p>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{order.productName}</p>
+                              <p className="text-[11px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider tabular-nums">₦{order.totalPrice.toLocaleString()}</p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 sm:gap-4">
+                          <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 pl-14 sm:pl-0 shrink-0">
                             <span className={cn(
-                              "text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-xl",
+                              "text-[9px] font-black uppercase tracking-wider px-2.5 py-1 rounded-xl whitespace-nowrap",
                               order.status === "completed" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-900/10 dark:text-emerald-400" :
                               order.status === "cancelled" ? "bg-red-50 text-red-600 dark:bg-red-900/10 dark:text-red-400" : 
                               order.status === "accepted" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-900/10 dark:text-emerald-400" : "bg-purple-50 text-purple-600 dark:bg-purple-900/10 dark:text-purple-400"
@@ -662,7 +662,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                                 e.stopPropagation();
                                 setOrderToDelete(order.id);
                               }}
-                              className="p-2.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/15 rounded-xl transition-all cursor-pointer"
+                              className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/15 rounded-xl transition-all cursor-pointer"
                               title="Delete order"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -677,25 +677,25 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
 
               {/* Recently Viewed */}
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xl font-bold text-slate-900 dark:text-white">Recently Viewed</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">Recently Viewed</h3>
                   <button 
                     onClick={() => setActiveTab("history")}
-                    className="text-xs font-bold text-[#ff6b00] hover:text-[#e05e00] dark:text-[#ff6b00] dark:hover:text-orange-400 flex items-center gap-1 cursor-pointer"
+                    className="text-xs font-bold text-[#ff6b00] hover:text-[#e05e00] dark:text-[#ff6b00] dark:hover:text-orange-400 flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     View All <ArrowRight className="w-3 h-3 text-[#ff6b00]" />
                   </button>
                 </div>
-                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-none hover:border-orange-500/30 dark:hover:border-orange-500/20 transition-all">
+                <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-none hover:border-orange-500/30 dark:hover:border-orange-500/20 transition-all">
                   {recentHistory.length === 0 ? (
-                    <div className="p-12 text-center">
+                    <div className="p-10 sm:p-12 text-center">
                       <History className="w-12 h-12 text-slate-100 dark:text-slate-800 mx-auto mb-4" />
                       <p className="text-sm text-slate-400 font-medium">No history yet</p>
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-50 dark:divide-slate-800/50">
                       {recentHistory.map((item, historyIdx) => (
-                        <div key={`recent-history-${item.id || historyIdx}-${historyIdx}`} className="p-6 flex items-center gap-4 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
+                        <div key={`recent-history-${item.id || historyIdx}-${historyIdx}`} className="p-4 sm:p-5 flex items-center gap-3.5 sm:gap-4 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
                           <div className="w-12 h-12 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
                             <img 
                               src={item.productImageUrl} 
@@ -706,7 +706,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{item.productName}</p>
-                            <p className="text-[10px] font-black text-[#ff6b00] dark:text-orange-400 uppercase tracking-widest">₦{item.productPrice.toLocaleString()}</p>
+                            <p className="text-[11px] font-black text-[#ff6b00] dark:text-orange-400 uppercase tracking-wider tabular-nums">₦{item.productPrice.toLocaleString()}</p>
                           </div>
                         </div>
                       ))}
@@ -717,22 +717,22 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
             </div>
 
             {/* Right Column - Live Alerts & Logs */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
+            <div className="space-y-4 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-xl font-bold text-slate-900 dark:text-white">Alerts & Logs</h3>
+                  <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">Alerts & Logs</h3>
                   {notifications.filter(n => !n.isRead).length > 0 && (
                     <span className="px-2 py-0.5 bg-red-500 text-white text-[10px] font-black rounded-lg shadow-sm">
                       {notifications.filter(n => !n.isRead).length}
                     </span>
                   )}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
                   {notifications.filter(n => !n.isRead).length > 0 && (
                     <button 
                       type="button"
                       onClick={(e) => handleMarkAllNotifsRead(e)}
-                      className="text-[10px] font-black text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300 uppercase tracking-widest px-2 py-1 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg touch-manipulation cursor-pointer"
+                      className="text-[10px] font-black text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300 uppercase tracking-wider px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg touch-manipulation cursor-pointer"
                     >
                       Clear All
                     </button>
@@ -746,7 +746,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800/90 p-6 shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none space-y-4 min-h-[300px]">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800/90 p-4 sm:p-6 shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none space-y-4 min-h-[260px] sm:min-h-[300px]">
                 {notifications.length === 0 ? (
                   <div className="py-16 text-center space-y-3">
                     <Bell className="w-12 h-12 text-slate-200 dark:text-slate-800 mx-auto" />
@@ -791,7 +791,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                               <button
                                 type="button"
                                 onClick={(e) => handleDeleteNotif(notif.id, e)}
-                                className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-500 rounded-lg transition-all"
+                                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-red-500 rounded-lg transition-all"
                                 title="Delete"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -862,7 +862,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-8 max-w-md w-full shadow-2xl border border-slate-100 dark:border-slate-800 text-center relative overflow-hidden"
+              className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2.5rem] p-6 sm:p-8 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-100 dark:border-slate-800 text-center relative overflow-x-hidden"
             >
               <div className="absolute top-0 right-0 w-32 h-32 bg-orange-500/10 rounded-full blur-2xl pointer-events-none" />
               <div className="w-16 h-16 rounded-3xl bg-orange-50 dark:bg-orange-950/30 text-[#ff6b00] flex items-center justify-center mx-auto mb-6 shadow-inner">
@@ -911,19 +911,19 @@ function StatCard({ icon: Icon, label, value, color, onClick, highlight }: any) 
     <div 
       onClick={onClick}
       className={cn(
-        "bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border flex items-center gap-3 sm:gap-4 shadow-sm transition-all select-none",
+        "bg-white dark:bg-slate-900 p-3.5 sm:p-5 rounded-2xl border flex items-center gap-2.5 sm:gap-4 shadow-sm transition-all select-none min-w-0",
         onClick ? "cursor-pointer hover:scale-[1.02] active:scale-[0.98]" : "",
         highlight 
           ? "border-rose-500 dark:border-rose-500 ring-2 ring-rose-500/20" 
           : "border-slate-200 dark:border-zinc-800/85 hover:border-orange-500/40"
       )}
     >
-      <div className={cn("w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0 shadow-inner", colors[color] || colors.orange)}>
-        <Icon className={cn("w-5 h-5 sm:w-6 sm:h-6", color === "rose" ? "fill-current" : "")} />
+      <div className={cn("w-9 h-9 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0 shadow-inner", colors[color] || colors.orange)}>
+        <Icon className={cn("w-4 h-4 sm:w-6 sm:h-6", color === "rose" ? "fill-current" : "")} />
       </div>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider truncate mb-0.5">{label}</p>
-        <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">{value}</p>
+        <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight tabular-nums">{value}</p>
       </div>
     </div>
   );

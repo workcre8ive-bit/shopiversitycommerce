@@ -1101,11 +1101,11 @@ export default function SellerDashboard({
   }
 
   return (
-    <div className="space-y-8 pb-20">
+    <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 sm:space-y-8 pb-24 overflow-x-hidden">
       <div className="flex items-center gap-4">
-        <div className="space-y-1">
-          <h2 className="text-3xl font-black text-slate-900 dark:text-white tracking-tight">Seller Dashboard</h2>
-          <p className="text-sm text-slate-500 font-medium tracking-tight">Manage your shop, products, and earnings</p>
+        <div className="space-y-1 min-w-0">
+          <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">Seller Dashboard</h2>
+          <p className="text-xs sm:text-sm text-slate-500 font-medium tracking-tight">Manage your shop, products, and earnings</p>
         </div>
       </div>
       
@@ -1233,39 +1233,44 @@ export default function SellerDashboard({
             exit={{ opacity: 0, y: -10 }}
             className="space-y-8"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-2xl font-black text-slate-900 dark:text-white font-display">Store Overview</h2>
-                <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Track your performance and earnings</p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+              <div className="min-w-0">
+                <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white font-display">Store Overview</h2>
+                <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400">Track your performance and earnings</p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="grid grid-cols-2 sm:flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
                 {currentUser?.state !== "Logistics Partner" && (
                   <button 
                     onClick={() => {
                       const event = new CustomEvent('view-seller-store', { detail: currentUser?.uid });
                       window.dispatchEvent(event);
                     }}
-                    className="flex items-center gap-2 px-6 py-3 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-2xl font-bold text-sm shadow-xl border border-slate-100 dark:border-slate-800 hover:scale-105 active:scale-95 transition-all"
+                    className="flex items-center justify-center gap-2 px-3 sm:px-6 min-h-[44px] py-2.5 bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm shadow-xl border border-slate-100 dark:border-slate-800 hover:scale-105 active:scale-95 transition-all cursor-pointer"
                   >
-                    <Store className="w-4 h-4" />
+                    <Store className="w-4 h-4 shrink-0" />
+                    <span className="sm:hidden">Storefront</span>
                     <span className="hidden sm:inline">View Storefront</span>
                   </button>
                 )}
                 <button 
                   onClick={() => setActiveSubTab("payouts")}
-                  className="flex items-center gap-2 px-6 py-3 bg-slate-900 text-white dark:bg-slate-800 rounded-2xl font-bold text-sm hover:bg-slate-800 transition-all active:scale-95 border border-transparent dark:border-slate-700"
+                  className={cn(
+                    "flex items-center justify-center gap-2 px-3 sm:px-6 min-h-[44px] py-2.5 bg-slate-900 text-white dark:bg-slate-800 rounded-xl sm:rounded-2xl font-bold text-xs sm:text-sm hover:bg-slate-800 transition-all active:scale-95 border border-transparent dark:border-slate-700 cursor-pointer",
+                    currentUser?.state === "Logistics Partner" && "col-span-2"
+                  )}
                 >
-                  <Wallet className="w-4 h-4" />
-                  Request Payout
+                  <Wallet className="w-4 h-4 shrink-0" />
+                  <span className="sm:hidden">Payout</span>
+                  <span className="hidden sm:inline">Request Payout</span>
                 </button>
               </div>
             </div>
 
             {/* Dynamic Profile Completion Progress Card - Remains until 100% complete */}
             {profileProgress.percentage < 100 && (
-              <div className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-[2rem] p-6 shadow-sm relative overflow-hidden">
+              <div className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 shadow-sm relative overflow-hidden">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-                  <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <div className={cn(
                       "w-12 h-12 rounded-2xl flex items-center justify-center font-black text-sm border shadow-xs shrink-0",
                       profileProgress.badgeTheme.bg,
@@ -1274,7 +1279,7 @@ export default function SellerDashboard({
                     )}>
                       {profileProgress.percentage}%
                     </div>
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-base font-black text-slate-900 dark:text-white">Profile Setup Progress</h3>
                         <span className={cn(
@@ -1286,7 +1291,7 @@ export default function SellerDashboard({
                           Buyer Status: {profileProgress.badgeText}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
                         {profileProgress.percentage === 0 
                           ? "You haven't completed your profile yet (buyers will see 'Unverified'). Setup is optional and does not block selling."
                           : "Finish remaining details to replace 'Unverified' with the 'Verified' badge for campus buyers."}
@@ -1296,7 +1301,7 @@ export default function SellerDashboard({
                   <button
                     type="button"
                     onClick={() => setActiveSubTab("settings")}
-                    className="px-5 py-2.5 bg-[#ff6b00] hover:bg-orange-600 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md transition-all self-start sm:self-auto cursor-pointer border-none shrink-0"
+                    className="w-full sm:w-auto flex items-center justify-center min-h-[44px] px-5 py-2.5 bg-[#ff6b00] hover:bg-orange-600 active:scale-95 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md transition-all cursor-pointer border-none shrink-0"
                   >
                     Finish Profile ({profileProgress.percentage}%)
                   </button>
@@ -1336,7 +1341,7 @@ export default function SellerDashboard({
             )}
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
               <StatCard label="Available Balance" value={`₦${stats.availablePayout.toLocaleString()}`} icon={Wallet} trend="Available" color="purple" />
               <StatCard label="Total Net Earnings" value={`₦${stats.netEarnings.toLocaleString()}`} icon={DollarSign} color="indigo" />
               <StatCard label="Pending Orders" value={stats.pendingCount.toString()} icon={Clock} color="amber" />
@@ -1346,7 +1351,7 @@ export default function SellerDashboard({
             {/* Handcrafted Mobile Quick Links Grid */}
             <div className="space-y-4">
               <h3 className="text-xs font-black uppercase tracking-widest text-slate-400 dark:text-zinc-500 ml-1">Shop Management Shortcuts</h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
                  {[
                   { id: "analytics", label: "Sales Analytics", icon: TrendingUp, desc: "Revenue & period trends", color: "from-blue-600 to-indigo-600" },
                   { id: "add-product", label: "List Item", icon: Plus, desc: "Publish new good/service", color: "from-orange-500 to-amber-500" },
@@ -1385,13 +1390,13 @@ export default function SellerDashboard({
                           setActiveSubTab(item.id);
                         }
                       }}
-                      className="flex flex-col items-start p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-zinc-800 rounded-3xl hover:border-indigo-500 dark:hover:border-indigo-500 hover:shadow-lg transition-all text-left cursor-pointer group relative overflow-hidden"
+                      className="flex flex-col items-start p-3.5 sm:p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl hover:border-indigo-500 dark:hover:border-indigo-500 hover:shadow-lg transition-all text-left cursor-pointer group relative overflow-hidden min-w-0"
                     >
-                      <div className={`w-10 h-10 rounded-2xl bg-gradient-to-br ${item.color} text-white flex items-center justify-center mb-4 shadow-md group-hover:scale-110 transition-transform`}>
-                        <Icon className="w-5 h-5" />
+                      <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br ${item.color} text-white flex items-center justify-center mb-2.5 sm:mb-4 shadow-md group-hover:scale-110 transition-transform`}>
+                        <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
                       </div>
-                      <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider block">{item.label}</span>
-                      <span className="text-[9px] font-medium text-slate-400 dark:text-zinc-500 mt-1 leading-normal">{item.desc}</span>
+                      <span className="text-xs font-black text-slate-900 dark:text-white sm:uppercase sm:tracking-wider leading-tight break-words block">{item.label}</span>
+                      <span className="text-[10px] sm:text-[11px] font-medium text-slate-400 dark:text-zinc-500 mt-1 leading-snug">{item.desc}</span>
                     </button>
                   );
                 })}
@@ -1399,12 +1404,12 @@ export default function SellerDashboard({
             </div>
 
             {stats.draftCount > 0 && (
-              <div className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
+              <div className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 rounded-2xl sm:rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
                   <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
                     <FileText className="w-5 h-5" />
                   </div>
-                  <div className="text-left">
+                  <div className="text-left min-w-0">
                     <h4 className="text-sm font-black text-amber-950 dark:text-amber-100">
                       You have {stats.draftCount} unpublished product {stats.draftCount === 1 ? "draft" : "drafts"}
                     </h4>
@@ -1419,7 +1424,7 @@ export default function SellerDashboard({
                     setProductActiveType("drafts");
                     setActiveSubTab("my-products");
                   }}
-                  className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer shrink-0 border-none"
+                  className="w-full sm:w-auto flex items-center justify-center min-h-[42px] px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer shrink-0 border-none"
                 >
                   Open Drafts ({stats.draftCount})
                 </button>
@@ -1715,7 +1720,7 @@ export default function SellerDashboard({
                   <button key={`tab-${tab.id}-${idx}`}
                     onClick={() => setProductActiveType(tab.id as any)}
                     className={cn(
-                      "flex items-center gap-2 px-4 sm:px-6 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all shrink-0 cursor-pointer",
+                      "flex items-center gap-2 px-3.5 sm:px-6 py-2.5 min-h-[40px] rounded-xl text-[10px] font-black uppercase tracking-widest transition-all shrink-0 cursor-pointer",
                       productActiveType === tab.id 
                         ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-lg" 
                         : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
@@ -1734,7 +1739,7 @@ export default function SellerDashboard({
                   setEditNavTrigger(Date.now());
                   setActiveSubTab("add-product");
                 }}
-                className="px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 dark:shadow-none shrink-0 cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] px-6 py-3 bg-indigo-600 text-white rounded-xl font-bold text-xs uppercase tracking-widest flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 dark:shadow-none shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 Add New
@@ -1876,13 +1881,13 @@ export default function SellerDashboard({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
                     <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
                     <select
                       value={sellerOrderSort}
                       onChange={(e) => setSellerOrderSort(e.target.value as any)}
-                      className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+                      className="flex-1 md:flex-initial min-w-0 h-10 sm:h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
                     >
                       <option value="action_first">Action Needed First</option>
                       <option value="newest">Newest Orders First</option>
@@ -1978,16 +1983,16 @@ export default function SellerDashboard({
             exit={{ opacity: 0, y: -10 }}
             className="space-y-6"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-xl font-bold text-slate-900 dark:text-white">Payout History</h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400">Track your earnings withdrawals and their status.</p>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Track your earnings withdrawals and their status.</p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="w-full sm:w-auto flex items-center gap-3">
                 <button 
                   onClick={handleRequestPayout}
                   disabled={requestingPayout || stats.availablePayout <= 0 || !currentUser?.bankDetails?.accountNumber}
-                  className="flex items-center gap-2 px-6 py-3 bg-indigo-600 text-white rounded-2xl font-bold text-sm hover:bg-indigo-700 transition-all active:scale-95 disabled:opacity-50 shadow-lg shadow-indigo-200 dark:shadow-none"
+                  className="w-full sm:w-auto min-h-[44px] flex items-center justify-center gap-2 px-5 sm:px-6 py-3 bg-indigo-600 text-white rounded-2xl font-bold text-sm hover:bg-indigo-700 transition-all active:scale-95 disabled:opacity-50 shadow-lg shadow-indigo-200 dark:shadow-none cursor-pointer"
                 >
                   {requestingPayout ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -2000,20 +2005,20 @@ export default function SellerDashboard({
             </div>
 
             {currentUser?.bankDetails?.accountNumber ? (
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-100 dark:border-emerald-800/50 rounded-2xl flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-800 rounded-xl flex items-center justify-center text-emerald-600">
+              <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 border border-emerald-100 dark:border-emerald-800/50 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-800 rounded-xl flex items-center justify-center text-emerald-600 shrink-0">
                     <ShieldCheck className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-bold text-emerald-900 dark:text-emerald-400">Payout Bank Details Saved</p>
-                    <p className="text-[10px] text-emerald-600 dark:text-emerald-500 font-medium">{currentUser.bankDetails?.bankName} • {currentUser.bankDetails?.accountNumber} ({currentUser.bankDetails?.accountName})</p>
+                    <p className="text-[11px] text-emerald-600 dark:text-emerald-500 font-medium break-words">{currentUser.bankDetails?.bankName} • {currentUser.bankDetails?.accountNumber} ({currentUser.bankDetails?.accountName})</p>
                   </div>
                 </div>
-                <div className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Saved</div>
+                <div className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest self-start sm:self-center shrink-0">Saved</div>
               </div>
             ) : (
-              <div className="p-6 bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/50 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="p-5 sm:p-6 bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/50 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="flex items-center gap-3 text-center sm:text-left">
                   <div className="w-12 h-12 bg-amber-100 dark:bg-amber-800 rounded-2xl flex items-center justify-center text-amber-600 flex-shrink-0">
                     <AlertCircle className="w-6 h-6" />
@@ -2025,30 +2030,81 @@ export default function SellerDashboard({
                 </div>
                 <button 
                   onClick={() => setActiveSubTab("settings")}
-                  className="px-6 py-3 bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-amber-700 transition-all shadow-lg shadow-amber-100 dark:shadow-none whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[44px] px-6 py-3 bg-amber-600 text-white rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-amber-700 transition-all shadow-lg shadow-amber-100 dark:shadow-none whitespace-nowrap cursor-pointer"
                 >
                   Setup Bank Account
                 </button>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-               <div className="p-6 bg-emerald-50 dark:bg-emerald-900/10 rounded-3xl border border-emerald-100 dark:border-emerald-900/20">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6">
+               <div className="p-4 sm:p-6 bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl sm:rounded-3xl border border-emerald-100 dark:border-emerald-900/20">
                   <p className="text-[10px] font-black text-emerald-600 uppercase tracking-widest mb-1">Total Earned</p>
-                  <p className="text-2xl font-black text-slate-900 dark:text-white leading-none">₦{stats.netEarnings.toLocaleString()}</p>
+                  <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-none tabular-nums">₦{stats.netEarnings.toLocaleString()}</p>
                </div>
-               <div className="p-6 bg-blue-50 dark:bg-blue-900/10 rounded-3xl border border-blue-100 dark:border-blue-900/20">
+               <div className="p-4 sm:p-6 bg-blue-50 dark:bg-blue-900/10 rounded-2xl sm:rounded-3xl border border-blue-100 dark:border-blue-900/20">
                   <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-1">Already Withdrawn</p>
-                  <p className="text-2xl font-black text-slate-900 dark:text-white leading-none">₦{stats.withdrawnAmount.toLocaleString()}</p>
+                  <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-none tabular-nums">₦{stats.withdrawnAmount.toLocaleString()}</p>
                </div>
-               <div className="p-6 bg-indigo-50 dark:bg-indigo-900/10 rounded-3xl border border-indigo-100 dark:border-indigo-900/20">
+               <div className="p-4 sm:p-6 bg-indigo-50 dark:bg-indigo-900/10 rounded-2xl sm:rounded-3xl border border-indigo-100 dark:border-indigo-900/20">
                   <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mb-1">Available for Payout</p>
-                  <p className="text-2xl font-black text-slate-900 dark:text-white leading-none">₦{stats.availablePayout.toLocaleString()}</p>
+                  <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-none tabular-nums">₦{stats.availablePayout.toLocaleString()}</p>
                </div>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
-               <div className="overflow-x-auto">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[2.5rem] border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
+               {/* Mobile Payout History Cards */}
+               <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                 {payouts.length === 0 ? (
+                   <div className="px-4 py-12 text-center text-sm text-slate-400 font-medium">
+                     No payout requests found.
+                   </div>
+                 ) : (
+                   payouts.map((payout, pIdx) => (
+                     <div key={`payout-mob-${payout.id}-${pIdx}`} className="p-4 space-y-2.5">
+                       <div className="flex items-start justify-between gap-2">
+                         <div>
+                           <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums block">
+                             ₦{payout.amount.toLocaleString()}
+                           </span>
+                           <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+                             {new Date(payout.createdAt).toLocaleDateString()} • {new Date(payout.createdAt).toLocaleTimeString()}
+                           </span>
+                         </div>
+                         <span className={cn(
+                           "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-widest leading-none shrink-0",
+                           payout.status === "paid" ? "bg-emerald-100 text-emerald-600" :
+                           payout.status === "approved" ? "bg-blue-100 text-blue-600" :
+                           payout.status === "rejected" ? "bg-red-100 text-red-600" :
+                           "bg-amber-100 text-amber-600"
+                         )}>
+                           {payout.status || "pending"}
+                         </span>
+                       </div>
+                       <p className="text-xs font-bold text-slate-700 dark:text-slate-300 break-words">
+                         {payout.bankDetails.bankName} • Account: {payout.bankDetails.accountNumber}
+                       </p>
+                       {(payout.status !== "rejected" && !payout.confirmedReceived) && (
+                         <button 
+                           onClick={() => handleConfirmReceived(payout.id)}
+                           className="w-full min-h-[42px] px-4 py-2 bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-md active:scale-95 cursor-pointer"
+                         >
+                           Confirm Payout
+                         </button>
+                       )}
+                       {payout.confirmedReceived && (
+                         <div className="flex items-center gap-1.5 text-emerald-600 pt-1">
+                           <CheckCircle className="w-3.5 h-3.5" />
+                           <span className="text-[10px] font-black uppercase tracking-widest">Received</span>
+                         </div>
+                       )}
+                     </div>
+                   ))
+                 )}
+               </div>
+
+               {/* Desktop Payout History Table */}
+               <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left">
                     <thead>
                       <tr className="border-b border-slate-50 dark:border-slate-800">
@@ -2158,7 +2214,7 @@ export default function SellerDashboard({
           >
             <ProfileSettings user={currentUser} activeRole="seller" />
             
-            <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-red-100 dark:border-red-900/30 p-8 shadow-sm">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[2.5rem] border border-red-100 dark:border-red-900/30 p-5 sm:p-8 shadow-sm">
               <h3 className="text-xl font-bold text-red-600 mb-4 flex items-center gap-2">
                 <AlertCircle className="w-5 h-5" />
                 Danger Zone
@@ -2171,7 +2227,7 @@ export default function SellerDashboard({
                   setDeleteError(null);
                   setShowClearAllDataConfirm(true);
                 }}
-                className="px-6 py-3 bg-red-600 text-white rounded-2xl font-bold text-sm hover:bg-red-700 transition-all shadow-lg shadow-red-100 dark:shadow-none flex items-center gap-2"
+                className="w-full sm:w-auto min-h-[44px] px-6 py-3 bg-red-600 text-white rounded-2xl font-bold text-sm hover:bg-red-700 transition-all shadow-lg shadow-red-100 dark:shadow-none flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
                 Clear All My Products & Orders
@@ -2544,19 +2600,19 @@ function StatCard({ label, value, icon: Icon, trend, color }: any) {
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900 p-6 rounded-[2rem] border border-slate-100 dark:border-slate-800 shadow-sm transition-colors">
-      <div className="flex items-center justify-between mb-4">
-        <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center", colors[color])}>
-          <Icon className="w-6 h-6" />
+    <div className="bg-white dark:bg-slate-900 p-4 sm:p-6 rounded-2xl sm:rounded-[2rem] border border-slate-100 dark:border-slate-800 shadow-sm transition-colors min-w-0">
+      <div className="flex items-center justify-between gap-2 mb-3 sm:mb-4">
+        <div className={cn("w-9 h-9 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl flex items-center justify-center shrink-0", colors[color])}>
+          <Icon className="w-4 h-4 sm:w-6 sm:h-6" />
         </div>
         {trend && (
-          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-900/10 px-2 py-1 rounded-lg flex items-center gap-1">
+          <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-900/10 px-2 py-1 rounded-lg flex items-center gap-1 shrink-0">
             <ArrowUpRight className="w-3 h-3" /> {trend}
           </span>
         )}
       </div>
-      <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-1">{label}</p>
-      <h4 className="text-2xl font-black text-slate-900 dark:text-white">{value}</h4>
+      <p className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider sm:tracking-widest mb-1 truncate">{label}</p>
+      <h4 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white break-words tabular-nums">{value}</h4>
     </div>
   );
 }
@@ -3198,7 +3254,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
   return (
     <div className={cn(
       "flex flex-col p-4 sm:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/30 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-all gap-4 min-w-0",
-      full && "p-6"
+      full && "p-4 sm:p-6"
     )}>
       {courierActionFeedback && (
         <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
@@ -3281,7 +3337,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                 </span>
               )}
             </div>
-            <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mt-0.5">
+            <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-1 break-words">
               {order.buyerName} ({order.buyerEmail || "No Email"}) • ₦{order.totalPrice.toLocaleString()} 
               {order.measureType && ` • ${order.measureAmount} ${order.measureType} per unit`}
               {order.sellerEarnings && ` (You get: ₦${order.sellerEarnings.toLocaleString()})`}
@@ -3630,12 +3686,12 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               </span>
                             </div>
 
-                            <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-purple-200 dark:border-purple-800 flex items-center justify-between gap-3 shadow-inner">
+                            <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-purple-200 dark:border-purple-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-inner">
                               <div className="space-y-0.5">
                                 <p className="text-[9px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
                                   Your 6-Digit Handover PIN
                                 </p>
-                                <p className="text-2xl font-black font-mono tracking-[0.25em] text-purple-600 dark:text-purple-400 select-all">
+                                <p className="text-xl sm:text-2xl font-black font-mono tracking-[0.18em] sm:tracking-[0.25em] text-purple-600 dark:text-purple-400 select-all">
                                   {sellerHandoverPin}
                                 </p>
                               </div>
@@ -3646,7 +3702,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                   navigator.clipboard.writeText(sellerHandoverPin);
                                   alert(`Seller Handover PIN ${sellerHandoverPin} copied to clipboard!`);
                                 }}
-                                className="px-3.5 py-1.5 bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/60 dark:hover:bg-purple-800 text-purple-800 dark:text-purple-200 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 border-none"
+                                className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/60 dark:hover:bg-purple-800 text-purple-800 dark:text-purple-200 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 border-none"
                               >
                                 <Copy className="w-3.5 h-3.5" />
                                 <span>Copy PIN</span>
@@ -3661,7 +3717,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                             </div>
                           </div>
                         ) : (
-                          <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-xl flex items-center justify-between text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold">
+                          <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px] text-emerald-800 dark:text-emerald-300 font-semibold">
                             <span className="flex items-center gap-1.5">
                               <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
                               Product Handed Over to Courier • Handover PIN Verified
@@ -3677,7 +3733,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                       <div className="space-y-1.5 pt-1">
                         <div className="grid grid-cols-4 gap-1 text-center">
                           {/* Step 1: Courier Assigned */}
-                          <div className="flex flex-col items-center gap-1">
+                          <div className="flex flex-col items-center gap-1 min-w-0">
                             <div className={cn(
                               "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black transition-all",
                               (effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver || order.productHandedOver || order.sellerHandoverVerified)
@@ -3694,7 +3750,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                           </div>
 
                           {/* Step 2: In Transit */}
-                          <div className="flex flex-col items-center gap-1">
+                          <div className="flex flex-col items-center gap-1 min-w-0">
                             <div className={cn(
                               "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black transition-all",
                               (effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver)
@@ -3713,7 +3769,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                           </div>
 
                           {/* Step 3: Out for Delivery */}
-                          <div className="flex flex-col items-center gap-1">
+                          <div className="flex flex-col items-center gap-1 min-w-0">
                             <div className={cn(
                               "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black transition-all",
                               (effectiveStatus === "delivered" || effectiveStatus === "completed" || order.courierHandedOver)
@@ -3732,7 +3788,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                           </div>
 
                           {/* Step 4: Handed Over */}
-                          <div className="flex flex-col items-center gap-1">
+                          <div className="flex flex-col items-center gap-1 min-w-0">
                             <div className={cn(
                               "w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black transition-all",
                               effectiveStatus === "completed"
@@ -3855,13 +3911,13 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           </div>
         </div>
         
-        <div className="flex flex-wrap items-center gap-2 shrink-0 justify-start sm:justify-end">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0 justify-start sm:justify-end">
           {/* Receipt should only be generated after the buyer completes transaction for order/ complete order */}
           {(order.status === "completed" || effectiveStatus === "completed") && (
             <button 
               type="button"
               onClick={() => setShowReceipt(true)}
-              className="p-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-950/30 transition-all flex items-center gap-2"
+              className="min-h-[42px] px-3 py-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 rounded-xl hover:bg-emerald-100 dark:hover:bg-emerald-950/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
               title="View Receipt"
             >
               <ExternalLink className="w-4 h-4" />
@@ -3869,45 +3925,45 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
             </button>
           )}
           {order.disputeStatus === "active" ? (
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-lg text-red-600 bg-red-50 dark:bg-red-900/20 flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
+              <span className="text-[10px] font-black uppercase tracking-[0.2em] px-3 py-2 rounded-lg text-red-600 bg-red-50 dark:bg-red-900/20 flex items-center justify-center gap-2">
                 <AlertCircle className="w-3 h-3" /> Under Dispute
               </span>
               <button 
                 onClick={() => setShowProofUpload(true)}
-                className="px-4 py-2 bg-slate-900 text-white rounded-xl font-bold text-xs"
+                className="min-h-[42px] px-4 py-2 bg-slate-900 text-white rounded-xl font-bold text-xs flex items-center justify-center cursor-pointer"
               >
                 Resolve
               </button>
             </div>
           ) : (order.status === "pending" || order.status === "Pending Seller Acceptance") ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
               <button 
                 type="button"
                 onClick={() => onUpdate(order.id, "accepted")}
-                className="px-4 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 dark:shadow-none cursor-pointer active:scale-95"
+                className="flex-1 sm:flex-initial min-h-[42px] px-4 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 dark:shadow-none cursor-pointer active:scale-95 flex items-center justify-center"
               >
                 Accept Order
               </button>
               <button 
                 type="button"
                 onClick={() => onUpdate(order.id, "cancelled")}
-                className="p-2 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-lg hover:bg-red-100 dark:hover:bg-red-900/30 transition-all cursor-pointer"
+                className="min-h-[42px] min-w-[42px] p-2.5 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 rounded-xl hover:bg-red-100 dark:hover:bg-red-900/30 transition-all cursor-pointer flex items-center justify-center"
                 title="Cancel Order"
               >
                 <XCircle className="w-4 h-4" />
               </button>
             </div>
           ) : (effectiveStatus === "accepted" || effectiveStatus === "logistics_booked" || isLogisticsDeclined) ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
               {order.type === "service" ? (
                 <>
                   <button 
                     type="button"
                     onClick={() => onUpdate(order.id, "out_for_delivery")}
-                    className="px-4 py-2 bg-blue-600 text-white rounded-xl font-bold text-xs hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 dark:shadow-none flex items-center gap-2 cursor-pointer active:scale-95"
+                    className="min-h-[42px] h-auto px-4 py-2 bg-blue-600 text-white rounded-xl font-bold text-xs hover:bg-blue-700 transition-all shadow-lg shadow-blue-100 dark:shadow-none flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center"
                   >
-                    <Zap className="w-3 h-3" />
+                    <Zap className="w-3 h-3 shrink-0" />
                     Start / Accept Service
                   </button>
                   {order.revisionFeedback && (
@@ -3918,22 +3974,22 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                         setWorkFileUrl("");
                         setShowServiceDeliveryModal(true);
                       }}
-                      className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-xl font-bold text-xs hover:from-amber-600 hover:to-amber-700 transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
+                      className="min-h-[42px] h-auto px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 text-white rounded-xl font-bold text-xs hover:from-amber-600 hover:to-amber-700 transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center"
                     >
-                      <RefreshCw className="w-3 h-3 animate-spin text-amber-200" />
+                      <RefreshCw className="w-3 h-3 animate-spin text-amber-200 shrink-0" />
                       Redeliver Work
                     </button>
                   )}
                 </>
               ) : ((order.deliveryType || "").toLowerCase() === "pickup" && !hasHiredCourier && !isLogisticsDeclined) ? (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
                   <button 
                     type="button"
                     onClick={() => onUpdate(order.id, "Ready For Pickup")}
-                    className="px-4 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 dark:shadow-none flex items-center gap-2 cursor-pointer active:scale-95"
+                    className="min-h-[42px] h-auto px-4 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 dark:shadow-none flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center"
                     title="Click when you have prepared the item and it is ready for in-person collection"
                   >
-                    <CheckCircle className="w-3.5 h-3.5" />
+                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
                     Mark as Ready for Pickup
                   </button>
                   {!order.isOneDollar && (
@@ -3944,10 +4000,10 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                         setShowCampusLogisticsModal(true);
                         setDeliveryTab("registered");
                       }}
-                      className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                      className="min-h-[42px] h-auto px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 text-center"
                       title="Send via a registered campus logistics courier"
                     >
-                      <Truck className="w-3.5 h-3.5" />
+                      <Truck className="w-3.5 h-3.5 shrink-0" />
                       Send via Registered Logistics
                     </button>
                   )}
@@ -3956,10 +4012,10 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                 <button
                   type="button"
                   onClick={() => onUpdate(order.id, "out_for_delivery")}
-                  className="px-4 py-2 bg-[#ff6b00] hover:bg-[#e56000] text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
+                  className="min-h-[42px] h-auto px-4 py-2 bg-[#ff6b00] hover:bg-[#e56000] text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95 text-center"
                   title="Mark this One Dollar order as dispatched by you to the buyer"
                 >
-                  <Truck className="w-3.5 h-3.5" />
+                  <Truck className="w-3.5 h-3.5 shrink-0" />
                   Mark Dispatched by Vendor
                 </button>
               ) : (
@@ -3970,10 +4026,10 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
 
                   if (isAcceptedByLogistics) {
                     return (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 rounded-xl font-bold text-xs border border-blue-200/80 dark:border-blue-800/60 flex items-center gap-2 shadow-xs select-none">
-                          <Truck className="w-3.5 h-3.5 text-blue-600" />
-                          Courier Assigned ({assignedCourierName || "Courier"}) • Awaiting Courier Pickup
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                        <span className="px-3.5 py-2 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 rounded-xl font-bold text-xs border border-blue-200/80 dark:border-blue-800/60 flex items-center justify-center gap-2 shadow-xs select-none text-center">
+                          <Truck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span>Courier Assigned ({assignedCourierName || "Courier"}) • Awaiting Courier Pickup</span>
                         </span>
                         {!isCourierHandedOver && (
                           <button
@@ -3983,10 +4039,10 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               setShowCampusLogisticsModal(true);
                               setDeliveryTab("registered");
                             }}
-                            className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                            className="min-h-[42px] h-auto px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                             title="Switch to another courier service before handover"
                           >
-                            <RefreshCw className="w-3.5 h-3.5" />
+                            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                             Change Courier
                           </button>
                         )}
@@ -3996,14 +4052,14 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
 
                   if (isPendingLogistics) {
                     return (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
                         <button 
                           type="button"
                           disabled
-                          className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-xl font-bold text-xs cursor-not-allowed flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 select-none opacity-80"
+                          className="min-h-[42px] h-auto px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-xl font-bold text-xs cursor-not-allowed flex items-center justify-center gap-1.5 border border-slate-200 dark:border-slate-700 select-none opacity-80"
                           title="Dispatch is inactive until the requested logistics partner accepts your delivery booking"
                         >
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500 shrink-0" />
                           Awaiting Courier Acceptance
                         </button>
                         <button 
@@ -4013,10 +4069,10 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                             setShowCampusLogisticsModal(true);
                             setDeliveryTab("registered");
                           }}
-                          className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                          className="min-h-[42px] h-auto px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                           title="Choose another logistics partner"
                         >
-                          <RefreshCw className="w-3.5 h-3.5" />
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
                           Change Courier
                         </button>
                       </div>
@@ -4025,7 +4081,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
 
                   if (isLogisticsDeclined) {
                     return (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                         <button 
                           type="button"
                           onClick={(e) => {
@@ -4033,9 +4089,9 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                             setShowCampusLogisticsModal(true);
                             setDeliveryTab("registered");
                           }}
-                          className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
+                          className="min-h-[42px] h-auto px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95"
                         >
-                          <Navigation className="w-3.5 h-3.5" />
+                          <Navigation className="w-3.5 h-3.5 shrink-0" />
                           Choose Another Logistics
                         </button>
                       </div>
@@ -4051,9 +4107,9 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                         setShowCampusLogisticsModal(true);
                         setDeliveryTab("registered");
                       }}
-                      className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 cursor-pointer active:scale-95"
+                      className="min-h-[42px] h-auto px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-xs transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer active:scale-95 w-full sm:w-auto"
                     >
-                      <Truck className="w-3.5 h-3.5" />
+                      <Truck className="w-3.5 h-3.5 shrink-0" />
                       Assign Logistics / Courier
                     </button>
                   );
@@ -4125,23 +4181,23 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
             <h4 className="text-xs font-black uppercase tracking-widest">Dispute Resolution</h4>
           </div>
           <p className="text-xs text-slate-500">Please provide a URL or link to your Proof of Delivery (e.g. photo of signed delivery note, chat screenshot, or photo at delivery location).</p>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2">
             <input 
               value={proofUrl}
               onChange={(e) => setProofUrl(e.target.value)}
               placeholder="Paste Proof URL (e.g. image link)"
-              className="flex-1 h-12 px-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-amber-500"
+              className="flex-1 min-w-0 min-h-[44px] h-11 px-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-amber-500"
             />
             <button
               onClick={handleProofSubmit}
               disabled={uploadingProof || !proofUrl}
-              className="px-6 h-12 bg-amber-600 text-white rounded-xl font-bold text-xs hover:bg-amber-700 disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[44px] px-6 bg-amber-600 text-white rounded-xl font-bold text-xs hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
             >
-              {uploadingProof ? <Loader2 className="w-4 h-4 animate-spin" /> : "Submit Proof"}
+              {uploadingProof ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Submit Proof"}
             </button>
             <button
               onClick={() => setShowProofUpload(false)}
-              className="px-4 h-12 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded-xl font-bold text-xs"
+              className="w-full sm:w-auto min-h-[44px] px-4 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded-xl font-bold text-xs cursor-pointer"
             >
               Cancel
             </button>
@@ -4157,7 +4213,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           <motion.div 
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-[2.5rem] p-6 lg:p-8 border border-slate-100 dark:border-slate-800 shadow-2xl relative max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2.5rem] p-4 sm:p-6 lg:p-8 border border-slate-100 dark:border-slate-800 shadow-2xl relative max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -4459,7 +4515,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           <motion.div 
             initial={{ opacity: 0, scale: 0.95, y: 15 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-[2.5rem] p-6 lg:p-8 border border-slate-100 dark:border-slate-800 shadow-2xl relative"
+            className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2.5rem] p-4 sm:p-6 lg:p-8 border border-slate-100 dark:border-slate-800 shadow-2xl relative max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Title */}
@@ -4507,11 +4563,11 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
             </div>
 
             {/* Action Buttons */}
-            <div className="flex gap-3 justify-end mt-6">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 sm:gap-3 mt-6">
               <button
                 type="button"
                 onClick={() => setShowServiceDeliveryModal(false)}
-                className="px-4 py-2 text-slate-500 hover:text-slate-800 dark:hover:text-white font-bold text-xs cursor-pointer"
+                className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-slate-500 hover:text-slate-800 dark:hover:text-white font-bold text-xs cursor-pointer rounded-xl bg-slate-100 dark:bg-slate-800 sm:bg-transparent"
               >
                 Cancel
               </button>
@@ -4726,7 +4782,7 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
 
   return (
     <div className={cn(
-      "bg-white dark:bg-slate-900 rounded-[2rem] border overflow-hidden group shadow-sm hover:shadow-xl transition-all flex flex-col justify-between",
+      "bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[2rem] border overflow-hidden group shadow-sm hover:shadow-xl transition-all flex flex-col justify-between",
       isDraft
         ? "border-amber-300 dark:border-amber-800/70"
         : isOutOfStock
@@ -4822,9 +4878,9 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
             </div>
           )}
         </div>
-        <div className="p-6">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2">
+        <div className="p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className={cn(
                 "text-[10px] font-bold px-2 py-1 rounded-lg uppercase tracking-wider",
                 product.condition === "new" ? "bg-emerald-50 dark:bg-emerald-900/10 text-emerald-600" :
@@ -4893,14 +4949,14 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
         </div>
       </div>
 
-      <div className="p-6 pt-0">
+      <div className="p-4 sm:p-6 pt-0">
         {!isDeletedView && (
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2">
             {isOutOfStock && onRefillStock && (
               <button
                 type="button"
                 onClick={() => onRefillStock(product)}
-                className="w-full h-11 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border-none"
+                className="w-full min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-sm cursor-pointer border-none"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Refill Stock & Reactivate</span>
@@ -4910,7 +4966,7 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
               <button 
                 onClick={() => onEdit(product)}
                 className={cn(
-                  "flex-1 h-12 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 border-none shadow-sm cursor-pointer",
+                  "flex-1 min-h-[44px] h-11 sm:h-12 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 border-none shadow-sm cursor-pointer",
                   isDraft
                     ? "bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700"
                     : "bg-indigo-600 hover:bg-indigo-750"
@@ -4921,7 +4977,7 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
               </button>
               <button 
                 onClick={() => (isDraft && onDeleteDraft ? onDeleteDraft(product.id) : onDelete(product.id))}
-                className="w-12 h-12 bg-red-50 dark:bg-red-950/20 text-red-600 dark:text-red-400 rounded-xl flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900/30 transition-all border-none cursor-pointer"
+                className="w-11 h-11 sm:w-12 sm:h-12 min-h-[44px] bg-red-50 dark:bg-red-950/20 text-red-600 dark:text-red-400 rounded-xl flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900/30 transition-all border-none cursor-pointer shrink-0"
                 title={isDraft ? "Delete Draft" : "Delete Listing"}
               >
                 <Trash2 className="w-4 h-4 text-red-600 dark:text-red-400" />
@@ -4935,14 +4991,14 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
             <button 
               onClick={() => onRestore(product.id)}
               disabled={isRestoring}
-              className="flex-1 h-14 bg-emerald-gradient text-white rounded-2xl font-black text-xs uppercase tracking-[0.15em] hover:shadow-lg hover:shadow-emerald-200 dark:hover:shadow-emerald-900/20 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2 transform"
+              className="flex-1 min-h-[44px] h-12 sm:h-14 bg-emerald-gradient text-white rounded-2xl font-black text-xs uppercase tracking-[0.12em] sm:tracking-[0.15em] hover:shadow-lg hover:shadow-emerald-200 dark:hover:shadow-emerald-900/20 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2 transform cursor-pointer"
             >
               {isRestoring ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-5 h-5" />}
               Restore to Store
             </button>
             <button 
               onClick={() => onDelete(product.id)}
-              className="w-12 h-12 bg-red-100 dark:bg-red-900/20 text-red-600 rounded-2xl flex items-center justify-center hover:bg-red-200 transition-all"
+              className="w-12 min-h-[44px] h-12 sm:h-14 bg-red-100 dark:bg-red-900/20 text-red-600 rounded-2xl flex items-center justify-center hover:bg-red-200 transition-all shrink-0 cursor-pointer"
               title="Delete Permanently"
             >
               <Trash2 className="w-4 h-4" />
@@ -6461,10 +6517,10 @@ function AddProductForm({
                 initial={{ opacity: 0, scale: 0.95, y: 15 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                className="bg-white dark:bg-slate-900 rounded-[2.5rem] max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 dark:border-slate-800 flex flex-col"
+                className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2.5rem] max-w-lg w-full max-h-[90vh] overflow-hidden shadow-2xl border border-slate-100 dark:border-slate-800 flex flex-col"
               >
                 {/* Header Banner - Brand Colors */}
-                <div className="bg-brand-gradient p-8 text-center text-white relative">
+                <div className="bg-brand-gradient p-5 sm:p-8 text-center text-white relative">
                   <button 
                     type="button"
                     onClick={() => {
@@ -6478,15 +6534,15 @@ function AddProductForm({
                     <X className="w-5 h-5" />
                   </button>
                   <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full -mr-16 -mt-16 pointer-events-none" />
-                  <div className="w-16 h-16 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center mx-auto mb-4 text-white font-black text-2xl shadow-md">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center mx-auto mb-3 sm:mb-4 text-white font-black text-2xl shadow-md">
                     ✓
                   </div>
-                  <h3 className="text-2xl font-black tracking-tight !text-white">{editingProduct ? "Listing Updated" : "Listing Published Successfully"}</h3>
+                  <h3 className="text-xl sm:text-2xl font-black tracking-tight !text-white">{editingProduct ? "Listing Updated" : "Listing Published Successfully"}</h3>
                   <p className="text-purple-50 font-semibold text-xs uppercase tracking-widest mt-1">Receipt Ref: {lastCreatedProduct?.serialNumber?.substring(0, 14) || "SN-NEW-108"}</p>
                 </div>
 
                 {/* Details Section */}
-                <div className="p-8 space-y-6 flex-1 overflow-y-auto">
+                <div className="p-5 sm:p-8 space-y-5 sm:space-y-6 flex-1 overflow-y-auto">
                   
                   {/* Product Details Card */}
                   <div className="flex gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-3xl border border-slate-100 dark:border-slate-800/80">
@@ -6557,8 +6613,8 @@ function AddProductForm({
                 </div>
 
                 {/* Footer Controls */}
-                <div className="p-6 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800/50 flex flex-col gap-3">
-                  <div className="flex gap-4">
+                <div className="p-4 sm:p-6 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800/50 flex flex-col gap-3">
+                  <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-4">
                     <button 
                       type="button"
                       onClick={() => {
@@ -6572,7 +6628,7 @@ function AddProductForm({
                         });
                         window.dispatchEvent(event);
                       }}
-                      className="flex-1 py-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-2xl font-black text-sm transition-all focus:ring-2 focus:ring-purple-500"
+                      className="flex-1 min-h-[44px] py-3 sm:py-4 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-2xl font-black text-sm transition-all focus:ring-2 focus:ring-purple-500 cursor-pointer"
                     >
                       My Store
                     </button>
@@ -6586,7 +6642,7 @@ function AddProductForm({
                           onEditCreatedProduct(targetProd);
                         }
                       }}
-                      className="flex-1 py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm shadow-lg shadow-emerald-100 dark:shadow-emerald-950/20 transition-all focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                      className="flex-1 min-h-[44px] py-3 sm:py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-sm shadow-lg shadow-emerald-100 dark:shadow-emerald-950/20 transition-all focus:ring-2 focus:ring-emerald-500 cursor-pointer"
                     >
                       Edit Product
                     </button>
@@ -6675,7 +6731,7 @@ function AddProductForm({
                   type="button"
                   onClick={() => setFormStep(step.id as any)}
                   className={cn(
-                    "flex flex-col items-center gap-1 cursor-pointer select-none border-none outline-none bg-transparent transition-all",
+                    "flex flex-col items-center gap-1 cursor-pointer select-none border-none outline-none bg-transparent transition-all shrink-0 min-w-[58px]",
                     isActive ? "scale-105 font-black" : "opacity-50"
                   )}
                 >

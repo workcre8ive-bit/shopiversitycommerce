@@ -526,16 +526,16 @@ export default function SellerOneDollarPanel({
   const newFormNgn = newFormParsedUsd !== null ? computeOneDollarNgn(newFormParsedUsd, rateInfo) : null;
 
   return (
-    <div className="space-y-6 text-left">
+    <div className="space-y-5 sm:space-y-6 text-left">
       {/* Header Banner */}
-      <div className="bg-white dark:bg-zinc-900 border border-orange-200/80 dark:border-zinc-800 rounded-3xl p-6 shadow-xs space-y-4">
+      <div className="bg-white dark:bg-zinc-900 border border-orange-200/80 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xs space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 min-w-0">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#ff6b00] text-white text-[10px] font-black uppercase tracking-widest">
               <DollarSign className="w-3 h-3" />
               One Dollar Vendor Program
             </div>
-            <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+            <h3 className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
               List Products Priced at $1.00 USD &amp; Below
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 max-w-2xl leading-relaxed">
@@ -543,7 +543,7 @@ export default function SellerOneDollarPanel({
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/80 dark:border-orange-900/40 shrink-0 min-w-[230px] space-y-1">
+          <div className="p-4 rounded-2xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/80 dark:border-orange-900/40 shrink-0 w-full lg:w-auto lg:min-w-[230px] space-y-1">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                 Today&apos;s $1.00 Ceiling
@@ -616,37 +616,37 @@ export default function SellerOneDollarPanel({
       )}
 
       {/* One Dollar Sales & Metrics */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800">
-          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">My $1 &amp; Below Items</p>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">{listings.length}</p>
-          <p className="text-[11px] text-emerald-600 font-semibold">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 min-w-0">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">My $1 &amp; Below Items</p>
+          <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white mt-1 tabular-nums truncate">{listings.length}</p>
+          <p className="text-[11px] text-emerald-600 font-semibold truncate">
             {listings.filter((l) => l.status === "approved" && l.isActive).length} live now
           </p>
         </div>
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800">
-          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">One Dollar Orders</p>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">{oneDollarStats.totalOrders}</p>
-          <p className="text-[11px] text-slate-500 font-semibold">{oneDollarStats.completedCount} completed</p>
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 min-w-0">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">One Dollar Orders</p>
+          <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white mt-1 tabular-nums truncate">{oneDollarStats.totalOrders}</p>
+          <p className="text-[11px] text-slate-500 font-semibold truncate">{oneDollarStats.completedCount} completed</p>
         </div>
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800">
-          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Gross Sales</p>
-          <p className="text-2xl font-black text-[#ff6b00] mt-1 tabular-nums">
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 min-w-0">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">Gross Sales</p>
+          <p className="text-lg sm:text-2xl font-black text-[#ff6b00] mt-1 tabular-nums truncate">
             {formatNaira(oneDollarStats.grossSalesNgn)}
           </p>
-          <p className="text-[11px] text-slate-500 font-semibold">Daily NGN settled total</p>
+          <p className="text-[11px] text-slate-500 font-semibold truncate">Daily NGN settled total</p>
         </div>
-        <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800">
-          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">Net Earnings</p>
-          <p className="text-2xl font-black text-emerald-600 mt-1 tabular-nums">
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 min-w-0">
+          <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 truncate">Net Earnings</p>
+          <p className="text-lg sm:text-2xl font-black text-emerald-600 mt-1 tabular-nums truncate">
             {formatNaira(oneDollarStats.netEarningsNgn)}
           </p>
-          <p className="text-[11px] text-slate-500 font-semibold">After 5% platform fee</p>
+          <p className="text-[11px] text-slate-500 font-semibold truncate">After 5% platform fee</p>
         </div>
       </div>
 
       {/* Add New Product Directly Within $0.01 - $1.00 USD */}
-      <div className="bg-white dark:bg-zinc-900 border border-orange-200/80 dark:border-zinc-800 rounded-3xl p-6 space-y-4">
+      <div className="bg-white dark:bg-zinc-900 border border-orange-200/80 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h4 className="text-base font-black text-slate-900 dark:text-white">
@@ -660,9 +660,9 @@ export default function SellerOneDollarPanel({
             type="button"
             disabled={isSuspended}
             onClick={() => setShowCreateForm((v) => !v)}
-            className="px-4 py-2.5 rounded-xl bg-[#ff6b00] hover:bg-[#e56000] text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border-none cursor-pointer shrink-0 disabled:opacity-40"
+            className="w-full sm:w-auto justify-center min-h-[44px] h-auto px-4 py-2.5 rounded-xl bg-[#ff6b00] hover:bg-[#e56000] text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border-none cursor-pointer shrink-0 disabled:opacity-40"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>{showCreateForm ? "Hide Form" : "Add New $1 & Below Product"}</span>
           </button>
         </div>
@@ -687,7 +687,7 @@ export default function SellerOneDollarPanel({
                 <label className="text-[11px] font-bold text-slate-700 dark:text-zinc-300">
                   USD Price ($0.01 – $1.00) *
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <div className="relative flex-1">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-slate-400">$</span>
                     <input
@@ -701,7 +701,7 @@ export default function SellerOneDollarPanel({
                       className="w-full h-10 pl-7 pr-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-[#ff6b00] tabular-nums"
                     />
                   </div>
-                  <div className="px-3 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/30 border border-orange-200/80 dark:border-orange-900/40 flex items-center text-xs font-black text-[#ff6b00] tabular-nums shrink-0">
+                  <div className="px-3 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/30 border border-orange-200/80 dark:border-orange-900/40 flex items-center justify-center sm:justify-start text-xs font-black text-[#ff6b00] tabular-nums shrink-0">
                     {newFormNgn !== null ? formatNaira(newFormNgn) : "Invalid ($0.01–$1.00)"}
                   </div>
                 </div>
@@ -805,18 +805,18 @@ export default function SellerOneDollarPanel({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setShowCreateForm(false)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-bold text-slate-600 dark:text-zinc-300 cursor-pointer"
+                className="w-full sm:w-auto min-h-[42px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-xs font-bold text-slate-600 dark:text-zinc-300 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={creatingProduct || newFormParsedUsd === null}
-                className="px-5 py-2.5 rounded-xl bg-[#ff6b00] hover:bg-[#e56000] text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 border-none cursor-pointer disabled:opacity-40"
+                className="w-full sm:w-auto justify-center min-h-[44px] h-auto px-5 py-2.5 rounded-xl bg-[#ff6b00] hover:bg-[#e56000] text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 border-none cursor-pointer disabled:opacity-40"
               >
                 {creatingProduct ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                 <span>Publish to One Dollar ({newFormParsedUsd !== null ? formatUsd(newFormParsedUsd) : "$1.00"})</span>
@@ -827,7 +827,7 @@ export default function SellerOneDollarPanel({
       </div>
 
       {/* Existing One Dollar Listings */}
-      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-3xl p-6 space-y-4">
+      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h4 className="text-base font-black text-slate-900 dark:text-white">
@@ -996,7 +996,7 @@ export default function SellerOneDollarPanel({
       </div>
 
       {/* Eligible Store Products to Submit */}
-      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-3xl p-6 space-y-4">
+      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-4">
         <div>
           <h4 className="text-base font-black text-slate-900 dark:text-white">
             Select Eligible Store Products ($0.01 – $1.00 USD)
@@ -1027,7 +1027,7 @@ export default function SellerOneDollarPanel({
                 <div
                   key={p.id}
                   className={cn(
-                    "p-4 rounded-2xl border flex flex-col gap-3",
+                    "p-3.5 sm:p-4 rounded-2xl border flex flex-col gap-3",
                     matchesCeiling
                       ? "border-orange-300 dark:border-orange-900/60 bg-orange-50/30 dark:bg-orange-950/10"
                       : "border-slate-200/80 dark:border-zinc-800 bg-slate-50/40 dark:bg-zinc-950/40"
@@ -1054,7 +1054,7 @@ export default function SellerOneDollarPanel({
                       <p className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
                         Regular Store Price: ₦{Number(p.price || 0).toLocaleString()} • Stock: {p.stock}
                       </p>
-                      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200/80 dark:border-orange-900/40 text-[11px] font-black text-[#ff6b00] tabular-nums">
+                      <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200/80 dark:border-orange-900/40 text-[11px] font-black text-[#ff6b00] tabular-nums">
                         <span>One Dollar Price:</span>
                         <span>
                           {parsedUsd !== null ? formatUsd(parsedUsd) : "Invalid ($0.01–$1.00)"}
@@ -1066,11 +1066,11 @@ export default function SellerOneDollarPanel({
 
                   {/* USD Range Selector ($0.01 - $1.00) */}
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
                       <label className="text-[11px] font-bold text-slate-600 dark:text-zinc-300">
                         Set USD Price ($0.01 – $1.00)
                       </label>
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
                         {PRICE_PRESETS.map((preset) => (
                           <button
                             key={preset}
@@ -1079,7 +1079,7 @@ export default function SellerOneDollarPanel({
                               setUsdInputsByProduct((prev) => ({ ...prev, [p.id]: preset.toFixed(2) }))
                             }
                             className={cn(
-                              "px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer tabular-nums",
+                              "px-2.5 py-1 rounded text-[10px] font-bold border cursor-pointer tabular-nums",
                               Number(rawUsdStr) === preset
                                 ? "bg-[#ff6b00] text-white border-[#ff6b00]"
                                 : "bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800"
@@ -1140,8 +1140,8 @@ export default function SellerOneDollarPanel({
       </div>
 
       {/* Recent One Dollar Orders */}
-      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-3xl p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+      <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div>
             <h4 className="text-base font-black text-slate-900 dark:text-white">
               One Dollar Orders &amp; Sales ({oneDollarOrders.length})
@@ -1154,7 +1154,7 @@ export default function SellerOneDollarPanel({
             <button
               type="button"
               onClick={onOpenOrdersTab}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-zinc-800 text-white text-xs font-bold cursor-pointer border-none"
+              className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-zinc-800 text-white text-xs font-bold cursor-pointer border-none shrink-0"
             >
               Manage in Orders
             </button>

@@ -57,26 +57,26 @@ function BlockItem({ block, index, totalLength, moveBlock, toggleBlockVisibility
         zIndex: 50
       }}
       className={cn(
-        "flex items-center justify-between p-4 sm:p-5 rounded-2xl border transition-colors duration-300 select-none touch-none",
+        "flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-3.5 sm:p-5 rounded-2xl border transition-colors duration-300 select-none touch-none",
         block.visible 
           ? "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-zinc-800/80 shadow-sm" 
           : "bg-slate-100/50 dark:bg-zinc-900/30 border-slate-200/40 dark:border-zinc-850 opacity-60"
       )}
     >
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
         <div 
           onPointerDown={(e) => dragControls.start(e)}
-          className="cursor-grab active:cursor-grabbing p-2 text-slate-350 dark:text-zinc-650 hover:text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl transition-all"
+          className="cursor-grab active:cursor-grabbing p-2 text-slate-350 dark:text-zinc-650 hover:text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl transition-all shrink-0"
           title="Drag to Reorder"
         >
           <GripVertical className="w-5 h-5 pointer-events-none" />
         </div>
-        <div className="text-left">
-          <h5 className="text-sm font-black text-slate-800 dark:text-zinc-200 flex items-center gap-2">
-            {block.name}
-            {block.id === "products" && <span className="text-[9px] px-2 py-0.5 bg-orange-100 dark:bg-orange-950/40 text-orange-600 rounded-md font-extrabold uppercase tracking-wider">Default Catalog</span>}
+        <div className="text-left min-w-0 flex-1">
+          <h5 className="text-xs sm:text-sm font-black text-slate-800 dark:text-zinc-200 flex flex-wrap items-center gap-1.5">
+            <span className="break-words">{block.name}</span>
+            {block.id === "products" && <span className="text-[9px] px-2 py-0.5 bg-orange-100 dark:bg-orange-950/40 text-orange-600 rounded-md font-extrabold uppercase tracking-wider shrink-0">Default Catalog</span>}
           </h5>
-          <p className="text-[10px] sm:text-xs text-slate-400 dark:text-zinc-500 mt-0.5">{block.desc}</p>
+          <p className="text-[10px] sm:text-xs text-slate-400 dark:text-zinc-500 mt-0.5 leading-snug">{block.desc}</p>
         </div>
       </div>
 
@@ -296,20 +296,20 @@ export default function StorefrontSettingsTab({ user }: StorefrontSettingsTabPro
   };
 
   return (
-    <div className="space-y-8 max-w-5xl">
-      <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-          <div className="text-left">
-            <h3 className="text-2xl font-black italic tracking-tighter text-slate-900 dark:text-white">Storefront Studio & Page Builder</h3>
-            <p className="text-sm text-slate-500 font-medium">Design how buyers see your official store page with customized layouts and typography.</p>
+    <div className="space-y-6 sm:space-y-8 max-w-5xl">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[2.5rem] border border-slate-100 dark:border-slate-800 p-4 sm:p-8 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
+          <div className="text-left min-w-0">
+            <h3 className="text-xl sm:text-2xl font-black italic tracking-tighter text-slate-900 dark:text-white">Storefront Studio & Page Builder</h3>
+            <p className="text-xs sm:text-sm text-slate-500 font-medium">Design how buyers see your official store page with customized layouts and typography.</p>
           </div>
-          <div className="w-12 h-12 bg-orange-50 dark:bg-orange-950/20 rounded-2xl flex items-center justify-center text-orange-600 self-start sm:self-auto shrink-0">
-            <Store className="w-6 h-6" />
+          <div className="w-11 h-11 sm:w-12 sm:h-12 bg-orange-50 dark:bg-orange-950/20 rounded-2xl flex items-center justify-center text-orange-600 self-start sm:self-auto shrink-0">
+            <Store className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
         </div>
 
         {/* Live Drag & Drop Reordering Block Builder */}
-        <div className="mb-10 bg-slate-50 dark:bg-zinc-950 p-6 sm:p-8 rounded-[2.2rem] border border-slate-150 dark:border-zinc-850 text-left">
+        <div className="mb-8 sm:mb-10 bg-slate-50 dark:bg-zinc-950 p-4 sm:p-8 rounded-2xl sm:rounded-[2.2rem] border border-slate-150 dark:border-zinc-850 text-left">
           <div className="flex items-center gap-2.5 mb-4">
             <Layout className="w-5 h-5 text-orange-500" />
             <h4 className="text-md font-black uppercase tracking-wider text-slate-800 dark:text-white">Modular Block Customizer</h4>
@@ -573,30 +573,30 @@ export default function StorefrontSettingsTab({ user }: StorefrontSettingsTabPro
                )}
              </div>
              
-             <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-               <button 
-                 type="button"
-                 onClick={() => setIsPreviewOpen(true)}
-                 className="px-6 py-4 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-2xl font-bold text-xs uppercase tracking-widest flex items-center gap-2 hover:bg-slate-200 border-none cursor-pointer"
-               >
-                 <Eye className="w-4 h-4" />
-                 Preview Store
-               </button>
-               <button 
-                 type="submit"
-                 disabled={loading}
-                 className="px-8 py-4 bg-orange-600 hover:bg-orange-700 text-white rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:scale-105 active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50 border-none outline-none cursor-pointer"
-               >
-                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                 Save Settings
-               </button>
-             </div>
+              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto sm:justify-end">
+                <button 
+                  type="button"
+                  onClick={() => setIsPreviewOpen(true)}
+                  className="w-full sm:w-auto min-h-[44px] justify-center px-6 py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-2xl font-bold text-xs uppercase tracking-widest flex items-center gap-2 hover:bg-slate-200 border-none cursor-pointer"
+                >
+                  <Eye className="w-4 h-4" />
+                  Preview Store
+                </button>
+                <button 
+                  type="submit"
+                  disabled={loading}
+                  className="w-full sm:w-auto min-h-[44px] justify-center px-8 py-3.5 bg-orange-600 hover:bg-orange-700 text-white rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:scale-105 active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50 border-none outline-none cursor-pointer"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  Save Settings
+                </button>
+              </div>
           </div>
         </form>
       </div>
 
       {/* Pro Tip Card */}
-      <div className="bg-gradient-to-r from-orange-500 to-amber-600 rounded-[2.5rem] p-8 text-white relative overflow-hidden group text-left">
+      <div className="bg-gradient-to-r from-orange-500 to-amber-600 rounded-2xl sm:rounded-[2.5rem] p-5 sm:p-8 text-white relative overflow-hidden group text-left">
          <div className="relative z-10 space-y-4">
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-white/20 rounded-full text-[10px] font-black uppercase tracking-widest">
               <Sparkles className="w-3 h-3 text-amber-300" />

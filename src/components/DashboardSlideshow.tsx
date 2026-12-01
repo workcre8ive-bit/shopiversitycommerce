@@ -205,7 +205,7 @@ export default function DashboardSlideshow({
 
   return (
     <div 
-      className={`relative w-full rounded-[2.5rem] overflow-hidden shadow-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-900 text-white min-h-[260px] sm:min-h-[300px] md:min-h-[320px] flex flex-col justify-between p-6 sm:p-8 select-none ${className}`}
+      className={`relative w-full rounded-2xl sm:rounded-[2.5rem] overflow-hidden shadow-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-900 text-white min-h-[215px] sm:min-h-[290px] md:min-h-[320px] flex flex-col justify-between p-4 sm:p-8 select-none ${className}`}
       onMouseEnter={() => setIsPlaying(false)}
       onMouseLeave={() => setIsPlaying(true)}
     >
@@ -232,21 +232,21 @@ export default function DashboardSlideshow({
       </AnimatePresence>
 
       {/* Top Header Tag */}
-      <div className="relative z-10 flex items-center justify-between gap-4">
+      <div className="relative z-10 flex items-center justify-between gap-3">
         <motion.div 
           key={`tag-${currentSlide.id}`}
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4 }}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs font-black uppercase tracking-wider text-white shadow-sm"
+          className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-[10px] sm:text-xs font-black uppercase tracking-wider text-white shadow-sm max-w-full"
         >
-          <TagIcon className="w-3.5 h-3.5 text-orange-300" />
-          <span>{currentSlide.tag}</span>
+          <TagIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-300 shrink-0" />
+          <span className="truncate">{currentSlide.tag}</span>
         </motion.div>
       </div>
 
       {/* Middle Content Section */}
-      <div className="relative z-10 max-w-2xl space-y-3 my-auto pt-4">
+      <div className="relative z-10 max-w-2xl space-y-2.5 sm:space-y-3 my-auto pt-3 sm:pt-4">
         <AnimatePresence mode="wait">
           <motion.div
             key={`content-${currentSlide.id}`}
@@ -256,15 +256,15 @@ export default function DashboardSlideshow({
             transition={{ duration: 0.4, ease: "easeOut" }}
             className="space-y-2"
           >
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-white tracking-tight leading-tight drop-shadow-md">
+            <h2 className="text-xl sm:text-3xl md:text-4xl font-black text-white tracking-tight leading-tight drop-shadow-md break-words">
               {currentSlide.title}
             </h2>
-            <p className="text-sm sm:text-base text-slate-200 font-medium leading-relaxed drop-shadow-sm max-w-xl">
+            <p className="text-xs sm:text-base text-slate-200 font-medium leading-relaxed drop-shadow-sm max-w-xl">
               {currentSlide.subtitle}
             </p>
 
             {currentSlide.ctaText && (
-              <div className="pt-2">
+              <div className="pt-1.5 sm:pt-2">
                 <button
                   onClick={() => {
                     if (currentSlide.ctaAction) {
@@ -273,10 +273,10 @@ export default function DashboardSlideshow({
                       onCtaClick(currentSlide.id);
                     }
                   }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-900 rounded-2xl text-xs sm:text-sm font-black uppercase tracking-wider shadow-lg shadow-black/20 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+                  className="w-full sm:w-auto min-h-[44px] h-auto inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 bg-white hover:bg-slate-100 text-slate-900 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-black uppercase tracking-wider shadow-lg shadow-black/20 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
                 >
                   <span>{currentSlide.ctaText}</span>
-                  <ArrowRight className="w-4 h-4 text-orange-600" />
+                  <ArrowRight className="w-4 h-4 text-orange-600 shrink-0" />
                 </button>
               </div>
             )}

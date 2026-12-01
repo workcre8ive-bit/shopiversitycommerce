@@ -113,13 +113,13 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
           </div>
 
           {/* Sort dropdown */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={historySortBy}
               onChange={(e) => setHistorySortBy(e.target.value as any)}
-              className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+              className="flex-1 md:flex-initial min-w-0 h-10 sm:h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
             >
               <option value="newest">Newest Completed First</option>
               <option value="oldest">Oldest First</option>
@@ -193,7 +193,53 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
         </div>
       ) : (
         <div className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile History Cards */}
+          <div className="md:hidden divide-y divide-slate-100 dark:divide-zinc-800">
+            {arrangedDeliveryHistory.map((job, hIdx) => (
+              <div key={`hist-mob-${job.id || hIdx}-${hIdx}`} className="p-4 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-slate-900 dark:text-zinc-100 break-words">
+                      {job.productName} <span className="text-slate-500 font-semibold tabular-nums">×{job.quantity || 1}</span>
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5 break-words">
+                      #{job.orderId.slice(-6).toUpperCase()} • {job.campus}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <p className="font-black text-orange-600 dark:text-orange-400 text-sm tabular-nums">
+                      ₦{job.deliveryPrice.toLocaleString()}
+                    </p>
+                    <span className={cn(
+                      "px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 border",
+                      job.status === "delivered" 
+                        ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800" 
+                        : "bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800"
+                    )}>
+                      {job.status === "delivered" ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                      {job.status}
+                    </span>
+                  </div>
+                </div>
+                <div className="space-y-1 text-[11px] bg-slate-50 dark:bg-zinc-850/60 p-2.5 rounded-xl border border-slate-100 dark:border-zinc-800">
+                  <p className="font-semibold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-1">A:</span>
+                    {job.sellerName} ({job.pickupAddress || job.sellerAddress})
+                  </p>
+                  <p className="text-slate-500 dark:text-zinc-400 font-medium break-words whitespace-normal leading-snug">
+                    <span className="text-[10px] uppercase tracking-wider text-orange-500 mr-1 font-bold">B:</span>
+                    {job.buyerName} ({job.buyerAddress})
+                  </p>
+                </div>
+                <p className="text-[10px] text-slate-400 dark:text-zinc-500 font-medium tabular-nums">
+                  Completed {formatJobTime(job.updatedAt || job.createdAt)}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop History Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-zinc-850 text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-zinc-800">

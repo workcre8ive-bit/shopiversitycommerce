@@ -92,12 +92,12 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
         </div>
 
         {/* Scope toggle */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800/80 rounded-xl border border-slate-200/70 dark:border-zinc-700/70 shrink-0 self-start sm:self-auto">
+        <div className="w-full sm:w-auto grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800/80 rounded-xl border border-slate-200/70 dark:border-zinc-700/70 shrink-0">
           <button
             type="button"
             onClick={() => setScopeCampusFilter("all")}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none whitespace-nowrap",
+              "min-h-[40px] flex items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none whitespace-nowrap",
               scopeCampusFilter === "all"
                 ? "bg-white dark:bg-zinc-900 text-orange-600 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -109,7 +109,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
             type="button"
             onClick={() => setScopeCampusFilter("covered")}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none whitespace-nowrap",
+              "min-h-[40px] flex items-center justify-center px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none whitespace-nowrap",
               scopeCampusFilter === "covered"
                 ? "bg-white dark:bg-zinc-900 text-orange-600 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-200"
@@ -144,7 +144,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
               <button
                 type="button"
                 onClick={onNavigateToProfile}
-                className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5 shrink-0 self-start sm:self-center cursor-pointer border-none whitespace-nowrap"
+                className="w-full sm:w-auto min-h-[42px] px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border-none whitespace-nowrap"
               >
                 <span>Complete Profile</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -200,13 +200,13 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
           </div>
 
           {/* Sort selector */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={availableSortBy}
               onChange={(e) => setAvailableSortBy(e.target.value as any)}
-              className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+              className="flex-1 md:flex-initial min-w-0 h-10 sm:h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
             >
               <option value="direct_first">Direct Offers First</option>
               <option value="newest">Newest Dispatches First</option>
@@ -316,7 +316,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
               <div 
                 key={`avail-job-${job.id || jIdx}-${jIdx}`} 
                 className={cn(
-                  "bg-white dark:bg-zinc-900 p-5 rounded-2xl transition-colors flex flex-col justify-between space-y-4 border",
+                  "bg-white dark:bg-zinc-900 p-4 sm:p-5 rounded-2xl transition-colors flex flex-col justify-between space-y-4 border",
                   isDirectOffer 
                     ? "border-emerald-500/60 dark:border-emerald-600/60 ring-1 ring-emerald-500/15" 
                     : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
@@ -344,7 +344,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           {formatJobTime(job.createdAt)}
                         </span>
                       </div>
-                      <h4 className="font-black text-slate-900 dark:text-zinc-100 text-sm sm:text-base truncate">
+                      <h4 className="font-black text-slate-900 dark:text-zinc-100 text-sm sm:text-base break-words whitespace-normal">
                         {job.productName} <span className="text-slate-500 font-bold text-xs tabular-nums">×{job.quantity || 1}</span>
                       </h4>
                       <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-500 dark:text-zinc-400">
@@ -463,13 +463,13 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                         type="button"
                         disabled={loading || !courierPhoneInput.trim()}
                         onClick={() => handleAcceptJob(job.id, courierPhoneInput.trim())}
-                        className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border-none disabled:opacity-50"
+                        className="w-full min-h-[44px] h-auto py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none disabled:opacity-50"
                       >
-                        <Check className="w-4 h-4" /> Accept Schedule & Send Phone to Seller
+                        <Check className="w-4 h-4 shrink-0" /> <span>Accept Schedule &amp; Send Phone to Seller</span>
                       </button>
                     </div>
                   ) : isDirectOffer ? (
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -481,21 +481,21 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           setCourierPhoneInput(companyProfile.phoneNumber || "");
                         }}
                         className={cn(
-                          "flex-1 h-11 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border-none",
+                          "w-full sm:flex-1 min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none",
                           isProfileComplete ? "bg-emerald-600 hover:bg-emerald-700" : "bg-amber-600 hover:bg-amber-700"
                         )}
                       >
-                        {isProfileComplete ? <Check className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-                        {isProfileComplete ? "Accept Offer" : "Complete Profile to Accept"}
+                        {isProfileComplete ? <Check className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
+                        <span>{isProfileComplete ? "Accept Offer" : "Complete Profile to Accept"}</span>
                       </button>
                       <button
                         type="button"
                         disabled={loading}
                         onClick={() => handleDeclineJob(job.id)}
-                        className="flex-1 h-11 bg-red-100 dark:bg-red-950/30 hover:bg-red-200 text-red-700 dark:text-red-400 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer border-none"
+                        className="w-full sm:flex-1 min-h-[44px] h-auto py-2.5 px-3 bg-red-100 dark:bg-red-950/30 hover:bg-red-200 text-red-700 dark:text-red-400 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer border-none"
                       >
-                        <X className="w-4 h-4" />
-                        Decline Offer
+                        <X className="w-4 h-4 shrink-0" />
+                        <span>Decline Offer</span>
                       </button>
                     </div>
                   ) : (
@@ -510,14 +510,14 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                         setCourierPhoneInput(companyProfile.phoneNumber || "");
                       }}
                       className={cn(
-                        "w-full h-11 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs border-none",
+                        "w-full min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none",
                         isProfileComplete 
                           ? "bg-slate-900 dark:bg-zinc-800 hover:bg-orange-600 hover:dark:bg-orange-600" 
                           : "bg-amber-600 hover:bg-amber-700"
                       )}
                     >
-                      {isProfileComplete ? <Truck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-                      {isProfileComplete ? "Accept Delivery Contract" : "Complete Profile to Accept Delivery"}
+                      {isProfileComplete ? <Truck className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
+                      <span>{isProfileComplete ? "Accept Delivery Contract" : "Complete Profile to Accept Delivery"}</span>
                     </button>
                   )}
                 </div>

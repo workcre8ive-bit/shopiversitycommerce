@@ -149,10 +149,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
           type="button"
           disabled={loading}
           onClick={() => openOtpModal(job, "seller")}
-          className="w-full h-11 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-purple-600/20 cursor-pointer border-none active:scale-95"
+          className="w-full min-h-[44px] h-auto py-2.5 px-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 text-center leading-snug shadow-md shadow-purple-600/20 cursor-pointer border-none active:scale-95"
         >
-          <KeyRound className="w-4 h-4" />
-          Verify Seller Handover PIN & Collect Package
+          <KeyRound className="w-4 h-4 shrink-0" />
+          <span>Verify Seller Handover PIN &amp; Collect Package</span>
         </button>
       );
     }
@@ -163,10 +163,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
           type="button"
           disabled={loading}
           onClick={() => handleUpdateStatus(job.id, job.status)}
-          className="w-full h-11 px-4 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-orange-500/20 cursor-pointer border-none active:scale-95"
+          className="w-full min-h-[44px] h-auto py-2.5 px-3.5 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 text-center leading-snug shadow-md shadow-orange-500/20 cursor-pointer border-none active:scale-95"
         >
-          <MapPin className="w-4 h-4" />
-          Out for Doorstep Delivery
+          <MapPin className="w-4 h-4 shrink-0" />
+          <span>Out for Doorstep Delivery</span>
         </button>
       );
     }
@@ -177,10 +177,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
           type="button"
           disabled={loading}
           onClick={() => openOtpModal(job, "buyer")}
-          className="w-full h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 cursor-pointer border-none active:scale-95"
+          className="w-full min-h-[44px] h-auto py-2.5 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 text-center leading-snug shadow-md shadow-emerald-600/20 cursor-pointer border-none active:scale-95"
         >
-          <ShieldCheck className="w-4 h-4" />
-          Verify Buyer Delivery PIN & Complete Delivery
+          <ShieldCheck className="w-4 h-4 shrink-0" />
+          <span>Verify Buyer Delivery PIN &amp; Complete Delivery</span>
         </button>
       );
     }
@@ -205,12 +205,12 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
         </div>
 
         {/* View Mode Switcher: Pipeline Board vs List View */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800/80 rounded-xl border border-slate-200/70 dark:border-zinc-700/70 shrink-0 self-start sm:self-auto">
+        <div className="w-full sm:w-auto grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800/80 rounded-xl border border-slate-200/70 dark:border-zinc-700/70 shrink-0">
           <button
             type="button"
             onClick={() => setActiveViewMode("pipeline")}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none flex items-center gap-1.5 whitespace-nowrap",
+              "min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none flex items-center justify-center gap-1.5 whitespace-nowrap",
               activeViewMode === "pipeline"
                 ? "bg-white dark:bg-zinc-900 text-orange-600 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900 dark:text-zinc-400"
@@ -223,7 +223,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
             type="button"
             onClick={() => setActiveViewMode("list")}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none flex items-center gap-1.5 whitespace-nowrap",
+              "min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border-none flex items-center justify-center gap-1.5 whitespace-nowrap",
               activeViewMode === "list"
                 ? "bg-white dark:bg-zinc-900 text-orange-600 shadow-2xs"
                 : "text-slate-600 hover:text-slate-900 dark:text-zinc-400"
@@ -260,13 +260,13 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
           </div>
 
           {/* Sort selector */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={activeSortBy}
               onChange={(e) => setActiveSortBy(e.target.value as any)}
-              className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+              className="flex-1 md:flex-initial min-w-0 h-10 sm:h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
             >
               <option value="pipeline">Sequential Flow (Pickup → Transit → Doorstep)</option>
               <option value="urgent">Out for Delivery First</option>
@@ -451,7 +451,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                     <div
                       key={`${col.key}-${job.id}-${idx}`}
                       className={cn(
-                        "bg-white dark:bg-zinc-900 p-4 rounded-xl border transition-colors space-y-3",
+                        "bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-xl border transition-colors space-y-3",
                         col.cardAccent
                       )}
                     >
@@ -466,7 +466,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                               {formatSellerDeliverySchedule(job)}
                             </span>
                           </div>
-                          <h5 className="text-xs font-black text-slate-900 dark:text-zinc-100 truncate">
+                          <h5 className="text-xs font-black text-slate-900 dark:text-zinc-100 break-words whitespace-normal">
                             {job.productName} <span className="font-bold text-slate-500 tabular-nums">×{job.quantity || 1}</span>
                           </h5>
                         </div>
@@ -528,7 +528,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
           {arrangedActiveDeliveries.map((job, aIdx) => (
             <div 
               key={`active-job-${job.id || aIdx}-${aIdx}`} 
-              className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 p-5 rounded-2xl space-y-4"
+              className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 p-4 sm:p-5 rounded-2xl space-y-4"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-100 dark:border-zinc-800">
                 <div className="space-y-1">
@@ -613,7 +613,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
               {renderCourierPhoneShareBox(job)}
 
               {/* Status Stepper Progression Bar & Primary Action Button */}
-              <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between flex-wrap gap-3">
+              <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between flex-wrap gap-3">
                 <div className="flex gap-1.5 items-center text-xs font-semibold text-slate-500 dark:text-slate-400 flex-wrap">
                   <span className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums",
