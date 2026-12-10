@@ -17,6 +17,7 @@ import { handleFirestoreError, handleListenerError, OperationType } from "../lib
 import VendorVerificationBadge from "./VendorVerificationBadge";
 import { notifyOrderPlaced, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import { checkCanDeleteProduct, cancelUnacceptedPendingOrdersBeforeDelete } from "../utils/deletionGuards";
+import { trackUserInteraction } from "../utils/interactionTracker";
 
 interface ProductDetailProps {
   product: Product;
@@ -686,6 +687,18 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
           productPrice: typeof product.price === 'string' ? parseFloat(product.price) : Number(product.price),
           productImageUrl: product.imageUrl || null,
           viewedAt: new Date().toISOString()
+        });
+
+        void trackUserInteraction({
+          action: "view",
+          productId: product.id,
+          productName: product.name,
+          productPrice: typeof product.price === 'string' ? parseFloat(product.price) : Number(product.price || 0),
+          productImageUrl: product.imageUrl || product.imageUrls?.[0],
+          category: product.category,
+          sellerId: product.sellerId,
+          sellerName: product.sellerName,
+          user: currentUser
         });
 
         // Add to analytics if it's an event
@@ -1751,6 +1764,20 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                               const plansQ = query(collection(db, "event_plans"), where("listingId", "==", product.id));
                               const plansSnap = await getDocs(plansQ);
                               await Promise.all(plansSnap.docs.map(d => deleteDoc(d.ref)));
+
+                              // Log product_deleted interaction before deleting listing
+                              void trackUserInteraction({
+                                action: "product_deleted",
+                                productId: product.id,
+                                productName: product.name,
+                                productPrice: Number(product.price || 0),
+                                productImageUrl: product.imageUrl || product.imageUrls?.[0],
+                                category: product.category,
+                                sellerId: product.sellerId,
+                                sellerName: product.sellerName,
+                                user: currentUser,
+                                notes: "Deleted directly from event listing detail"
+                              });
 
                               // 2. Delete the product itself
                               await deleteDoc(doc(db, "products", product.id));

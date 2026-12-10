@@ -12,6 +12,7 @@ import {
   Clock
 } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { formatEntityTag } from "../../utils/userTags";
 import type { DeliveryJob, LogisticsCompany } from "./types";
 
 interface DeliveryHistoryViewProps {
@@ -56,7 +57,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
             <DollarSign className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Settled Earnings</p>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-bold uppercase tracking-wider">Settled Earnings</p>
             <strong className="text-xl font-black text-slate-900 dark:text-zinc-100 mt-0.5 block tabular-nums">
               ₦{totalSettledEarnings.toLocaleString()}
             </strong>
@@ -68,7 +69,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
             <PackageCheck className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Completed Deliveries</p>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-bold uppercase tracking-wider">Completed Deliveries</p>
             <strong className="text-xl font-black text-slate-900 dark:text-zinc-100 mt-0.5 block tabular-nums">
               {historyDeliveredCount} orders
             </strong>
@@ -80,7 +81,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
             <AlertTriangle className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Cancelled Orders</p>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-bold uppercase tracking-wider">Cancelled Orders</p>
             <strong className="text-xl font-black text-slate-900 dark:text-zinc-100 mt-0.5 block tabular-nums">
               {historyCancelledCount} jobs
             </strong>
@@ -93,19 +94,19 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
           {/* Search bar */}
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-600 dark:text-zinc-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search historical logs by ref, item, merchant, buyer..."
               value={historySearchQuery}
               onChange={(e) => setHistorySearchQuery(e.target.value)}
-              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
+              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-600 dark:text-zinc-300"
             />
             {historySearchQuery && (
               <button
                 type="button"
                 onClick={() => setHistorySearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -114,8 +115,8 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
 
           {/* Sort dropdown */}
           <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-300 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={historySortBy}
               onChange={(e) => setHistorySortBy(e.target.value as any)}
@@ -130,7 +131,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
 
         {/* Status Filter Tabs */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2.5 scrollbar-none border-t border-slate-100 dark:border-zinc-800">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">Status:</span>
+          <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider shrink-0 mr-1">Status:</span>
           <button
             type="button"
             onClick={() => setHistoryStatusFilter("all")}
@@ -186,7 +187,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
 
       {/* History Presentation */}
       {arrangedDeliveryHistory.length === 0 ? (
-        <div className="bg-white dark:bg-zinc-900 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl p-10 text-center text-slate-500 dark:text-zinc-400 text-xs">
+        <div className="bg-white dark:bg-zinc-900 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl p-10 text-center text-slate-700 dark:text-zinc-200 text-xs">
           {historySearchQuery.trim() || historyStatusFilter !== "all"
             ? "No historical records match your filter criteria."
             : "No previous delivery logs recorded."}
@@ -202,7 +203,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
                     <p className="font-bold text-slate-900 dark:text-zinc-100 break-words">
                       {job.productName} <span className="text-slate-500 font-semibold tabular-nums">×{job.quantity || 1}</span>
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5 break-words">
+                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 font-mono tabular-nums mt-0.5 break-words">
                       #{job.orderId.slice(-6).toUpperCase()} • {job.campus}
                     </p>
                   </div>
@@ -222,16 +223,16 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
                   </div>
                 </div>
                 <div className="space-y-1 text-[11px] bg-slate-50 dark:bg-zinc-850/60 p-2.5 rounded-xl border border-slate-100 dark:border-zinc-800">
-                  <p className="font-semibold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">
-                    <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-1">A:</span>
-                    {job.sellerName} ({job.pickupAddress || job.sellerAddress})
+                  <p className="font-semibold text-slate-800 dark:text-zinc-100 break-words whitespace-normal">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-zinc-300 mr-1">A:</span>
+                    {formatEntityTag({ uid: job.sellerId, uniqueCode: (job as any).sellerCode, name: job.sellerName })} ({job.pickupAddress || job.sellerAddress})
                   </p>
-                  <p className="text-slate-500 dark:text-zinc-400 font-medium break-words whitespace-normal leading-snug">
-                    <span className="text-[10px] uppercase tracking-wider text-orange-500 mr-1 font-bold">B:</span>
-                    {job.buyerName} ({job.buyerAddress})
+                  <p className="text-slate-700 dark:text-zinc-200 font-medium break-words whitespace-normal leading-snug">
+                    <span className="text-[10px] uppercase tracking-wider text-orange-600 dark:text-orange-400 mr-1 font-bold">B:</span>
+                    {formatEntityTag({ uid: (job as any).buyerId, uniqueCode: (job as any).buyerCode, name: job.buyerName })} ({job.buyerAddress})
                   </p>
                 </div>
-                <p className="text-[10px] text-slate-400 dark:text-zinc-500 font-medium tabular-nums">
+                <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-medium tabular-nums">
                   Completed {formatJobTime(job.updatedAt || job.createdAt)}
                 </p>
               </div>
@@ -242,7 +243,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-50 dark:bg-zinc-850 text-[10px] font-black text-slate-500 dark:text-zinc-400 uppercase tracking-wider border-b border-slate-200/80 dark:border-zinc-800">
+                <tr className="bg-slate-50 dark:bg-zinc-850 text-[10px] font-black text-slate-700 dark:text-zinc-200 uppercase tracking-wider border-b border-slate-200/80 dark:border-zinc-800">
                   <th className="px-5 py-3">Item &amp; Order Ref</th>
                   <th className="px-5 py-3">Pickup / Buyer Route</th>
                   <th className="px-5 py-3">Completed</th>
@@ -260,21 +261,21 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
                       <p className="font-bold text-slate-900 dark:text-zinc-100">
                         {job.productName} <span className="text-slate-500 font-semibold tabular-nums">×{job.quantity || 1}</span>
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-mono tabular-nums mt-0.5">
+                      <p className="text-[11px] text-slate-700 dark:text-zinc-200 font-mono tabular-nums mt-0.5">
                         #{job.orderId.slice(-6).toUpperCase()} • {job.campus}
                       </p>
                     </td>
                     <td className="px-5 py-3.5 space-y-1 max-w-md align-top">
-                      <p className="font-semibold text-slate-700 dark:text-zinc-200 break-words whitespace-normal">
-                        <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-1.5">A:</span>
-                        {job.sellerName} ({job.pickupAddress || job.sellerAddress})
+                      <p className="font-semibold text-slate-800 dark:text-zinc-100 break-words whitespace-normal">
+                        <span className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-zinc-300 mr-1.5">A:</span>
+                        {formatEntityTag({ uid: job.sellerId, uniqueCode: (job as any).sellerCode, name: job.sellerName })} ({job.pickupAddress || job.sellerAddress})
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium break-words whitespace-normal leading-snug">
-                        <span className="text-[10px] uppercase tracking-wider text-orange-500 mr-1.5 font-bold">B:</span>
-                        {job.buyerName} ({job.buyerAddress})
+                      <p className="text-[11px] text-slate-700 dark:text-zinc-200 font-medium break-words whitespace-normal leading-snug">
+                        <span className="text-[10px] uppercase tracking-wider text-orange-600 dark:text-orange-400 mr-1.5 font-bold">B:</span>
+                        {formatEntityTag({ uid: (job as any).buyerId, uniqueCode: (job as any).buyerCode, name: job.buyerName })} ({job.buyerAddress})
                       </p>
                     </td>
-                    <td className="px-5 py-3.5 text-slate-500 dark:text-zinc-400 text-[11px] font-medium whitespace-nowrap tabular-nums align-top">
+                    <td className="px-5 py-3.5 text-slate-700 dark:text-zinc-200 text-[11px] font-medium whitespace-nowrap tabular-nums align-top">
                       {formatJobTime(job.updatedAt || job.createdAt)}
                     </td>
                     <td className="px-5 py-3.5 font-black text-orange-600 dark:text-orange-400 text-sm whitespace-nowrap text-right tabular-nums align-top">

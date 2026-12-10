@@ -14,20 +14,28 @@ export interface TrackInteractionParams {
   sellerName?: string;
   quantity?: number;
   amountPaid?: number;
+  amount?: number;
   orderId?: string;
   notes?: string;
+  isOneDollar?: boolean;
+  metadata?: Record<string, any>;
   user?: Partial<UserProfile> | null;
+  userId?: string;
+  userCode?: string;
   userIdOverride?: string;
   userNameOverride?: string;
+  userName?: string;
   userEmailOverride?: string;
+  userEmail?: string;
 }
 
 export async function trackUserInteraction(params: TrackInteractionParams): Promise<void> {
   try {
-    const activeUid = params.userIdOverride || params.user?.uid || params.user?.id || auth.currentUser?.uid;
+    const activeUid = params.userId || params.userIdOverride || params.user?.uid || params.user?.id || auth.currentUser?.uid;
     if (!activeUid) return;
 
     const cleanName =
+      params.userName ||
       params.userNameOverride ||
       params.user?.displayName ||
       params.user?.businessName ||
@@ -35,14 +43,17 @@ export async function trackUserInteraction(params: TrackInteractionParams): Prom
       "User";
 
     const cleanEmail =
+      params.userEmail ||
       params.userEmailOverride ||
       params.user?.email ||
       auth.currentUser?.email ||
       "";
 
-    const userCode = getUserTagCode(
-      params.user || { uid: activeUid }
-    );
+    const userCode =
+      params.userCode ||
+      getUserTagCode(params.user || { uid: activeUid });
+
+    const finalAmount = params.amountPaid ?? params.amount;
 
     const payload = {
       userId: String(activeUid),
@@ -51,15 +62,17 @@ export async function trackUserInteraction(params: TrackInteractionParams): Prom
       userEmail: String(cleanEmail).toLowerCase().slice(0, 200),
       productId: String(params.productId || "unknown"),
       productName: String(params.productName || "Product").slice(0, 200),
-      productPrice: Number(params.productPrice || 0),
+      productPrice: Number(params.productPrice ?? params.amount ?? 0),
       ...(params.productImageUrl ? { productImageUrl: String(params.productImageUrl).slice(0, 500) } : {}),
       ...(params.category ? { category: String(params.category).slice(0, 100) } : {}),
       ...(params.sellerId ? { sellerId: String(params.sellerId) } : {}),
       ...(params.sellerName ? { sellerName: String(params.sellerName).slice(0, 140) } : {}),
       ...(typeof params.quantity === "number" ? { quantity: params.quantity } : {}),
-      ...(typeof params.amountPaid === "number" ? { amountPaid: params.amountPaid } : {}),
+      ...(typeof finalAmount === "number" ? { amountPaid: finalAmount } : {}),
       ...(params.orderId ? { orderId: String(params.orderId) } : {}),
       ...(params.notes ? { notes: String(params.notes).slice(0, 300) } : {}),
+      ...(typeof params.isOneDollar === "boolean" ? { isOneDollar: params.isOneDollar } : {}),
+      ...(params.metadata ? { metadata: params.metadata } : {}),
       action: params.action,
       timestamp: new Date().toISOString()
     };

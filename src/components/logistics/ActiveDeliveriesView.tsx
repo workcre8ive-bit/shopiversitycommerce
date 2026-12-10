@@ -18,6 +18,7 @@ import {
   Send
 } from "lucide-react";
 import { cn, sanitizeContactPhone, formatSellerDeliverySchedule } from "../../lib/utils";
+import { formatEntityTag } from "../../utils/userTags";
 import type { DeliveryJob, LogisticsCompany } from "./types";
 
 interface ActiveDeliveriesViewProps {
@@ -199,7 +200,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
               {activeDeliveries.length} In Progress
             </span>
           </h3>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+          <p className="text-xs text-slate-700 dark:text-zinc-200 mt-0.5">
             Seller Handover PIN → In Transit → Out for Delivery → Buyer PIN Verification
           </p>
         </div>
@@ -240,19 +241,19 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
           {/* Search bar */}
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-600 dark:text-zinc-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search active orders by ref, product, merchant, buyer, or address..."
               value={activeSearchQuery}
               onChange={(e) => setActiveSearchQuery(e.target.value)}
-              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
+              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-600 dark:text-zinc-300"
             />
             {activeSearchQuery && (
               <button
                 type="button"
                 onClick={() => setActiveSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -261,8 +262,8 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
 
           {/* Sort selector */}
           <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-300 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={activeSortBy}
               onChange={(e) => setActiveSortBy(e.target.value as any)}
@@ -279,7 +280,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
 
         {/* Stage Filter Chips */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2.5 scrollbar-none border-t border-slate-100 dark:border-zinc-800">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">Stage:</span>
+          <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider shrink-0 mr-1">Stage:</span>
           <button
             type="button"
             onClick={() => setActiveStageFilter("all")}
@@ -355,19 +356,19 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
       {/* Content Rendering: Empty State, Pipeline Board, or List View */}
       {activeDeliveries.length === 0 ? (
         <div className="bg-white dark:bg-zinc-900 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl p-10 text-center space-y-3">
-          <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-400 flex items-center justify-center mx-auto">
+          <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 flex items-center justify-center mx-auto">
             <Truck className="w-6 h-6" />
           </div>
           <h4 className="font-bold text-sm text-slate-800 dark:text-zinc-200">No active shipments in progress</h4>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto">
+          <p className="text-xs text-slate-700 dark:text-zinc-200 max-w-sm mx-auto">
             Accept pending delivery contracts from the &apos;Available Jobs&apos; tab to start dispatching orders.
           </p>
         </div>
       ) : arrangedActiveDeliveries.length === 0 ? (
         <div className="bg-white dark:bg-zinc-900 border border-dashed border-slate-200 dark:border-zinc-800 rounded-2xl p-10 text-center space-y-3">
-          <AlertCircle className="w-8 h-8 text-slate-400 mx-auto" />
+          <AlertCircle className="w-8 h-8 text-slate-600 dark:text-zinc-300 mx-auto" />
           <h4 className="font-bold text-sm text-slate-800 dark:text-zinc-200">No shipments match your filter</h4>
-          <p className="text-xs text-slate-500 dark:text-zinc-400">Try changing your search query or selecting &apos;All Active&apos;.</p>
+          <p className="text-xs text-slate-700 dark:text-zinc-200">Try changing your search query or selecting &apos;All Active&apos;.</p>
           <button
             type="button"
             onClick={() => {
@@ -438,7 +439,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                       <h4 className="text-xs font-black text-slate-800 dark:text-zinc-100 uppercase tracking-wider truncate">
                         {col.title}
                       </h4>
-                      <p className="text-[10px] text-slate-500 dark:text-zinc-400 truncate">{col.subtitle}</p>
+                      <p className="text-[10px] text-slate-700 dark:text-zinc-200 truncate">{col.subtitle}</p>
                     </div>
                   </div>
                   <span className={cn("px-2 py-0.5 rounded-md text-[10px] font-black tabular-nums shrink-0", col.badgeCls)}>
@@ -458,7 +459,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-zinc-800">
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-mono text-[10px] font-bold text-slate-400 tabular-nums">
+                            <span className="font-mono text-[10px] font-bold text-slate-600 dark:text-zinc-300 tabular-nums">
                               #{job.orderId.slice(-6).toUpperCase()}
                             </span>
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800/60">
@@ -477,9 +478,11 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
 
                       <div className="relative pl-4 space-y-2.5 text-[11px] before:content-[''] before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200 dark:before:bg-zinc-800">
                         <div className="relative">
-                          <span className="absolute -left-4 top-1 w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-zinc-600" />
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pickup • {job.sellerName}</p>
-                          <p className="text-slate-600 dark:text-zinc-300 text-[11px] leading-snug break-words whitespace-normal">
+                          <span className="absolute -left-4 top-1 w-2.5 h-2.5 rounded-full bg-slate-400 dark:bg-zinc-500" />
+                          <p className="text-[10px] font-bold text-slate-700 dark:text-zinc-200 uppercase tracking-wider">
+                            Pickup • {formatEntityTag({ uid: job.sellerId, uniqueCode: (job as any).sellerCode, name: job.sellerName })}
+                          </p>
+                          <p className="text-slate-700 dark:text-zinc-200 text-[11px] leading-snug break-words whitespace-normal">
                             {job.pickupAddress || job.sellerAddress || "Merchant pickup address pending"}
                           </p>
                         </div>
@@ -488,7 +491,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                           <span className="absolute -left-4 top-1 w-2.5 h-2.5 rounded-full bg-orange-600" />
                           <div className="flex items-center justify-between gap-2 flex-wrap">
                             <p className="text-[10px] font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider">
-                              Dropoff • {job.buyerName}
+                              Dropoff • {formatEntityTag({ uid: (job as any).buyerId, uniqueCode: (job as any).buyerCode, name: job.buyerName })}
                             </p>
                             {sanitizeContactPhone(job.buyerPhone) && (
                               <a
@@ -499,7 +502,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                               </a>
                             )}
                           </div>
-                          <p className="text-slate-600 dark:text-zinc-300 text-[11px] leading-snug break-words whitespace-normal">
+                          <p className="text-slate-700 dark:text-zinc-200 text-[11px] leading-snug break-words whitespace-normal">
                             {job.buyerAddress || "Buyer delivery address pending"}
                           </p>
                         </div>
@@ -513,7 +516,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                     </div>
                   ))}
                   {colJobs.length === 0 && (
-                    <div className="text-center py-8 text-xs text-slate-400 font-medium">
+                    <div className="text-center py-8 text-xs text-slate-600 dark:text-zinc-300 font-medium">
                       {col.emptyText}
                     </div>
                   )}
@@ -533,7 +536,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-100 dark:border-zinc-800">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs font-bold text-slate-500 dark:text-zinc-400 tabular-nums">
+                    <span className="font-mono text-xs font-bold text-slate-700 dark:text-zinc-200 tabular-nums">
                       #{job.orderId.slice(-6).toUpperCase()}
                     </span>
                     <span className={cn(
@@ -551,7 +554,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                        job.status === "picked_up" ? "In Transit" :
                        job.status === "in_transit" ? "Out for Delivery" : "Delivered"}
                     </span>
-                    <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-300 tabular-nums">
                       Updated {formatJobTime(job.updatedAt || job.createdAt)}
                     </span>
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800">
@@ -562,12 +565,12 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                   <h4 className="text-base font-black text-slate-900 dark:text-zinc-100">
                     {job.productName} <span className="text-sm font-bold text-slate-500 tabular-nums">×{job.quantity || 1}</span>
                   </h4>
-                  <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                  <p className="text-xs font-medium text-slate-700 dark:text-zinc-200">
                     Campus: {job.campus}
                   </p>
                 </div>
                 <div className="sm:text-right shrink-0">
-                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Delivery Fare</p>
+                  <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-bold uppercase tracking-wider">Delivery Fare</p>
                   <strong className="text-xl font-black text-orange-600 dark:text-orange-400 tabular-nums">
                     ₦{job.deliveryPrice.toLocaleString()}
                   </strong>
@@ -576,13 +579,13 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 <div className="space-y-1 p-3 rounded-xl bg-slate-50 dark:bg-zinc-850/60 border border-slate-200/60 dark:border-zinc-800">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider block">
                     Pickup • Seller
                   </span>
-                  <p className="font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
-                    {job.sellerName}
+                  <p className="font-bold text-slate-900 dark:text-zinc-100 break-words whitespace-normal">
+                    {formatEntityTag({ uid: job.sellerId, uniqueCode: (job as any).sellerCode, name: job.sellerName })}
                   </p>
-                  <p className="text-slate-600 dark:text-zinc-400 leading-relaxed break-words whitespace-normal">
+                  <p className="text-slate-700 dark:text-zinc-200 leading-relaxed break-words whitespace-normal">
                     {job.pickupAddress || job.sellerAddress || "Merchant pickup address pending"}
                   </p>
                 </div>
@@ -601,10 +604,10 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                       </a>
                     )}
                   </div>
-                  <p className="font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
-                    {job.buyerName}
+                  <p className="font-bold text-slate-900 dark:text-zinc-100 break-words whitespace-normal">
+                    {formatEntityTag({ uid: (job as any).buyerId, uniqueCode: (job as any).buyerCode, name: job.buyerName })}
                   </p>
-                  <p className="text-slate-600 dark:text-zinc-400 leading-relaxed break-words whitespace-normal">
+                  <p className="text-slate-700 dark:text-zinc-200 leading-relaxed break-words whitespace-normal">
                     {job.buyerAddress || "Buyer delivery address pending"}
                   </p>
                 </div>
@@ -614,7 +617,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
 
               {/* Status Stepper Progression Bar & Primary Action Button */}
               <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between flex-wrap gap-3">
-                <div className="flex gap-1.5 items-center text-xs font-semibold text-slate-500 dark:text-slate-400 flex-wrap">
+                <div className="flex gap-1.5 items-center text-xs font-semibold text-slate-500 dark:text-slate-600 dark:text-zinc-300 flex-wrap">
                   <span className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums",
                     job.status === "accepted" 
@@ -623,25 +626,25 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                   )}>
                     1. Accepted
                   </span>
-                  <ArrowRight className="w-3 h-3 text-slate-400" />
+                  <ArrowRight className="w-3 h-3 text-slate-600 dark:text-zinc-300" />
                   <span className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums",
                     job.status === "picked_up" 
                       ? "bg-purple-100 text-purple-900 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-300/70" 
                       : (job.status === "in_transit" || job.status === "delivered") 
                       ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300" 
-                      : "bg-slate-100 text-slate-400 dark:bg-zinc-800 dark:text-zinc-500"
+                      : "bg-slate-100 text-slate-600 dark:text-zinc-300 dark:bg-zinc-800 dark:text-zinc-500"
                   )}>
                     2. In Transit
                   </span>
-                  <ArrowRight className="w-3 h-3 text-slate-400" />
+                  <ArrowRight className="w-3 h-3 text-slate-600 dark:text-zinc-300" />
                   <span className={cn(
                     "px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums",
                     job.status === "in_transit" 
                       ? "bg-orange-100 text-orange-900 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300/70" 
                       : job.status === "delivered" 
                       ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300" 
-                      : "bg-slate-100 text-slate-400 dark:bg-zinc-800 dark:text-zinc-500"
+                      : "bg-slate-100 text-slate-600 dark:text-zinc-300 dark:bg-zinc-800 dark:text-zinc-500"
                   )}>
                     3. Out for Delivery
                   </span>

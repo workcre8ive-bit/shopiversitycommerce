@@ -1,54 +1,58 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { 
-  ShieldCheck, 
-  Search, 
-  Users, 
-  Package, 
-  AlertTriangle, 
-  CheckCircle, 
-  XCircle, 
-  TrendingUp, 
-  TrendingDown,
-  DollarSign, 
-  Filter, 
-  ChevronRight, 
-  ArrowUpDown, 
-  X, 
-  Plus, 
-  Building2, 
-  Phone, 
-  Mail, 
-  Calendar, 
-  User, 
-  Check, 
-  ShieldAlert, 
-  FileText, 
-  HelpCircle, 
-  MessageSquare, 
-  Send, 
-  ExternalLink,
+import {
+  ShieldCheck,
+  Search,
+  Users,
+  Package,
+  AlertTriangle,
+  CheckCircle,
+  XCircle,
+  DollarSign,
+  X,
+  Building2,
+  Mail,
+  Check,
+  ShieldAlert,
   Wallet,
   Clock,
-  ArrowRight,
   Loader2,
   RefreshCw,
   Copy,
   BarChart2,
   Sparkles,
   KeyRound,
-  Ban,
-  Layers,
-  ShoppingBag,
-  SlidersHorizontal,
   SortAsc,
   SortDesc,
-  CreditCard
+  CreditCard,
+  Inbox,
+  Trash2,
+  ChevronRight
 } from "lucide-react";
-import { collection, onSnapshot, query, doc, updateDoc, deleteDoc, addDoc, getDoc, limit } from "firebase/firestore";
+import {
+  collection,
+  onSnapshot,
+  query,
+  doc,
+  updateDoc,
+  deleteDoc,
+  addDoc,
+  limit
+} from "firebase/firestore";
 import { db } from "../firebase";
-import { UserProfile, Product, Order } from "../types";
+import {
+  AdminInboxMessage,
+  DeletedUserArchive,
+  Order,
+  Product,
+  UserInteraction,
+  UserProfile
+} from "../types";
 import { cn } from "../lib/utils";
-import { handleFirestoreError, handleListenerError, OperationType } from "../lib/firebase-errors";
+import {
+  handleFirestoreError,
+  handleListenerError,
+  OperationType
+} from "../lib/firebase-errors";
 import AdminSuspendModal from "./AdminSuspendModal";
 import AdminUserDetailModal from "./AdminUserDetailModal";
 import AdminAnalyticsCharts from "./AdminAnalyticsCharts";
@@ -56,25 +60,50 @@ import AdminSecurityRenewalModal from "./AdminSecurityRenewalModal";
 import AdminEmailBrevoSettings from "./AdminEmailBrevoSettings";
 import AdminOneDollarTab from "./AdminOneDollarTab";
 import AdminEscrowPayTab from "./AdminEscrowPayTab";
+import AdminAiAssistantPanel from "./AdminAiAssistantPanel";
+import AdminMailInboxTab from "./AdminMailInboxTab";
 import { triggerTemplatedEmail } from "../utils/orderEmailNotifications";
-import { cascadeDeleteUserAccount, hasValidSellerStorefront } from "../utils/accountCleanup";
+import {
+  cascadeDeleteUserAccount,
+  hasValidSellerStorefront
+} from "../utils/accountCleanup";
 import { isAdminEmailAddress } from "../constants/admins";
+import { formatEntityTag, getUserTagCode } from "../utils/userTags";
+import {
+  ensurePrimaryAdminUnbanned,
+  hasBlockingRestrictions
+} from "../utils/adminUnban";
 
 interface AdminDashboardProps {
   currentUser: any;
   onBack?: () => void;
 }
 
+type AdminTabId =
+  | "analytics"
+  | "users"
+  | "ai-assistant"
+  | "inbox"
+  | "products"
+  | "one-dollar"
+  | "escrowpay"
+  | "payouts"
+  | "reports"
+  | "moderation"
+  | "email";
+
 export default function AdminDashboard(props: AdminDashboardProps) {
   if (!isAdminEmailAddress(props.currentUser?.email)) {
     return (
-      <div className="max-w-lg mx-auto my-16 p-8 bg-white dark:bg-slate-900 rounded-3xl border border-red-200 dark:border-red-900/40 text-center space-y-4 shadow-lg">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-red-50 dark:bg-red-950/40 text-red-600 flex items-center justify-center">
-          <ShieldAlert className="w-7 h-7" />
+      <div className="max-w-lg mx-auto my-12 p-6 sm:p-8 bg-white dark:bg-zinc-900 rounded-2xl border border-red-200 dark:border-red-900/40 text-center space-y-4 shadow-lg">
+        <div className="w-12 h-12 mx-auto rounded-xl bg-red-50 dark:bg-red-950/40 text-red-600 flex items-center justify-center">
+          <ShieldAlert className="w-6 h-6" />
         </div>
-        <h2 className="text-xl font-black text-slate-900 dark:text-white">Restricted Admin Portal</h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-          Access is restricted strictly to <strong className="font-mono text-slate-800 dark:text-slate-200">fashinaayomide2005@gmail.com</strong>.
+        <h2 className="text-lg font-black text-slate-900 dark:text-white">
+          Restricted Admin Portal
+        </h2>
+        <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+          Access is restricted strictly to authorized platform administrators.
         </p>
         {props.onBack && (
           <button
@@ -93,137 +122,312 @@ export default function AdminDashboard(props: AdminDashboardProps) {
 }
 
 function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<"analytics" | "users" | "products" | "one-dollar" | "escrowpay" | "payouts" | "reports" | "moderation" | "email">("analytics");
-  
+  const [activeTab, setActiveTab] = useState<AdminTabId>("analytics");
+
   // Real Firestore Collections State
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [deletedArchives, setDeletedArchives] = useState<DeletedUserArchive[]>([]);
   const [allProducts, setAllProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [userInteractions, setUserInteractions] = useState<UserInteraction[]>([]);
+  const [inboxMessages, setInboxMessages] = useState<AdminInboxMessage[]>([]);
+  const [supportTickets, setSupportTickets] = useState<any[]>([]);
   const [payouts, setPayouts] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [moderationLogs, setModerationLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   // User Management Filters & Controls
-  const [userCategoryFilter, setUserCategoryFilter] = useState<"all" | "buyer" | "seller" | "logistics" | "admin">("all");
+  const [userCategoryFilter, setUserCategoryFilter] = useState<
+    "all" | "buyer" | "seller" | "logistics" | "admin" | "deleted"
+  >("all");
   const [userSearchQuery, setUserSearchQuery] = useState("");
   const [userSortOrder, setUserSortOrder] = useState<"asc" | "desc" | "recent">("asc");
-  const [selectedUserForDetail, setSelectedUserForDetail] = useState<UserProfile | null>(null);
+  const [selectedUserDetailId, setSelectedUserDetailId] = useState<string | null>(null);
   const [selectedUserForSuspend, setSelectedUserForSuspend] = useState<UserProfile | null>(null);
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isSecurityRenewalOpen, setIsSecurityRenewalOpen] = useState(false);
 
+  // Payout inline rejection state
+  const [rejectingPayoutId, setRejectingPayoutId] = useState<string | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState("");
+
   // Action / State Processing Feedback
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
+  const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null);
   const [isSyncingAuth, setIsSyncingAuth] = useState(false);
-  const [authSyncNotice, setAuthSyncNotice] = useState<{ type: "info" | "success" | "warning"; message: string } | null>(null);
+  const [authSyncNotice, setAuthSyncNotice] = useState<{
+    type: "info" | "success" | "warning";
+    message: string;
+  } | null>(null);
 
   // Real-time Firestore Listeners
   useEffect(() => {
     setLoading(true);
 
-    const unsubUsers = onSnapshot(query(collection(db, "users"), limit(150)), (snapshot) => {
-      const uList = snapshot.docs.map(doc => ({ id: doc.id, uid: doc.id, ...doc.data() } as unknown as UserProfile));
-      setUsers(uList);
-    }, (err) => handleListenerError(err, OperationType.LIST, "users", () => setLoading(false)));
+    const unsubUsers = onSnapshot(
+      query(collection(db, "users"), limit(150)),
+      (snapshot) => {
+        const uList = snapshot.docs.map(
+          (d) => ({ id: d.id, uid: d.id, ...d.data() } as unknown as UserProfile)
+        );
+        setUsers(uList);
+        // Ensure executive admin email is never left banned/suspended
+        uList.forEach((u) => {
+          if (isAdminEmailAddress(u.email) && hasBlockingRestrictions(u)) {
+            void ensurePrimaryAdminUnbanned(u);
+          }
+        });
+      },
+      (err) => handleListenerError(err, OperationType.LIST, "users", () => setLoading(false))
+    );
 
-    const unsubProducts = onSnapshot(query(collection(db, "products"), limit(150)), (snapshot) => {
-      const pList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Product));
-      setAllProducts(pList);
-    }, (err) => handleListenerError(err, OperationType.LIST, "products", () => setLoading(false)));
+    const unsubDeletedArchives = onSnapshot(
+      query(collection(db, "deleted_user_archives"), limit(150)),
+      (snapshot) => {
+        const archList = snapshot.docs.map(
+          (d) => ({ id: d.id, uid: d.id, ...d.data() } as DeletedUserArchive)
+        );
+        setDeletedArchives(archList);
+      },
+      () => {}
+    );
 
-    const unsubOrders = onSnapshot(query(collection(db, "orders"), limit(150)), (snapshot) => {
-      const oList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Order));
-      setOrders(oList);
-      setLoading(false);
-    }, (err) => {
-      handleListenerError(err, OperationType.LIST, "orders", () => setLoading(false));
-    });
+    const unsubProducts = onSnapshot(
+      query(collection(db, "products"), limit(150)),
+      (snapshot) => {
+        const pList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Product));
+        setAllProducts(pList);
+      },
+      (err) => handleListenerError(err, OperationType.LIST, "products", () => setLoading(false))
+    );
 
-    const unsubPayouts = onSnapshot(query(collection(db, "payoutRequests"), limit(100)), (snapshot) => {
-      const payList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setPayouts(payList);
-    }, (err) => handleListenerError(err, OperationType.LIST, "payoutRequests", () => setLoading(false)));
+    const unsubOrders = onSnapshot(
+      query(collection(db, "orders"), limit(150)),
+      (snapshot) => {
+        const oList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Order));
+        setOrders(oList);
+        setLoading(false);
+      },
+      (err) => {
+        handleListenerError(err, OperationType.LIST, "orders", () => setLoading(false));
+      }
+    );
 
-    const unsubReports = onSnapshot(query(collection(db, "reports"), limit(100)), (snapshot) => {
-      const rList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setReports(rList);
-    }, (err) => handleListenerError(err, OperationType.LIST, "reports", () => setLoading(false)));
+    const unsubInteractions = onSnapshot(
+      query(collection(db, "user_interactions"), limit(300)),
+      (snapshot) => {
+        const ixList = snapshot.docs.map(
+          (d) => ({ id: d.id, ...d.data() } as UserInteraction)
+        );
+        setUserInteractions(ixList);
+      },
+      () => {}
+    );
 
-    const unsubLogs = onSnapshot(query(collection(db, "contact_moderation_logs"), limit(100)), (snapshot) => {
-      const logs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setModerationLogs(logs);
-    }, (err) => handleListenerError(err, OperationType.LIST, "contact_moderation_logs", () => setLoading(false)));
+    const unsubAdminInbox = onSnapshot(
+      query(collection(db, "admin_inbox"), limit(150)),
+      (snapshot) => {
+        const list = snapshot.docs.map(
+          (d) => ({ id: d.id, ...d.data() } as AdminInboxMessage)
+        );
+        setInboxMessages(list);
+      },
+      () => {}
+    );
+
+    const unsubSupportTickets = onSnapshot(
+      query(collection(db, "supportTickets"), limit(150)),
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setSupportTickets(list);
+      },
+      () => {}
+    );
+
+    const unsubPayouts = onSnapshot(
+      query(collection(db, "payoutRequests"), limit(100)),
+      (snapshot) => {
+        const payList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setPayouts(payList);
+      },
+      (err) =>
+        handleListenerError(err, OperationType.LIST, "payoutRequests", () => setLoading(false))
+    );
+
+    const unsubReports = onSnapshot(
+      query(collection(db, "reports"), limit(100)),
+      (snapshot) => {
+        const rList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setReports(rList);
+      },
+      (err) => handleListenerError(err, OperationType.LIST, "reports", () => setLoading(false))
+    );
+
+    const unsubLogs = onSnapshot(
+      query(collection(db, "contact_moderation_logs"), limit(100)),
+      (snapshot) => {
+        const logs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setModerationLogs(logs);
+      },
+      (err) =>
+        handleListenerError(err, OperationType.LIST, "contact_moderation_logs", () =>
+          setLoading(false)
+        )
+    );
 
     return () => {
       unsubUsers();
+      unsubDeletedArchives();
       unsubProducts();
       unsubOrders();
+      unsubInteractions();
+      unsubAdminInbox();
+      unsubSupportTickets();
       unsubPayouts();
       unsubReports();
       unsubLogs();
     };
   }, []);
 
-  // Filtered and Alphabetically Sorted Users
-  const processedUsers = useMemo(() => {
-    let result = [...users];
+  // Build synthetic UserProfile entries for deleted archives not in active users
+  const archivedAsUserProfiles = useMemo<UserProfile[]>(() => {
+    const liveIds = new Set(users.map((u) => u.uid || u.id));
+    return deletedArchives
+      .filter((arch) => !liveIds.has(arch.uid || arch.id))
+      .map((arch) => ({
+        ...(arch.profile || ({} as UserProfile)),
+        uid: arch.uid || arch.id,
+        id: arch.uid || arch.id,
+        uniqueCode: arch.userCode || getUserTagCode(arch.profile || arch.uid),
+        userCode: arch.userCode,
+        displayName: arch.displayName || arch.profile?.displayName || "Deleted User",
+        username: arch.username || arch.profile?.username || "deleted",
+        email: arch.email || arch.profile?.email || "",
+        phoneNumber: arch.phoneNumber || arch.profile?.phoneNumber || "",
+        schoolName: arch.schoolName || arch.profile?.schoolName || "",
+        school: arch.schoolName || arch.profile?.school || "",
+        state: arch.state || arch.profile?.state || "",
+        role: ((arch.role as any) || arch.profile?.role || "buyer"),
+        isVerified: Boolean(arch.profile?.isVerified),
+        isSuspended: Boolean(arch.profile?.isSuspended),
+        isDeleted: true,
+        deletedAt: arch.deletedAt,
+        deletedBy: arch.deletedBy,
+        reportCount: Number(arch.profile?.reportCount || 0),
+        createdAt: arch.profile?.createdAt || arch.deletedAt
+      }));
+  }, [users, deletedArchives]);
 
-    // Category filtering
-    if (userCategoryFilter === "buyer") {
-      result = result.filter(u => u.role === "buyer" || (!u.role && u.state !== "Logistics Partner"));
-    } else if (userCategoryFilter === "seller") {
-      result = result.filter(u => u.role === "seller");
-    } else if (userCategoryFilter === "logistics") {
-      result = result.filter(u => u.state === "Logistics Partner");
-    } else if (userCategoryFilter === "admin") {
-      result = result.filter(u => u.role === "admin" || isAdminEmailAddress(u.email));
+  const archivesByUid = useMemo(() => {
+    const map = new Map<string, DeletedUserArchive>();
+    deletedArchives.forEach((arch) => {
+      const id = arch.uid || arch.id;
+      if (id) map.set(id, arch);
+    });
+    return map;
+  }, [deletedArchives]);
+
+  // Live reactive dossier user & archive derived from selectedUserDetailId
+  const selectedUserForDetail = useMemo<UserProfile | null>(() => {
+    if (!selectedUserDetailId) return null;
+    const live = users.find((u) => (u.uid || u.id) === selectedUserDetailId);
+    if (live) return live;
+    return archivedAsUserProfiles.find((u) => (u.uid || u.id) === selectedUserDetailId) || null;
+  }, [selectedUserDetailId, users, archivedAsUserProfiles]);
+
+  const selectedUserDeletedArchive = useMemo<DeletedUserArchive | null>(() => {
+    if (!selectedUserDetailId) return null;
+    return archivesByUid.get(selectedUserDetailId) || null;
+  }, [selectedUserDetailId, archivesByUid]);
+
+  const openUserDossier = (uid?: string | null) => {
+    if (!uid) return;
+    setSelectedUserDetailId(uid);
+    setIsDetailModalOpen(true);
+  };
+
+  // Filtered and Alphabetically Sorted Users (active + deleted archives)
+  const processedUsers = useMemo(() => {
+    let result: UserProfile[] = [];
+
+    if (userCategoryFilter === "deleted") {
+      result = [...archivedAsUserProfiles, ...users.filter((u) => u.isDeleted)];
+    } else if (userCategoryFilter === "all") {
+      result = [...users, ...archivedAsUserProfiles];
+    } else {
+      result = [...users];
+      if (userCategoryFilter === "buyer") {
+        result = result.filter(
+          (u) => u.role === "buyer" || (!u.role && u.state !== "Logistics Partner")
+        );
+      } else if (userCategoryFilter === "seller") {
+        result = result.filter((u) => u.role === "seller" || u.role === "both");
+      } else if (userCategoryFilter === "logistics") {
+        result = result.filter(
+          (u) => u.state === "Logistics Partner" || u.role === "logistics"
+        );
+      } else if (userCategoryFilter === "admin") {
+        result = result.filter((u) => u.role === "admin" || isAdminEmailAddress(u.email));
+      }
     }
 
-    // Search query matching (Name, Email, Unique Code, Phone, School)
     if (userSearchQuery.trim()) {
-      const query = userSearchQuery.toLowerCase().trim();
-      result = result.filter(u => {
+      const q = userSearchQuery.toLowerCase().trim();
+      result = result.filter((u) => {
         const name = (u.displayName || "").toLowerCase();
+        const biz = (u.businessName || "").toLowerCase();
         const email = (u.email || "").toLowerCase();
-        const code = (u.uniqueCode || u.userCode || `USR-${(u.uid || u.id || "").substring(0, 6)}`).toLowerCase();
+        const code = getUserTagCode(u).toLowerCase();
+        const uid = (u.uid || u.id || "").toLowerCase();
         const phone = (u.phoneNumber || u.phone || "").toLowerCase();
-        const school = (u.school || "").toLowerCase();
-        return name.includes(query) || email.includes(query) || code.includes(query) || phone.includes(query) || school.includes(query);
+        const school = (u.schoolName || u.school || "").toLowerCase();
+        return (
+          name.includes(q) ||
+          biz.includes(q) ||
+          email.includes(q) ||
+          code.includes(q) ||
+          uid.includes(q) ||
+          phone.includes(q) ||
+          school.includes(q)
+        );
       });
     }
 
-    // Alphabetical or Chronological Sorting
     result.sort((a, b) => {
       const nameA = (a.displayName || a.email || "Unknown").toLowerCase();
       const nameB = (b.displayName || b.email || "Unknown").toLowerCase();
-
-      if (userSortOrder === "asc") {
-        return nameA.localeCompare(nameB);
-      } else if (userSortOrder === "desc") {
-        return nameB.localeCompare(nameA);
-      } else {
-        // Recent
-        const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-        const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-        return dateB - dateA;
-      }
+      if (userSortOrder === "asc") return nameA.localeCompare(nameB);
+      if (userSortOrder === "desc") return nameB.localeCompare(nameA);
+      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return dateB - dateA;
     });
 
     return result;
-  }, [users, userCategoryFilter, userSearchQuery, userSortOrder]);
+  }, [users, archivedAsUserProfiles, userCategoryFilter, userSearchQuery, userSortOrder]);
 
-  // Copy unique user code helper
-  const handleCopyCode = (code: string, id: string) => {
+  const showToastSuccess = (msg: string) => {
+    setActionErrorMessage(null);
+    setActionSuccessMessage(msg);
+    setTimeout(() => setActionSuccessMessage(null), 4000);
+  };
+
+  const showToastError = (msg: string) => {
+    setActionErrorMessage(msg);
+    setTimeout(() => setActionErrorMessage(null), 5000);
+  };
+
+  const handleCopyCode = (code: string, id: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
     navigator.clipboard.writeText(code);
     setCopiedCodeId(id);
     setTimeout(() => setCopiedCodeId(null), 2000);
   };
 
-  // Toggle user verified status
   const handleToggleVerification = async (userId: string, currentStatus: boolean) => {
     try {
       const userRef = doc(db, "users", userId);
@@ -232,27 +436,31 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       if (nextVerified) {
         const targetU = users.find((u: any) => (u.uid || u.id) === userId);
         void triggerTemplatedEmail({
-          templateId: targetU?.role === "logistics" ? "logistics_account_approved" : "seller_application_approved",
+          templateId:
+            targetU?.role === "logistics"
+              ? "logistics_account_approved"
+              : "seller_application_approved",
           recipientEmail: targetU?.email,
           recipientUserId: userId,
           recipientRole: targetU?.role === "logistics" ? "logistics" : "seller",
           variables: {
             seller_name: targetU?.displayName || "Campus Vendor",
             store_name: targetU?.businessName || targetU?.displayName || "Vendor Store",
-            courier_name: targetU?.businessName || targetU?.displayName || "Logistics Partner",
+            courier_name:
+              targetU?.businessName || targetU?.displayName || "Logistics Partner",
             campus_name: targetU?.campus || "University Campus"
           },
           idempotencyKey: `admin_verify_${userId}_${new Date().toISOString().slice(0, 10)}`
         });
       }
-      setActionSuccessMessage(`User verification status updated to ${nextVerified ? "Verified" : "Unverified"}`);
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess(
+        `User verification status updated to ${nextVerified ? "Verified" : "Unverified"}`
+      );
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
     }
   };
 
-  // Payout Actions
   const handleApprovePayout = async (payout: any) => {
     setProcessingId(payout.id);
     try {
@@ -274,8 +482,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         },
         idempotencyKey: `payout_approved_${payout.id}`
       });
-      setActionSuccessMessage(`Payout ₦${payout.amount.toLocaleString()} approved.`);
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess(`Payout ₦${payout.amount.toLocaleString()} approved.`);
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, `payoutRequests/${payout.id}`);
     } finally {
@@ -283,8 +490,8 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     }
   };
 
-  const handleRejectPayout = async (payout: any) => {
-    const reason = prompt("Enter reason for payout rejection:") || "Rejected by administrator";
+  const handleConfirmRejectPayout = async (payout: any) => {
+    const reason = rejectReasonInput.trim() || "Rejected by administrator";
     setProcessingId(payout.id);
     try {
       const payoutRef = doc(db, "payoutRequests", payout.id);
@@ -306,6 +513,9 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         },
         idempotencyKey: `payout_rejected_${payout.id}`
       });
+      setRejectingPayoutId(null);
+      setRejectReasonInput("");
+      showToastSuccess("Payout request rejected.");
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, `payoutRequests/${payout.id}`);
     } finally {
@@ -323,21 +533,18 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to process transfer");
-      setActionSuccessMessage(`Payout settled successfully! Ref: ${data.transferCode || "Done"}`);
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess(`Payout settled successfully! Ref: ${data.transferCode || "Done"}`);
     } catch (err: any) {
-      alert("Transfer Error: " + err.message);
+      showToastError(`Transfer Error: ${err.message}`);
     } finally {
       setProcessingId(null);
     }
   };
 
-  // Product removal (permanent delete from Firestore)
   const handleRemoveProduct = async (product: Product) => {
     try {
       await deleteDoc(doc(db, "products", product.id));
-      setActionSuccessMessage(`Product "${product.name}" permanently deleted from marketplace.`);
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess(`Product "${product.name}" permanently deleted from marketplace.`);
     } catch (err: any) {
       handleFirestoreError(err, OperationType.DELETE, `products/${product.id}`);
     }
@@ -375,16 +582,14 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           console.warn(`Failed to delete invalid product ${p.id}:`, err);
         }
       }
-      setActionSuccessMessage(
+      showToastSuccess(
         `Deleted ${deletedCount} marketplace product${deletedCount === 1 ? "" : "s"} missing an active seller account or storefront.`
       );
-      setTimeout(() => setActionSuccessMessage(null), 4000);
     } finally {
       setIsPurgingOrphans(false);
     }
   };
 
-  // Report dismissal
   const handleDismissReport = async (reportId: string) => {
     try {
       await updateDoc(doc(db, "reports", reportId), {
@@ -392,16 +597,14 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         dismissedAt: new Date().toISOString(),
         dismissedBy: currentUser?.email || "Admin"
       });
-      setActionSuccessMessage("Report dismissed.");
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess("Report dismissed.");
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, `reports/${reportId}`);
     }
   };
 
-  // Reset user moderation strikes and lockouts
   const handleResetUserStrikes = async (targetUser: UserProfile) => {
-    const targetId = targetUser.uid || targetUser.id;
+    const targetId = targetUser.uid || targetUser.id || "";
     try {
       await updateDoc(doc(db, "users", targetId), {
         chatViolationCount: 0,
@@ -415,23 +618,24 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
 
       await addDoc(collection(db, "notifications"), {
         userId: targetId,
-        title: "✅ Moderation Penalties Cleared",
-        message: "Your chat, listing, and account restrictions have been reset by an administrator. All platform features are unlocked.",
+        title: "Moderation Penalties Cleared",
+        message:
+          "Your chat, listing, and account restrictions have been reset by an administrator. All platform features are unlocked.",
         type: "system",
-        read: false,
+        isRead: false,
         createdAt: new Date().toISOString()
       }).catch(() => {});
 
-      setActionSuccessMessage(`Cleared all strikes & restrictions for ${targetUser.displayName || targetUser.email}!`);
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess(
+        `Cleared all strikes & restrictions for ${targetUser.displayName || targetUser.email}!`
+      );
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetId}`);
     }
   };
 
-  // Update user role from admin panel
   const handleUpdateUserRole = async (targetUser: UserProfile, newRole: string) => {
-    const targetId = targetUser.uid || targetUser.id;
+    const targetId = targetUser.uid || targetUser.id || "";
     try {
       const updatePayload: any = {
         role: newRole,
@@ -441,34 +645,34 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       if (newRole === "logistics") {
         updatePayload.state = "Logistics Partner";
         updatePayload.role = "buyer";
-      } else if (targetUser.state === "Logistics Partner" && newRole !== "logistics") {
-        updatePayload.state = targetUser.state === "Logistics Partner" ? "Active" : targetUser.state;
+      } else if (targetUser.state === "Logistics Partner") {
+        updatePayload.state = "Active";
       }
 
       await updateDoc(doc(db, "users", targetId), updatePayload);
 
       await addDoc(collection(db, "notifications"), {
         userId: targetId,
-        title: "🔄 Account Role Updated",
+        title: "Account Role Updated",
         message: `Your account role was updated to ${newRole.toUpperCase()} by the platform administrator.`,
         type: "system",
-        read: false,
+        isRead: false,
         createdAt: new Date().toISOString()
       }).catch(() => {});
 
-      setActionSuccessMessage(`Updated ${targetUser.displayName || "User"}'s role to ${newRole.toUpperCase()}`);
-      setTimeout(() => setActionSuccessMessage(null), 3000);
+      showToastSuccess(
+        `Updated ${targetUser.displayName || "User"}'s role to ${newRole.toUpperCase()}`
+      );
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetId}`);
     }
   };
 
-  // Sync accounts deleted directly in Firebase Console -> Authentication -> Users
   const handleSyncDeletedFirebaseAuthUsers = async () => {
     setIsSyncingAuth(true);
     setAuthSyncNotice(null);
     try {
-      const candidateUids = users.map(u => u.uid || u.id).filter(Boolean);
+      const candidateUids = users.map((u) => u.uid || u.id).filter(Boolean);
       const res = await fetch("/api/account/sync-firebase-auth-deletions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -480,7 +684,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         setAuthSyncNotice({
           type: "warning",
           message:
-            "Active browser sessions and re-registrations already purge deleted Firebase Auth accounts automatically. To bulk-sync offline users deleted in Firebase Console, add your FIREBASE_SERVICE_ACCOUNT JSON key (Firebase Console → Project Settings → Service Accounts) to environment variables."
+            "Active browser sessions already purge deleted Firebase Auth accounts automatically. Bulk offline sync requires FIREBASE_SERVICE_ACCOUNT configured on the server."
         });
         return;
       }
@@ -489,7 +693,9 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         throw new Error(data?.error || "Failed to sync Firebase Auth users");
       }
 
-      const deletedAuthUids: string[] = Array.isArray(data?.deletedAuthUids) ? data.deletedAuthUids : [];
+      const deletedAuthUids: string[] = Array.isArray(data?.deletedAuthUids)
+        ? data.deletedAuthUids
+        : [];
       if (deletedAuthUids.length === 0) {
         setAuthSyncNotice({
           type: "success",
@@ -504,18 +710,15 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           skipAuthDelete: true,
           skipOrderGuards: true
         });
-        if (result.success) {
-          clientPurged++;
-        }
+        if (result.success) clientPurged++;
       }
 
       const totalPurged = Math.max(Number(data?.serverPurgedCount || 0), clientPurged);
-      setActionSuccessMessage(`Purged ${totalPurged} account(s) deleted from Firebase Authentication.`);
+      showToastSuccess(`Purged ${totalPurged} stale account(s) synced with Auth.`);
       setAuthSyncNotice({
         type: "success",
-        message: `Synced Firebase Authentication: cascade-deleted ${totalPurged} stale account(s) and their listings from the website.`
+        message: `Synced Firebase Authentication: archived and purged ${totalPurged} stale account(s).`
       });
-      setTimeout(() => setActionSuccessMessage(null), 4000);
     } catch (err: any) {
       setAuthSyncNotice({
         type: "warning",
@@ -528,61 +731,88 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
 
   // Metrics summary
   const totalGrossVolume = orders.reduce((sum, o) => sum + (o.totalPrice || 0), 0);
-  const pendingPayoutsTotal = payouts.filter(p => p.status === "pending").reduce((sum, p) => sum + (p.amount || 0), 0);
-  const buyerCount = users.filter(u => u.role === "buyer" || (!u.role && u.state !== "Logistics Partner")).length;
-  const sellerCount = users.filter(u => u.role === "seller").length;
-  const logisticsCount = users.filter(u => u.state === "Logistics Partner").length;
+  const pendingPayoutsTotal = payouts
+    .filter((p) => p.status === "pending")
+    .reduce((sum, p) => sum + (p.amount || 0), 0);
+  const buyerCount = users.filter(
+    (u) => u.role === "buyer" || (!u.role && u.state !== "Logistics Partner")
+  ).length;
+  const sellerCount = users.filter((u) => u.role === "seller" || u.role === "both").length;
+  const logisticsCount = users.filter(
+    (u) => u.state === "Logistics Partner" || u.role === "logistics"
+  ).length;
+  const openInboxCount =
+    inboxMessages.filter((m) => m.status === "open" || m.status === "unread").length +
+    supportTickets.filter((t) => t.status !== "resolved").length;
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 min-h-screen">
-      {/* Action Notification Alert */}
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-6 min-h-screen overflow-x-hidden">
+      {/* Global Feedback Toasts */}
       {actionSuccessMessage && (
-        <div className="p-4 rounded-2xl bg-emerald-500 text-white shadow-lg text-xs font-black flex items-center justify-between animate-in fade-in slide-in-from-top-4">
+        <div className="p-3.5 rounded-xl bg-emerald-600 text-white shadow-lg text-xs font-bold flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <CheckCircle className="w-4 h-4" />
+            <CheckCircle className="w-4 h-4 shrink-0" />
             <span>{actionSuccessMessage}</span>
           </div>
-          <button onClick={() => setActionSuccessMessage(null)} className="p-1 hover:bg-white/20 rounded cursor-pointer">
+          <button
+            type="button"
+            onClick={() => setActionSuccessMessage(null)}
+            className="p-1 hover:bg-white/20 rounded cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      {actionErrorMessage && (
+        <div className="p-3.5 rounded-xl bg-red-600 text-white shadow-lg text-xs font-bold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{actionErrorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionErrorMessage(null)}
+            className="p-1 hover:bg-white/20 rounded cursor-pointer"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Main Header & Admin Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-[2.5rem] p-6 sm:p-10 text-white shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-        
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
-          <div className="space-y-2">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-600/80 backdrop-blur-md rounded-2xl shadow-lg shadow-indigo-600/30">
-                <ShieldCheck className="w-7 h-7 text-white" />
+      {/* Main Executive Header */}
+      <div className="bg-slate-900 dark:bg-zinc-950 border border-slate-800 rounded-2xl p-4 sm:p-8 text-white shadow-xl">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 bg-orange-600 rounded-xl">
+                <ShieldCheck className="w-5 h-5 text-white" />
               </div>
-              <span className="px-3.5 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-black uppercase tracking-widest">
-                Root System Controller
+              <span className="px-2.5 py-0.5 rounded-md bg-white/10 border border-white/15 text-orange-300 text-[11px] font-bold uppercase tracking-wider">
+                Executive Command Center
               </span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              Executive Admin Operations Hub
+            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+              Admin Operations &amp; User Intelligence
             </h1>
-            <p className="text-sm text-slate-300 max-w-2xl font-medium">
-              Real-time user intelligence, alphabetical directory, custom suspension & ban timeframes, live sales charts, and credentials renewal protocol.
+            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+              Full user dossier analytics, AI record search, deleted account retention, live moderation controls, and mail desk forwarding.
             </p>
           </div>
 
-          {/* Quick Actions & Security Session Renewal */}
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
+              type="button"
               onClick={() => setIsSecurityRenewalOpen(true)}
-              className="px-5 py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2.5 shadow-xl shadow-indigo-600/30 active:scale-95 transition-all cursor-pointer"
+              className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
             >
               <KeyRound className="w-4 h-4" />
-              Renew Login Details
+              Renew Credentials
             </button>
             {onBack && (
               <button
+                type="button"
                 onClick={onBack}
-                className="px-5 py-3.5 bg-white/10 hover:bg-white/20 text-white rounded-2xl font-bold text-xs transition-all cursor-pointer"
+                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold text-xs cursor-pointer"
               >
                 Back to Market
               </button>
@@ -590,267 +820,182 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           </div>
         </div>
 
-        {/* Global Metric Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-8 pt-8 border-t border-white/10">
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Total Registered Users</span>
-            <p className="text-2xl font-black text-white mt-1">{users.length}</p>
-            <p className="text-[10px] text-indigo-300 font-bold">{buyerCount} Buyers • {sellerCount} Sellers</p>
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6 pt-6 border-t border-white/10">
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Accounts &amp; Archives
+            </span>
+            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+              {users.length + archivedAsUserProfiles.length}
+            </p>
+            <p className="text-[11px] text-slate-300 tabular-nums">
+              {buyerCount} Buyers · {sellerCount} Sellers · {archivedAsUserProfiles.length} Deleted
+            </p>
           </div>
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Confirmed Orders</span>
-            <p className="text-2xl font-black text-white mt-1">{orders.length}</p>
-            <p className="text-[10px] text-emerald-400 font-bold">₦{totalGrossVolume.toLocaleString()} Gross Vol</p>
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Confirmed Orders
+            </span>
+            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+              {orders.length}
+            </p>
+            <p className="text-[11px] text-emerald-400 font-semibold tabular-nums">
+              ₦{totalGrossVolume.toLocaleString()} Gross
+            </p>
           </div>
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Active Listings</span>
-            <p className="text-2xl font-black text-white mt-1">{allProducts.filter(p => !p.isDeleted && !p.isDraft && p.status !== "draft").length}</p>
-            <p className="text-[10px] text-slate-400 font-bold">{allProducts.filter(p => p.isDeleted).length} removed</p>
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Active Listings
+            </span>
+            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+              {allProducts.filter((p) => !p.isDeleted && !p.isDraft && p.status !== "draft").length}
+            </p>
+            <p className="text-[11px] text-slate-300 tabular-nums">
+              {allProducts.filter((p) => p.isDeleted).length} deleted
+            </p>
           </div>
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Pending Escrow Payouts</span>
-            <p className="text-2xl font-black text-amber-400 mt-1">₦{pendingPayoutsTotal.toLocaleString()}</p>
-            <p className="text-[10px] text-amber-300 font-bold">{payouts.filter(p => p.status === "pending").length} requests</p>
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Pending Payouts
+            </span>
+            <p className="text-xl sm:text-2xl font-black text-amber-400 mt-0.5 tabular-nums">
+              ₦{pendingPayoutsTotal.toLocaleString()}
+            </p>
+            <p className="text-[11px] text-amber-200 tabular-nums">
+              {payouts.filter((p) => p.status === "pending").length} waiting
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Main Navigation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-        <button
-          onClick={() => setActiveTab("analytics")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "analytics"
-              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
-              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
-          )}
-        >
-          <BarChart2 className="w-4 h-4" />
-          General Details & Analytics
-        </button>
-
-        <button
-          onClick={() => setActiveTab("users")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "users"
-              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
-              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
-          )}
-        >
-          <Users className="w-4 h-4" />
-          User Directory ({users.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("products")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "products"
-              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
-              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
-          )}
-        >
-          <Package className="w-4 h-4" />
-          Products ({allProducts.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("one-dollar")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "one-dollar"
-              ? "bg-[#ff6b00] text-white shadow-md shadow-orange-500/20"
-              : "bg-orange-50 dark:bg-orange-950/40 text-[#ff6b00] hover:bg-orange-100 dark:hover:bg-orange-950/60 border border-orange-200/60 dark:border-orange-800/40"
-          )}
-        >
-          <DollarSign className="w-4 h-4" />
-          One Dollar ($1)
-        </button>
-
-        <button
-          onClick={() => setActiveTab("payouts")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "payouts"
-              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
-              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
-          )}
-        >
-          <DollarSign className="w-4 h-4" />
-          Payouts ({payouts.filter(p => p.status === "pending").length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("reports")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "reports"
-              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
-              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
-          )}
-        >
-          <AlertTriangle className="w-4 h-4" />
-          Reports ({reports.filter(r => r.status !== "dismissed").length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("moderation")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "moderation"
-              ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-md"
-              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
-          )}
-        >
-          <ShieldAlert className="w-4 h-4 text-red-500" />
-          Contact Logs ({moderationLogs.length})
-        </button>
-
-        <button
-          onClick={() => setActiveTab("escrowpay")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "escrowpay"
-              ? "bg-amber-600 text-white shadow-md shadow-amber-600/20"
-              : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 border border-amber-200/70 dark:border-amber-800/40"
-          )}
-        >
-          <CreditCard className="w-4 h-4" />
-          EscrowPay Sandbox
-        </button>
-
-        <button
-          onClick={() => setActiveTab("email")}
-          className={cn(
-            "px-6 py-3 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shrink-0 cursor-pointer",
-            activeTab === "email"
-              ? "bg-orange-600 text-white shadow-md shadow-orange-600/20"
-              : "bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 dark:hover:bg-orange-950/60 border border-orange-200/60 dark:border-orange-800/40"
-          )}
-        >
-          <Mail className="w-4 h-4" />
-          Brevo Email &amp; SMS Gateway
-        </button>
+      {/* Scrollable Navigation Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {[
+          { id: "analytics", label: "Analytics", icon: BarChart2 },
+          { id: "users", label: `Users (${users.length + archivedAsUserProfiles.length})`, icon: Users },
+          { id: "ai-assistant", label: "AI Intelligence", icon: Sparkles },
+          { id: "inbox", label: `Inbox (${openInboxCount})`, icon: Inbox },
+          { id: "products", label: `Products (${allProducts.length})`, icon: Package },
+          { id: "one-dollar", label: "One Dollar ($1)", icon: DollarSign },
+          { id: "payouts", label: `Payouts (${payouts.filter((p) => p.status === "pending").length})`, icon: Wallet },
+          { id: "reports", label: `Reports (${reports.filter((r) => r.status !== "dismissed").length})`, icon: AlertTriangle },
+          { id: "moderation", label: `Contact Logs (${moderationLogs.length})`, icon: ShieldAlert },
+          { id: "escrowpay", label: "EscrowPay", icon: CreditCard },
+          { id: "email", label: "Brevo Gateway", icon: Mail }
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id as AdminTabId)}
+              className={cn(
+                "px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-colors shrink-0 cursor-pointer border whitespace-nowrap",
+                active
+                  ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white"
+                  : "bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400"
+              )}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* TAB 1: ANALYTICS & GENERAL DETAILS */}
+      {/* TAB: ANALYTICS */}
       {activeTab === "analytics" && (
         <AdminAnalyticsCharts orders={orders} products={allProducts} />
       )}
 
-      {/* TAB 2: USER DIRECTORY & MANAGEMENT */}
+      {/* TAB: AI INTELLIGENCE */}
+      {activeTab === "ai-assistant" && (
+        <AdminAiAssistantPanel
+          users={users}
+          deletedArchives={deletedArchives}
+          orders={orders}
+          products={allProducts}
+          userInteractions={userInteractions}
+          onInspectUserById={openUserDossier}
+        />
+      )}
+
+      {/* TAB: MAIL DESK INBOX */}
+      {activeTab === "inbox" && (
+        <AdminMailInboxTab
+          inboxMessages={inboxMessages}
+          supportTickets={supportTickets}
+          onInspectUserById={openUserDossier}
+        />
+      )}
+
+      {/* TAB: USER DIRECTORY */}
       {activeTab === "users" && (
-        <div className="space-y-6">
-          {/* Filters, Categories & Search */}
-          <div className="bg-white dark:bg-slate-900 p-6 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 shadow-sm space-y-5">
-            {/* Category Pills */}
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setUserCategoryFilter("all")}
-                  className={cn(
-                    "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer",
-                    userCategoryFilter === "all"
-                      ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
-                  )}
-                >
-                  All Users ({users.length})
-                </button>
-                <button
-                  onClick={() => setUserCategoryFilter("buyer")}
-                  className={cn(
-                    "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer",
-                    userCategoryFilter === "buyer"
-                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
-                  )}
-                >
-                  Buyers ({buyerCount})
-                </button>
-                <button
-                  onClick={() => setUserCategoryFilter("seller")}
-                  className={cn(
-                    "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer",
-                    userCategoryFilter === "seller"
-                      ? "bg-amber-500 text-white shadow-md shadow-amber-500/20"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
-                  )}
-                >
-                  Sellers ({sellerCount})
-                </button>
-                <button
-                  onClick={() => setUserCategoryFilter("logistics")}
-                  className={cn(
-                    "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer",
-                    userCategoryFilter === "logistics"
-                      ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
-                  )}
-                >
-                  Logistics ({logisticsCount})
-                </button>
-                <button
-                  onClick={() => setUserCategoryFilter("admin")}
-                  className={cn(
-                    "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer",
-                    userCategoryFilter === "admin"
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-600/20"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
-                  )}
-                >
-                  Admins ({users.filter(u => u.role === "admin" || isAdminEmailAddress(u.email)).length})
-                </button>
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-zinc-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {[
+                  { id: "all", label: `All (${users.length + archivedAsUserProfiles.length})` },
+                  { id: "buyer", label: `Buyers (${buyerCount})` },
+                  { id: "seller", label: `Sellers (${sellerCount})` },
+                  { id: "logistics", label: `Logistics (${logisticsCount})` },
+                  { id: "deleted", label: `Deleted (${archivedAsUserProfiles.length + users.filter((u) => u.isDeleted).length})` },
+                  { id: "admin", label: `Admins (${users.filter((u) => u.role === "admin" || isAdminEmailAddress(u.email)).length})` }
+                ].map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setUserCategoryFilter(pill.id as any)}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 border",
+                      userCategoryFilter === pill.id
+                        ? "bg-orange-600 text-white border-orange-600"
+                        : "bg-slate-50 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700"
+                    )}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
               </div>
 
-              {/* Alphabetical / Recent Sorting Toggle + Firebase Auth Sync */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
+                  type="button"
                   onClick={handleSyncDeletedFirebaseAuthUsers}
                   disabled={isSyncingAuth}
-                  title="Check for accounts deleted directly in Firebase Console → Authentication → Users and purge their website data"
-                  className="px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider bg-slate-900 hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 dark:bg-zinc-800 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className={cn("w-3.5 h-3.5", isSyncingAuth && "animate-spin")} />
-                  <span>{isSyncingAuth ? "Syncing Auth..." : "Sync Firebase Auth"}</span>
+                  <span>{isSyncingAuth ? "Syncing..." : "Sync Auth"}</span>
                 </button>
 
-                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                  <button
-                    onClick={() => setUserSortOrder("asc")}
-                    title="Alphabetical A to Z"
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer",
-                      userSortOrder === "asc" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                    )}
-                  >
-                    <SortAsc className="w-3.5 h-3.5" />
-                    <span>A-Z</span>
-                  </button>
-                  <button
-                    onClick={() => setUserSortOrder("desc")}
-                    title="Alphabetical Z to A"
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer",
-                      userSortOrder === "desc" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                    )}
-                  >
-                    <SortDesc className="w-3.5 h-3.5" />
-                    <span>Z-A</span>
-                  </button>
-                  <button
-                    onClick={() => setUserSortOrder("recent")}
-                    title="Recently Registered"
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer",
-                      userSortOrder === "recent" ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm" : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                    )}
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Recent</span>
-                  </button>
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-zinc-800 p-1 rounded-lg">
+                  {[
+                    { id: "asc", label: "A-Z", icon: SortAsc },
+                    { id: "desc", label: "Z-A", icon: SortDesc },
+                    { id: "recent", label: "Recent", icon: Clock }
+                  ].map((s) => {
+                    const Icon = s.icon;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setUserSortOrder(s.id as any)}
+                        className={cn(
+                          "px-2.5 py-1 rounded text-xs font-bold flex items-center gap-1 cursor-pointer",
+                          userSortOrder === s.id
+                            ? "bg-white dark:bg-zinc-700 text-slate-900 dark:text-white shadow-sm"
+                            : "text-slate-600 dark:text-zinc-400"
+                        )}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{s.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -858,43 +1003,37 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             {authSyncNotice && (
               <div
                 className={cn(
-                  "p-3.5 rounded-2xl text-xs font-medium flex items-start justify-between gap-3 border",
+                  "p-3 rounded-xl text-xs font-medium flex items-start justify-between gap-2 border",
                   authSyncNotice.type === "success"
                     ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800"
                     : "bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800"
                 )}
               >
-                <div className="flex items-start gap-2">
-                  {authSyncNotice.type === "success" ? (
-                    <CheckCircle className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  )}
-                  <span>{authSyncNotice.message}</span>
-                </div>
+                <span>{authSyncNotice.message}</span>
                 <button
+                  type="button"
                   onClick={() => setAuthSyncNotice(null)}
-                  className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer shrink-0"
+                  className="p-0.5 cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
-            {/* Instant Search Bar */}
             <div className="relative">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <input
                 type="text"
                 value={userSearchQuery}
                 onChange={(e) => setUserSearchQuery(e.target.value)}
-                placeholder="Search user by name, email, unique code (e.g. USR-...), phone number, or university..."
-                className="w-full pl-12 pr-10 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 outline-none transition-all"
+                placeholder="Search by User ID (USR-...), name, email, phone, or school..."
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:ring-2 focus:ring-orange-500/40 outline-none"
               />
               {userSearchQuery && (
-                <button 
-                  onClick={() => setUserSearchQuery("")} 
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1"
+                <button
+                  type="button"
+                  onClick={() => setUserSearchQuery("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -902,219 +1041,309 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             </div>
           </div>
 
-          {/* Users Table */}
-          <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50 dark:bg-slate-850/50">
-                    <th className="px-6 py-5">User Information</th>
-                    <th className="px-6 py-5">Unique Code</th>
-                    <th className="px-6 py-5">Role & Category</th>
-                    <th className="px-6 py-5">Status & Suspension</th>
-                    <th className="px-6 py-5 text-right">Moderation Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                  {processedUsers.map((u, uIdx) => {
-                    const uniqueCode = u.uniqueCode || u.userCode || `USR-${(u.uid || u.id || "").substring(0, 6).toUpperCase()}`;
-                    const isSuspended = u.isSuspended;
-                    const isPermanent = !u.suspendedUntil || u.banType === "permanent";
-                    const isExpired = u.suspendedUntil && new Date(u.suspendedUntil).getTime() <= Date.now();
-                    const suspensionExpiry = u.suspendedUntil ? new Date(u.suspendedUntil).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" }) : null;
-
-                    return (
-                      <tr 
-                        key={`adm-user-${u.uid || u.id || uIdx}-${uIdx}`} 
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                      >
-                        {/* User Details */}
-                        <td className="px-6 py-5">
-                          <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700">
-                              <img 
-                                src={u.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.displayName || "User")}&background=6366f1&color=fff`} 
-                                alt=""
-                                className="w-full h-full object-cover" 
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-bold text-slate-900 dark:text-white leading-tight truncate">
-                                {u.displayName || "Unnamed User"}
-                              </p>
-                              <p className="text-xs text-slate-400 truncate mt-0.5">{u.email || "No email"}</p>
-                              {u.school && (
-                                <p className="text-[10px] text-slate-500 font-medium truncate flex items-center gap-1 mt-0.5">
-                                  <Building2 className="w-3 h-3 text-slate-400" />
-                                  {u.school}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Unique Code */}
-                        <td className="px-6 py-5">
-                          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs font-black tracking-wider text-slate-900 dark:text-white">
-                            <span>{uniqueCode}</span>
-                            <button
-                              onClick={() => handleCopyCode(uniqueCode, u.uid || u.id)}
-                              className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white transition-colors cursor-pointer"
-                              title="Copy unique code"
-                            >
-                              {copiedCodeId === (u.uid || u.id) ? (
-                                <Check className="w-3.5 h-3.5 text-emerald-500" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        </td>
-
-                        {/* Role & Category */}
-                        <td className="px-6 py-5">
-                          <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center gap-1.5">
-                              <select
-                                value={u.state === "Logistics Partner" ? "logistics" : u.role || "buyer"}
-                                onChange={(e) => handleUpdateUserRole(u, e.target.value)}
-                                className={cn(
-                                  "px-2.5 py-1 rounded-xl text-[10px] font-black uppercase tracking-wider border outline-none cursor-pointer",
-                                  u.role === "seller" ? "bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300" :
-                                  u.role === "admin" ? "bg-purple-50 border-purple-300 text-purple-800 dark:bg-purple-950/50 dark:text-purple-300" :
-                                  u.state === "Logistics Partner" ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300" :
-                                  "bg-blue-50 border-blue-300 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300"
-                                )}
-                              >
-                                <option value="buyer">Buyer</option>
-                                <option value="seller">Seller</option>
-                                <option value="logistics">Logistics Rider</option>
-                                <option value="admin">Administrator</option>
-                              </select>
-                            </div>
-                            <div className="text-[10px] text-slate-400 font-bold space-y-0.5">
-                              <div>{u.reportCount || 0} Reports • {u.strikeCount || 0} Strikes</div>
-                              {(u.chatViolationCount > 0 || u.productViolationCount > 0) && (
-                                <div className="text-red-500 text-[9px] font-mono">
-                                  Violations: Chat({u.chatViolationCount || 0}/3) Prod({u.productViolationCount || 0}/3)
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Status & Suspension */}
-                        <td className="px-6 py-5">
-                          <div className="space-y-1.5">
-                            {isSuspended && !isExpired ? (
-                              <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300 rounded-full text-[10px] font-black uppercase tracking-wider">
-                                <ShieldAlert className="w-3 h-3" />
-                                <span>{isPermanent ? "Permanently Banned" : `Suspended: until ${suspensionExpiry}`}</span>
-                              </div>
-                            ) : (
-                              <div className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 rounded-full text-[10px] font-black uppercase tracking-wider">
-                                <CheckCircle className="w-3 h-3" />
-                                <span>Active</span>
-                              </div>
-                            )}
-
-                            {/* Chat / Product 24h Lockout Badges */}
-                            {u.chatSuspendedUntil && new Date(u.chatSuspendedUntil).getTime() > Date.now() && (
-                              <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-orange-100 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 rounded-lg text-[9px] font-black uppercase tracking-wider">
-                                <span>🚫 Chat Locked (24h)</span>
-                              </div>
-                            )}
-                            {u.productSuspendedUntil && new Date(u.productSuspendedUntil).getTime() > Date.now() && (
-                              <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-orange-100 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 rounded-lg text-[9px] font-black uppercase tracking-wider">
-                                <span>🚫 Listing Locked (24h)</span>
-                              </div>
-                            )}
-
-                            <div>
-                              {u.isVerified ? (
-                                <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400">✓ Verified Account</span>
-                              ) : (
-                                <span className="text-[10px] font-medium text-slate-400">Unverified</span>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Actions */}
-                        <td className="px-6 py-5 text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            {/* Reset Strikes button if user has strikes or suspensions */}
-                            {(u.isSuspended || u.chatViolationCount > 0 || u.productViolationCount > 0 || (u.chatSuspendedUntil && new Date(u.chatSuspendedUntil).getTime() > Date.now()) || (u.productSuspendedUntil && new Date(u.productSuspendedUntil).getTime() > Date.now())) && (
-                              <button
-                                onClick={() => handleResetUserStrikes(u)}
-                                className="px-2.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 rounded-xl text-[10px] font-bold transition-all cursor-pointer"
-                                title="Reset all moderation strikes and unlock account"
-                              >
-                                Reset Strikes
-                              </button>
-                            )}
-
-                            {/* View Dossier Button */}
-                            <button
-                              onClick={() => {
-                                setSelectedUserForDetail(u);
-                                setIsDetailModalOpen(true);
-                              }}
-                              className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white rounded-xl text-xs font-bold transition-all cursor-pointer"
-                            >
-                              View Dossier
-                            </button>
-
-                            {/* Ban / Suspend Button */}
-                            <button
-                              onClick={() => {
-                                setSelectedUserForSuspend(u);
-                                setIsSuspendModalOpen(true);
-                              }}
-                              className={cn(
-                                "px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer shadow-sm",
-                                isSuspended
-                                  ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
-                                  : "bg-red-600 hover:bg-red-700 text-white shadow-red-600/20"
-                              )}
-                            >
-                              <ShieldAlert className="w-3.5 h-3.5" />
-                              {isSuspended ? "Modify Ban" : "Ban / Suspend"}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-
-                  {processedUsers.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-16 text-center text-slate-400">
-                        <Users className="w-10 h-10 mx-auto opacity-30 mb-2" />
-                        <p className="font-bold text-sm">No users found matching your search or filters.</p>
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+          {loading ? (
+            <div className="p-12 text-center text-xs text-slate-500 dark:text-zinc-400">
+              <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-orange-600" />
+              Loading directory...
             </div>
-          </div>
+          ) : (
+            <>
+              {/* Android / Mobile Card Layout (< md) */}
+              <div className="md:hidden space-y-3">
+                {processedUsers.map((u, idx) => {
+                  const uid = u.uid || u.id || "";
+                  const uniqueCode = getUserTagCode(u);
+                  const isArchived = Boolean(u.isDeleted);
+                  const isSuspended = Boolean(u.isSuspended);
+                  const isPermanent = !u.suspendedUntil || u.banType === "permanent";
+                  const isExpired =
+                    u.suspendedUntil && new Date(u.suspendedUntil).getTime() <= Date.now();
+                  return (
+                    <div
+                      key={`mob-user-${uid}-${idx}`}
+                      onClick={() => openUserDossier(uid)}
+                      className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 space-y-3 cursor-pointer active:scale-[0.99] transition-transform"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={
+                              u.photoURL ||
+                              `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                u.displayName || "User"
+                              )}&background=ea580c&color=fff`
+                            }
+                            alt=""
+                            className="w-11 h-11 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-zinc-700"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {u.displayName || "Unnamed User"}
+                            </p>
+                            <p className="text-xs text-slate-600 dark:text-zinc-400 truncate">
+                              {u.email || "No email"}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="font-mono text-[11px] font-bold text-orange-600 dark:text-orange-400">
+                                {uniqueCode}
+                              </span>
+                              <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                                · {u.state === "Logistics Partner" ? "Logistics" : u.role || "Buyer"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 mt-1" />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isArchived ? (
+                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 text-[10px] font-bold uppercase">
+                              Deleted Archive
+                            </span>
+                          ) : isSuspended && !isExpired ? (
+                            <span className="px-2 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 text-[10px] font-bold uppercase">
+                              {isPermanent ? "Banned" : "Suspended"}
+                            </span>
+                          ) : u.isHibernated ? (
+                            <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-[10px] font-bold uppercase">
+                              Hibernated
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-bold uppercase">
+                              Active
+                            </span>
+                          )}
+                          {u.isVerified && (
+                            <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-bold">
+                              Verified
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openUserDossier(uid);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
+                        >
+                          Open Dossier
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {processedUsers.length === 0 && (
+                  <div className="p-10 text-center text-xs text-slate-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800">
+                    No user accounts matched your filter or search.
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop Table Layout (>= md) */}
+              <div className="hidden md:block bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-zinc-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 dark:bg-zinc-950">
+                        <th className="px-5 py-3.5">User &amp; Profile</th>
+                        <th className="px-5 py-3.5">User ID Tag</th>
+                        <th className="px-5 py-3.5">Role</th>
+                        <th className="px-5 py-3.5">Status</th>
+                        <th className="px-5 py-3.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-sm">
+                      {processedUsers.map((u, uIdx) => {
+                        const uid = u.uid || u.id || "";
+                        const uniqueCode = getUserTagCode(u);
+                        const isArchived = Boolean(u.isDeleted);
+                        const isSuspended = Boolean(u.isSuspended);
+                        const isPermanent = !u.suspendedUntil || u.banType === "permanent";
+                        const isExpired =
+                          u.suspendedUntil &&
+                          new Date(u.suspendedUntil).getTime() <= Date.now();
+                        const suspensionExpiry = u.suspendedUntil
+                          ? new Date(u.suspendedUntil).toLocaleString(undefined, {
+                              dateStyle: "short",
+                              timeStyle: "short"
+                            })
+                          : null;
+
+                        return (
+                          <tr
+                            key={`adm-user-${uid}-${uIdx}`}
+                            onClick={() => openUserDossier(uid)}
+                            className="hover:bg-slate-50 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer"
+                          >
+                            <td className="px-5 py-4">
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={
+                                    u.photoURL ||
+                                    `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                      u.displayName || "User"
+                                    )}&background=ea580c&color=fff`
+                                  }
+                                  alt=""
+                                  className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-zinc-700"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-900 dark:text-white truncate">
+                                    {u.displayName || "Unnamed User"}
+                                  </p>
+                                  <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                                    {u.email || "No email"}
+                                  </p>
+                                  {(u.schoolName || u.school) && (
+                                    <p className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+                                      <Building2 className="w-3 h-3 shrink-0" />
+                                      {u.schoolName || u.school}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="px-5 py-4">
+                              <div
+                                onClick={(e) => handleCopyCode(uniqueCode, uid, e)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 font-mono text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
+                              >
+                                <span>{uniqueCode}</span>
+                                {copiedCodeId === uid ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                )}
+                              </div>
+                            </td>
+
+                            <td
+                              className="px-5 py-4"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {isArchived ? (
+                                <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                                  {u.role || "Archived"}
+                                </span>
+                              ) : (
+                                <select
+                                  value={
+                                    u.state === "Logistics Partner"
+                                      ? "logistics"
+                                      : u.role || "buyer"
+                                  }
+                                  onChange={(e) => handleUpdateUserRole(u, e.target.value)}
+                                  className="px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 outline-none cursor-pointer"
+                                >
+                                  <option value="buyer">Buyer</option>
+                                  <option value="seller">Seller</option>
+                                  <option value="logistics">Logistics</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              )}
+                            </td>
+
+                            <td className="px-5 py-4">
+                              <div className="space-y-1">
+                                {isArchived ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-[11px] font-bold">
+                                    <Trash2 className="w-3 h-3" />
+                                    Deleted Archive
+                                  </span>
+                                ) : isSuspended && !isExpired ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-[11px] font-bold">
+                                    <ShieldAlert className="w-3 h-3" />
+                                    {isPermanent
+                                      ? "Permanently Banned"
+                                      : `Suspended (${suspensionExpiry})`}
+                                  </span>
+                                ) : u.isHibernated ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold">
+                                    Hibernated
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                                    <CheckCircle className="w-3 h-3" />
+                                    Active
+                                  </span>
+                                )}
+                                <div>
+                                  {u.isVerified ? (
+                                    <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                                      Verified
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">
+                                      Unverified
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+
+                            <td
+                              className="px-5 py-4 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="flex items-center justify-end gap-2">
+                                {!isArchived &&
+                                  (u.isSuspended ||
+                                    (u as any).chatViolationCount > 0 ||
+                                    (u as any).productViolationCount > 0) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleResetUserStrikes(u)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      Clear Strikes
+                                    </button>
+                                  )}
+                                <button
+                                  type="button"
+                                  onClick={() => openUserDossier(uid)}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
+                                >
+                                  Dossier &amp; Controls
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {processedUsers.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="py-12 text-center text-xs text-slate-500">
+                            No users matched your search or filter.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* TAB 3: PRODUCT INVENTORY MODERATION */}
+      {/* TAB: PRODUCTS */}
       {activeTab === "products" && (
         <div className="space-y-4">
           {invalidMarketplaceProducts.length > 0 && (
-            <div className="p-5 rounded-[2rem] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+            <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-sm font-black text-red-900 dark:text-red-200">
-                    {invalidMarketplaceProducts.length} Orphaned / Storefront-less Product{invalidMarketplaceProducts.length === 1 ? "" : "s"} Detected
+                  <h4 className="text-xs sm:text-sm font-bold text-red-900 dark:text-red-200">
+                    {invalidMarketplaceProducts.length} Orphaned Product(s) Detected
                   </h4>
-                  <p className="text-xs text-red-700 dark:text-red-300 mt-0.5">
-                    These listings have no existing seller account or their seller does not have a valid storefront.
+                  <p className="text-xs text-red-700 dark:text-red-300">
+                    Listings missing an active seller account or valid storefront.
                   </p>
                 </div>
               </div>
@@ -1122,7 +1351,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                 type="button"
                 disabled={isPurgingOrphans}
                 onClick={handlePurgeInvalidProducts}
-                className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
               >
                 {isPurgingOrphans ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1134,60 +1363,122 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             </div>
           )}
 
-          <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
+          {/* Mobile Cards (< md) */}
+          <div className="md:hidden space-y-3">
+            {allProducts.map((p, idx) => {
+              const sellerObj = p.sellerId ? usersById.get(p.sellerId) : undefined;
+              const sellerTag = formatEntityTag(
+                p.sellerId,
+                p.sellerName || sellerObj?.displayName,
+                sellerObj?.uniqueCode
+              );
+              return (
+                <div
+                  key={`mob-prod-${p.id}-${idx}`}
+                  className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-3.5 space-y-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={p.imageUrl}
+                      alt=""
+                      className="w-12 h-12 rounded-lg object-cover bg-slate-100 dark:bg-zinc-800 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        {p.name}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openUserDossier(p.sellerId)}
+                        className="text-xs text-orange-600 dark:text-orange-400 font-mono font-semibold hover:underline truncate block text-left cursor-pointer"
+                      >
+                        {sellerTag}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-zinc-800">
+                    <div>
+                      <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">
+                        ₦{Number(p.price || 0).toLocaleString()}
+                      </span>
+                      <span className="text-[11px] text-slate-500 ml-2">{p.category}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveProduct(p)}
+                      className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 text-xs font-bold cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table (>= md) */}
+          <div className="hidden md:block bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50 dark:bg-slate-850/50">
-                    <th className="px-6 py-5">Product</th>
-                    <th className="px-6 py-5">Seller &amp; Storefront</th>
-                    <th className="px-6 py-5">Category</th>
-                    <th className="px-6 py-5">Price</th>
-                    <th className="px-6 py-5 text-right">Moderation</th>
+                  <tr className="border-b border-slate-200 dark:border-zinc-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 dark:bg-zinc-950">
+                    <th className="px-5 py-3.5">Product</th>
+                    <th className="px-5 py-3.5">Seller Tag</th>
+                    <th className="px-5 py-3.5">Category</th>
+                    <th className="px-5 py-3.5">Price</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-sm">
                   {allProducts.map((p, pIdx) => {
-                    const sellerObj = users.length > 0 && p.sellerId ? usersById.get(p.sellerId) : undefined;
-                    const isMissingSeller = users.length > 0 && (!p.sellerId || !sellerObj);
-                    const isMissingStorefront = users.length > 0 && Boolean(sellerObj && !hasValidSellerStorefront(sellerObj));
+                    const sellerObj =
+                      users.length > 0 && p.sellerId ? usersById.get(p.sellerId) : undefined;
+                    const sellerTag = formatEntityTag(
+                      p.sellerId,
+                      p.sellerName || sellerObj?.displayName,
+                      sellerObj?.uniqueCode
+                    );
                     return (
-                      <tr key={`adm-prod-${p.id}-${pIdx}`} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                        <td className="px-6 py-5">
+                      <tr
+                        key={`adm-prod-${p.id}-${pIdx}`}
+                        className="hover:bg-slate-50 dark:hover:bg-zinc-800/40"
+                      >
+                        <td className="px-5 py-4">
                           <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
-                              <img src={p.imageUrl} alt="" className="w-full h-full object-cover" />
-                            </div>
-                            <span className="font-bold text-slate-900 dark:text-white">{p.name}</span>
+                            <img
+                              src={p.imageUrl}
+                              alt=""
+                              className="w-10 h-10 rounded-lg object-cover bg-slate-100 shrink-0"
+                            />
+                            <span className="font-bold text-slate-900 dark:text-white">
+                              {p.name}
+                            </span>
                           </div>
                         </td>
-                        <td className="px-6 py-5 text-xs text-slate-500 font-medium">
-                          <div className="space-y-1">
-                            <span className="block">{p.sellerName || "Anonymous Seller"}</span>
-                            {isMissingSeller && (
-                              <span className="inline-block px-2 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 text-[10px] font-black uppercase">
-                                Missing Seller Account
-                              </span>
-                            )}
-                            {!isMissingSeller && isMissingStorefront && (
-                              <span className="inline-block px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-black uppercase">
-                                No Storefront
-                              </span>
-                            )}
-                          </div>
+                        <td className="px-5 py-4 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => openUserDossier(p.sellerId)}
+                            className="font-mono font-semibold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
+                          >
+                            {sellerTag}
+                          </button>
                         </td>
-                        <td className="px-6 py-5">
-                          <span className="px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase text-slate-500">
+                        <td className="px-5 py-4">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-[11px] font-semibold text-slate-600 dark:text-zinc-300">
                             {p.category}
                           </span>
                         </td>
-                        <td className="px-6 py-5 font-black text-slate-900 dark:text-white font-mono">₦{p.price.toLocaleString()}</td>
-                        <td className="px-6 py-5 text-right">
+                        <td className="px-5 py-4 font-bold text-slate-900 dark:text-white tabular-nums">
+                          ₦{Number(p.price || 0).toLocaleString()}
+                        </td>
+                        <td className="px-5 py-4 text-right">
                           <button
+                            type="button"
                             onClick={() => handleRemoveProduct(p)}
-                            className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-300 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                            className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-300 rounded-lg text-xs font-bold cursor-pointer"
                           >
-                            Delete Listing
+                            Delete
                           </button>
                         </td>
                       </tr>
@@ -1200,388 +1491,483 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         </div>
       )}
 
-      {/* TAB 4: PAYOUTS */}
+      {/* TAB: PAYOUTS */}
       {activeTab === "payouts" && (
-        <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50 dark:bg-slate-850/50">
-                  <th className="px-6 py-5">Seller</th>
-                  <th className="px-6 py-5">Requested Amount</th>
-                  <th className="px-6 py-5">Bank Account Info</th>
-                  <th className="px-6 py-5">Status</th>
-                  <th className="px-6 py-5 text-right">Settlement Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                {payouts.map((payout, pIdx) => (
-                  <tr key={`adm-payout-${payout.id}-${pIdx}`} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                    <td className="px-6 py-5">
-                      <p className="font-bold text-slate-900 dark:text-white leading-none mb-1">{payout.sellerName || "Anonymous"}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">{payout.sellerId?.substring(0, 8)}...</p>
-                    </td>
-                    <td className="px-6 py-5">
-                      <span className="text-base font-black text-slate-900 dark:text-white font-mono">₦{payout.amount.toLocaleString()}</span>
-                      <p className="text-[10px] text-slate-400 font-bold">{new Date(payout.createdAt).toLocaleDateString()}</p>
-                    </td>
-                    <td className="px-6 py-5">
-                      <p className="text-xs font-bold text-slate-700 dark:text-slate-300 leading-none">{payout.bankDetails?.accountName}</p>
-                      <p className="text-[10px] text-slate-500">{payout.bankDetails?.bankName}</p>
-                      <p className="text-[10px] font-mono font-bold text-slate-900 dark:text-white">{payout.bankDetails?.accountNumber}</p>
-                    </td>
-                    <td className="px-6 py-5">
-                      <span className={cn(
-                        "inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider",
-                        payout.status === "paid" ? "bg-emerald-100 text-emerald-700" :
-                        payout.status === "approved" ? "bg-blue-100 text-blue-700" :
-                        payout.status === "rejected" ? "bg-red-100 text-red-700" :
-                        "bg-amber-100 text-amber-700"
-                      )}>
-                        {payout.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-5 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        {payout.status === "pending" && (
-                          <>
-                            <button
-                              onClick={() => handleApprovePayout(payout)}
-                              disabled={processingId === payout.id}
-                              className="px-3.5 py-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-xs uppercase tracking-wider cursor-pointer disabled:opacity-50"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              onClick={() => handleRejectPayout(payout)}
-                              disabled={processingId === payout.id}
-                              className="p-1.5 border border-red-200 text-red-600 rounded-xl hover:bg-red-50 cursor-pointer disabled:opacity-50"
-                            >
-                              <XCircle className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                        {payout.status === "approved" && (
-                          <button
-                            onClick={() => handleProcessTransfer(payout)}
-                            disabled={processingId === payout.id}
-                            className="px-4 py-2 bg-indigo-600 text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                          >
-                            {processingId === payout.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wallet className="w-3.5 h-3.5" />}
-                            Pay Out
-                          </button>
-                        )}
-                        {payout.status === "paid" && (
-                          <span className="text-xs font-bold text-emerald-600 flex items-center gap-1">
-                            <CheckCircle className="w-3.5 h-3.5" /> Settled
-                          </span>
-                        )}
+        <div className="space-y-3">
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {payouts.map((payout, idx) => {
+              const sellerObj = payout.sellerId ? usersById.get(payout.sellerId) : undefined;
+              const sellerTag = formatEntityTag(
+                payout.sellerId,
+                payout.sellerName || sellerObj?.displayName,
+                sellerObj?.uniqueCode
+              );
+              return (
+                <div
+                  key={`mob-pay-${payout.id}-${idx}`}
+                  className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => openUserDossier(payout.sellerId)}
+                        className="font-mono text-xs font-bold text-orange-600 dark:text-orange-400 hover:underline truncate block cursor-pointer"
+                      >
+                        {sellerTag}
+                      </button>
+                      <p className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-0.5">
+                        ₦{Number(payout.amount || 0).toLocaleString()}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {payout.bankDetails?.bankName} · {payout.bankDetails?.accountNumber}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                      {payout.status}
+                    </span>
+                  </div>
+                  {payout.status === "pending" && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleApprovePayout(payout)}
+                        disabled={processingId === payout.id}
+                        className="flex-1 py-2 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRejectingPayoutId(payout.id);
+                          setRejectReasonInput("");
+                        }}
+                        className="flex-1 py-2 border border-red-300 text-red-600 rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                  {rejectingPayoutId === payout.id && (
+                    <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
+                      <input
+                        type="text"
+                        value={rejectReasonInput}
+                        onChange={(e) => setRejectReasonInput(e.target.value)}
+                        placeholder="Rejection reason..."
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-xs"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleConfirmRejectPayout(payout)}
+                          className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Confirm Reject
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRejectingPayoutId(null)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-zinc-800 text-xs font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
                       </div>
-                    </td>
+                    </div>
+                  )}
+                  {payout.status === "approved" && (
+                    <button
+                      type="button"
+                      onClick={() => handleProcessTransfer(payout)}
+                      disabled={processingId === payout.id}
+                      className="w-full py-2 bg-orange-600 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      Pay Out Now
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-zinc-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 dark:bg-zinc-950">
+                    <th className="px-5 py-3.5">Seller Tag</th>
+                    <th className="px-5 py-3.5">Amount</th>
+                    <th className="px-5 py-3.5">Bank Details</th>
+                    <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-sm">
+                  {payouts.map((payout, pIdx) => {
+                    const sellerObj = payout.sellerId
+                      ? usersById.get(payout.sellerId)
+                      : undefined;
+                    const sellerTag = formatEntityTag(
+                      payout.sellerId,
+                      payout.sellerName || sellerObj?.displayName,
+                      sellerObj?.uniqueCode
+                    );
+                    return (
+                      <tr
+                        key={`adm-payout-${payout.id}-${pIdx}`}
+                        className="hover:bg-slate-50 dark:hover:bg-zinc-800/40"
+                      >
+                        <td className="px-5 py-4">
+                          <button
+                            type="button"
+                            onClick={() => openUserDossier(payout.sellerId)}
+                            className="font-mono text-xs font-bold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
+                          >
+                            {sellerTag}
+                          </button>
+                        </td>
+                        <td className="px-5 py-4 tabular-nums">
+                          <span className="font-black text-slate-900 dark:text-white">
+                            ₦{Number(payout.amount || 0).toLocaleString()}
+                          </span>
+                          <p className="text-[11px] text-slate-500">
+                            {new Date(payout.createdAt).toLocaleDateString()}
+                          </p>
+                        </td>
+                        <td className="px-5 py-4 text-xs">
+                          <p className="font-bold text-slate-800 dark:text-zinc-200">
+                            {payout.bankDetails?.accountName}
+                          </p>
+                          <p className="text-slate-500">
+                            {payout.bankDetails?.bankName} · {payout.bankDetails?.accountNumber}
+                          </p>
+                        </td>
+                        <td className="px-5 py-4">
+                          <span
+                            className={cn(
+                              "px-2.5 py-0.5 rounded text-[11px] font-bold uppercase",
+                              payout.status === "paid"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : payout.status === "approved"
+                                ? "bg-blue-100 text-blue-700"
+                                : payout.status === "rejected"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-700"
+                            )}
+                          >
+                            {payout.status}
+                          </span>
+                        </td>
+                        <td className="px-5 py-4 text-right">
+                          <div className="flex flex-col items-end gap-2">
+                            <div className="flex items-center gap-2">
+                              {payout.status === "pending" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApprovePayout(payout)}
+                                    disabled={processingId === payout.id}
+                                    className="px-3 py-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectingPayoutId(payout.id);
+                                      setRejectReasonInput("");
+                                    }}
+                                    disabled={processingId === payout.id}
+                                    className="p-1.5 border border-red-200 text-red-600 rounded-lg hover:bg-red-50 cursor-pointer"
+                                  >
+                                    <XCircle className="w-4 h-4" />
+                                  </button>
+                                </>
+                              )}
+                              {payout.status === "approved" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleProcessTransfer(payout)}
+                                  disabled={processingId === payout.id}
+                                  className="px-3.5 py-1.5 bg-orange-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  {processingId === payout.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Wallet className="w-3.5 h-3.5" />
+                                  )}
+                                  Pay Out
+                                </button>
+                              )}
+                            </div>
+                            {rejectingPayoutId === payout.id && (
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={rejectReasonInput}
+                                  onChange={(e) => setRejectReasonInput(e.target.value)}
+                                  placeholder="Reason..."
+                                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmRejectPayout(payout)}
+                                  className="px-2.5 py-1 rounded bg-red-600 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRejectingPayoutId(null)}
+                                  className="px-2 py-1 rounded bg-slate-200 dark:bg-zinc-700 text-xs cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 5: REPORTS QUEUE */}
+      {/* TAB: REPORTS */}
       {activeTab === "reports" && (
-        <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 overflow-hidden shadow-sm">
-          <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-red-500" />
-                Community Reports & Flagged Interactions
-              </h3>
-              <p className="text-xs text-slate-500 font-medium mt-0.5">
-                Displays the identity of the person who reported and the person that was reported.
-              </p>
-            </div>
-            <span className="px-3 py-1 bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300 rounded-full text-xs font-black">
-              {reports.filter(r => r.status !== "dismissed").length} Pending
-            </span>
+        <div className="space-y-3">
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {reports.map((r, rIdx) => {
+              const reportedTargetId = r.reportedUserId || r.vendorId;
+              const reportedUser = users.find((u) => (u.uid || u.id) === reportedTargetId);
+              const reporterUser = users.find((u) => (u.uid || u.id) === r.reporterId);
+              const reportedTag = formatEntityTag(
+                reportedTargetId,
+                r.reportedUserName || r.vendorName || reportedUser?.displayName,
+                reportedUser?.uniqueCode
+              );
+              const reporterTag = formatEntityTag(
+                r.reporterId,
+                r.reporterName || reporterUser?.displayName,
+                reporterUser?.uniqueCode
+              );
+              const isDismissed = r.status === "dismissed";
+              return (
+                <div
+                  key={`mob-rep-${r.id}-${rIdx}`}
+                  className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-xl p-4 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs font-bold">
+                      {r.reason}
+                    </span>
+                    {!isDismissed && (
+                      <button
+                        type="button"
+                        onClick={() => handleDismissReport(r.id)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-xs space-y-1">
+                    <p className="text-slate-700 dark:text-zinc-300">
+                      Reported:{" "}
+                      <button
+                        type="button"
+                        onClick={() => openUserDossier(reportedTargetId)}
+                        className="font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
+                      >
+                        {reportedTag}
+                      </button>
+                    </p>
+                    <p className="text-slate-600 dark:text-zinc-400">
+                      Reporter:{" "}
+                      <button
+                        type="button"
+                        onClick={() => openUserDossier(r.reporterId)}
+                        className="font-mono font-semibold hover:underline cursor-pointer"
+                      >
+                        {reporterTag}
+                      </button>
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50 dark:bg-slate-850/50">
-                  <th className="px-6 py-5">Reason & Issue</th>
-                  <th className="px-6 py-5">Person Reported (Subject)</th>
-                  <th className="px-6 py-5">Person Who Reported (Reporter)</th>
-                  <th className="px-6 py-5">Reported Item</th>
-                  <th className="px-6 py-5">Date</th>
-                  <th className="px-6 py-5 text-right">Moderation Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                {reports.map((r, rIdx) => {
-                  const reportedTargetId = r.reportedUserId || r.vendorId;
-                  const reportedUser = users.find(u => (u.uid || u.id) === reportedTargetId);
-                  const reporterUser = users.find(u => (u.uid || u.id) === r.reporterId);
-                  const reportedName = r.reportedUserName || r.vendorName || reportedUser?.displayName || "Unknown User";
-                  const reporterName = r.reporterName || reporterUser?.displayName || "Marketplace User";
-                  const isDismissed = r.status === "dismissed";
+          {/* Desktop Table */}
+          <div className="hidden md:block bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-zinc-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50 dark:bg-zinc-950">
+                    <th className="px-5 py-3.5">Reason</th>
+                    <th className="px-5 py-3.5">Reported User</th>
+                    <th className="px-5 py-3.5">Reporter</th>
+                    <th className="px-5 py-3.5">Date</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-sm">
+                  {reports.map((r, rIdx) => {
+                    const reportedTargetId = r.reportedUserId || r.vendorId;
+                    const reportedUser = users.find((u) => (u.uid || u.id) === reportedTargetId);
+                    const reporterUser = users.find((u) => (u.uid || u.id) === r.reporterId);
+                    const reportedTag = formatEntityTag(
+                      reportedTargetId,
+                      r.reportedUserName || r.vendorName || reportedUser?.displayName,
+                      reportedUser?.uniqueCode
+                    );
+                    const reporterTag = formatEntityTag(
+                      r.reporterId,
+                      r.reporterName || reporterUser?.displayName,
+                      reporterUser?.uniqueCode
+                    );
+                    const isDismissed = r.status === "dismissed";
 
-                  return (
-                    <tr key={`adm-report-${r.id}-${rIdx}`} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
-                      {/* Reason */}
-                      <td className="px-6 py-5">
-                        <div className="space-y-1.5">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 rounded-lg text-xs font-black">
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                            {r.reason}
-                          </span>
-                          {r.isVerifiedBuyer ? (
-                            <div className="flex items-center gap-1">
-                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                ✓ Verified Buyer
-                              </span>
-                              {r.orderId && <span className="text-[9px] font-mono text-slate-400">{r.orderId}</span>}
-                            </div>
-                          ) : r.isVerifiedBuyer === false ? (
-                            <span className="block px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400 w-fit">
-                              Non-Buyer Report
-                            </span>
-                          ) : null}
-                          {r.details && r.details !== r.reason && (
-                            <p className="text-[11px] text-slate-500 dark:text-zinc-400 line-clamp-2 max-w-xs">{r.details}</p>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Person that was reported */}
-                      <td className="px-6 py-5">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {reportedName}
-                            </span>
-                            {reportedUser?.isSuspended && (
-                              <span className="px-1.5 py-0.5 bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 text-[9px] font-black uppercase rounded">
-                                Suspended
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-400 font-mono">
-                            {reportedUser?.email || reportedTargetId || "No ID"}
-                          </p>
-                          <div className="flex items-center gap-2 pt-1">
-                            {reportedUser && (
-                              <button
-                                onClick={() => {
-                                  setSelectedUserForDetail(reportedUser);
-                                  setIsDetailModalOpen(true);
-                                }}
-                                className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                              >
-                                View Reported Dossier →
-                              </button>
-                            )}
-                            {reportedUser && (
-                              <button
-                                onClick={() => {
-                                  setSelectedUserForSuspend(reportedUser);
-                                  setIsSuspendModalOpen(true);
-                                }}
-                                className="text-[10px] font-bold text-red-600 dark:text-red-400 hover:underline cursor-pointer"
-                              >
-                                Suspend User
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Person who reported */}
-                      <td className="px-6 py-5">
-                        <div className="space-y-1">
-                          <span className="font-bold text-slate-900 dark:text-white">
-                            {reporterName}
-                          </span>
-                          <p className="text-xs text-slate-400 font-mono">
-                            {r.reporterEmail || reporterUser?.email || r.reporterId}
-                          </p>
-                          {reporterUser && (
-                            <button
-                              onClick={() => {
-                                setSelectedUserForDetail(reporterUser);
-                                setIsDetailModalOpen(true);
-                              }}
-                              className="text-[10px] font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white hover:underline block pt-1 cursor-pointer"
-                            >
-                              View Reporter Dossier →
-                            </button>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Reported Item / Product */}
-                      <td className="px-6 py-5">
-                        {r.productName || r.productId ? (
-                          <div className="space-y-0.5">
-                            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                              {r.productName || "Product Listing"}
-                            </span>
-                            <p className="text-[10px] text-slate-400 font-mono">{r.productId}</p>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-400 italic">User / Storefront Behavior</span>
-                        )}
-                      </td>
-
-                      {/* Date */}
-                      <td className="px-6 py-5 text-[10px] font-bold text-slate-400 whitespace-nowrap">
-                        {new Date(r.createdAt).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="px-6 py-5 text-right">
-                        {!isDismissed ? (
-                          <button 
-                            onClick={() => handleDismissReport(r.id)}
-                            className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer transition-all shadow-sm"
+                    return (
+                      <tr
+                        key={`adm-report-${r.id}-${rIdx}`}
+                        className="hover:bg-slate-50 dark:hover:bg-zinc-800/40"
+                      >
+                        <td className="px-5 py-4 text-xs font-bold text-red-600 dark:text-red-400">
+                          {r.reason}
+                        </td>
+                        <td className="px-5 py-4 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => openUserDossier(reportedTargetId)}
+                            className="font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
                           >
-                            Dismiss
+                            {reportedTag}
                           </button>
-                        ) : (
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Dismissed</span>
-                        )}
+                        </td>
+                        <td className="px-5 py-4 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => openUserDossier(r.reporterId)}
+                            className="font-mono font-semibold text-slate-700 dark:text-zinc-300 hover:underline cursor-pointer"
+                          >
+                            {reporterTag}
+                          </button>
+                        </td>
+                        <td className="px-5 py-4 text-xs text-slate-500 tabular-nums">
+                          {new Date(r.createdAt).toLocaleString()}
+                        </td>
+                        <td className="px-5 py-4 text-right">
+                          {!isDismissed ? (
+                            <button
+                              type="button"
+                              onClick={() => handleDismissReport(r.id)}
+                              className="px-3 py-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-lg text-xs font-bold cursor-pointer"
+                            >
+                              Dismiss
+                            </button>
+                          ) : (
+                            <span className="text-[11px] font-bold text-slate-400 uppercase">
+                              Dismissed
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {reports.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-xs text-slate-500">
+                        No reports in queue.
                       </td>
                     </tr>
-                  );
-                })}
-
-                {reports.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-16 text-center text-slate-400">
-                      <CheckCircle className="w-10 h-10 mx-auto text-emerald-500/40 mb-2" />
-                      <p className="font-bold text-sm">No unresolved reports in the queue.</p>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {/* TAB 6: CONTACT MODERATION LOGS */}
+      {/* TAB: CONTACT MODERATION LOGS */}
       {activeTab === "moderation" && (
-        <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-6 sm:p-8 border border-slate-100 dark:border-slate-800 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-6">
-            <div>
-              <h2 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <ShieldAlert className="w-5 h-5 text-red-500" />
-                Contact Information Protection Logs
-              </h2>
-              <p className="text-xs text-slate-500 font-medium mt-1">
-                Real-time review of messages and image uploads blocked for sharing off-platform contact details.
-              </p>
-            </div>
-            <span className="px-3.5 py-1.5 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 rounded-full text-xs font-black self-start sm:self-auto">
-              {moderationLogs.length} Blocked Attempt{moderationLogs.length === 1 ? "" : "s"}
+        <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 sm:p-6 border border-slate-200 dark:border-zinc-800 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-zinc-800 pb-4">
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <ShieldAlert className="w-5 h-5 text-red-500" />
+              Contact Protection Logs
+            </h2>
+            <span className="px-3 py-1 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-lg text-xs font-bold">
+              {moderationLogs.length} Blocked
             </span>
           </div>
 
           {moderationLogs.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 space-y-2">
-              <ShieldCheck className="w-12 h-12 text-emerald-500 mx-auto opacity-40" />
-              <p className="font-bold text-slate-600 dark:text-slate-300">No blocked contact attempts logged yet.</p>
-            </div>
+            <p className="text-center py-10 text-xs text-slate-500">
+              No blocked contact attempts logged yet.
+            </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                    <th className="pb-4 px-4">User / Sender</th>
-                    <th className="pb-4 px-4">Type</th>
-                    <th className="pb-4 px-4">Content / Snippet</th>
-                    <th className="pb-4 px-4">Detected Violations</th>
-                    <th className="pb-4 px-4">Reason</th>
-                    <th className="pb-4 px-4 text-right">Date & Time</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                  {moderationLogs.map((log, lIdx) => (
-                    <tr key={`sec-log-${log.id || lIdx}-${lIdx}`} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50">
-                      <td className="py-4 px-4">
-                        <div className="font-bold text-slate-900 dark:text-white">{log.senderName || "Unknown User"}</div>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">{log.senderId}</div>
-                      </td>
-                      <td className="py-4 px-4">
-                        <span className={cn(
-                          "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider",
-                          log.messageType === "image" 
-                            ? "bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300"
-                            : "bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300"
-                        )}>
-                          {log.messageType === "image" ? "📷 Image OCR" : "💬 Text"}
-                        </span>
-                      </td>
-                      <td className="py-4 px-4 max-w-xs">
-                        <p className="font-mono text-xs bg-slate-100 dark:bg-slate-800 p-2 rounded-xl text-slate-700 dark:text-slate-300 break-words line-clamp-2">
-                          {log.contentSnippet}
-                        </p>
-                      </td>
-                      <td className="py-4 px-4">
-                        <div className="flex flex-wrap gap-1">
-                          {log.detectedTypes?.map((t: string, idx: number) => (
-                            <span key={`log-type-${t}-${idx}`} className="px-2 py-0.5 bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300 rounded text-[10px] font-bold">
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="py-4 px-4 text-xs font-medium text-slate-600 dark:text-slate-300">
+            <div className="space-y-2.5">
+              {moderationLogs.map((log, lIdx) => {
+                const senderTag = formatEntityTag(log.senderId, log.senderName);
+                return (
+                  <div
+                    key={`sec-log-${log.id || lIdx}-${lIdx}`}
+                    className="p-3.5 rounded-xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => openUserDossier(log.senderId)}
+                        className="font-mono font-bold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
+                      >
+                        {senderTag}
+                      </button>
+                      <p className="font-mono text-slate-700 dark:text-zinc-300 break-words">
+                        {log.contentSnippet}
+                      </p>
+                    </div>
+                    <div className="text-left sm:text-right shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-[10px] font-bold">
                         {log.reason || "Contact info blocked"}
-                      </td>
-                      <td className="py-4 px-4 text-right text-xs text-slate-400 font-mono whitespace-nowrap">
-                        {log.createdAt?.seconds 
-                          ? new Date(log.createdAt.seconds * 1000).toLocaleString() 
-                          : "Just now"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 7: BREVO EMAIL ENGINE & TRANSACTIONAL SETTINGS */}
-      {activeTab === "email" && (
-        <AdminEmailBrevoSettings />
-      )}
+      {/* TAB: BREVO EMAIL ENGINE */}
+      {activeTab === "email" && <AdminEmailBrevoSettings />}
 
-      {/* TAB 8: ONE DOLLAR ADMINISTRATION */}
+      {/* TAB: ONE DOLLAR */}
       {activeTab === "one-dollar" && (
         <AdminOneDollarTab
           currentUser={currentUser}
           users={users}
           orders={orders}
-          onActionSuccess={(msg) => {
-            setActionSuccessMessage(msg);
-            setTimeout(() => setActionSuccessMessage(null), 3500);
-          }}
+          onActionSuccess={showToastSuccess}
         />
       )}
 
-      {/* TAB 9: ESCROWPAY SANDBOX & LIVE MANAGEMENT */}
+      {/* TAB: ESCROWPAY */}
       {activeTab === "escrowpay" && (
-        <AdminEscrowPayTab
-          orders={orders}
-          onActionSuccess={(msg) => {
-            setActionSuccessMessage(msg);
-            setTimeout(() => setActionSuccessMessage(null), 3500);
-          }}
-        />
+        <AdminEscrowPayTab orders={orders} onActionSuccess={showToastSuccess} />
       )}
 
-      {/* MODAL 1: BAN / SUSPEND ACCOUNT */}
+      {/* MODAL: BAN / SUSPEND */}
       <AdminSuspendModal
         isOpen={isSuspendModalOpen}
         onClose={() => {
@@ -1590,30 +1976,30 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         }}
         user={selectedUserForSuspend}
         currentUser={currentUser}
-        onSuccess={() => {
-          setActionSuccessMessage("User moderation status updated successfully.");
-          setTimeout(() => setActionSuccessMessage(null), 3000);
-        }}
+        onSuccess={() => showToastSuccess("User moderation status updated and emailed.")}
       />
 
-      {/* MODAL 2: USER DOSSIER & INDIVIDUAL ANALYTICS */}
+      {/* MODAL: LIVE REACTIVE USER DOSSIER */}
       <AdminUserDetailModal
         isOpen={isDetailModalOpen}
         onClose={() => {
           setIsDetailModalOpen(false);
-          setSelectedUserForDetail(null);
+          setSelectedUserDetailId(null);
         }}
         user={selectedUserForDetail}
+        deletedArchive={selectedUserDeletedArchive}
         orders={orders}
         products={allProducts}
+        userInteractions={userInteractions}
         onOpenSuspendModal={(u) => {
           setSelectedUserForSuspend(u);
           setIsSuspendModalOpen(true);
         }}
         onToggleVerification={handleToggleVerification}
+        onModerationSuccess={showToastSuccess}
       />
 
-      {/* MODAL 3: ADMIN SECURITY CREDENTIALS RENEWAL */}
+      {/* MODAL: ADMIN CREDENTIALS RENEWAL */}
       <AdminSecurityRenewalModal
         isOpen={isSecurityRenewalOpen}
         onClose={() => setIsSecurityRenewalOpen(false)}

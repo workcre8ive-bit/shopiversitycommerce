@@ -35,6 +35,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { cn, getOrderDeliveryPin, sanitizeContactPhone, resolveUserPhone, resolveUserDeliveryAddress, formatSellerDeliverySchedule } from "../lib/utils";
 import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType } from "../lib/firebase-errors";
 import { getCachedUserProfile } from "../lib/profileCache";
+import { formatEntityTag } from "../utils/userTags";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
 import ReceiptModal from "./ReceiptModal";
@@ -1595,13 +1596,18 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                   <span className="font-mono font-black text-slate-900 dark:text-zinc-100 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 px-2 py-0.5 rounded-md tabular-nums">
                     #{shortRef}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-slate-500 dark:text-zinc-400 font-semibold tabular-nums">
+                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-zinc-300 font-semibold tabular-nums">
                     <Calendar className="w-3.5 h-3.5" />
                     {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : "Recent"}
                   </span>
                   {order.sellerName && (
-                    <span className="text-slate-600 dark:text-zinc-300 font-semibold truncate max-w-[200px]">
-                      • {order.sellerName}
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 font-bold truncate max-w-[240px]" title="Seller ID & Name">
+                      Seller: {formatEntityTag({ uid: order.sellerId, uniqueCode: order.sellerCode, name: order.sellerName })}
+                    </span>
+                  )}
+                  {(order.buyerId || order.buyerName) && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 font-semibold truncate max-w-[240px]" title="Buyer ID & Name">
+                      Buyer: {formatEntityTag({ uid: order.buyerId, uniqueCode: order.buyerCode, name: order.buyerName })}
                     </span>
                   )}
                 </div>
@@ -1953,9 +1959,17 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                       {(order.kwikRiderId || order.logisticsId || order.logisticsName) && 
                        (effectiveStatus === "logistics_pending" || effectiveStatus === "logistics_booked" || effectiveStatus === "transit" || effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "completed" || order.status === "Out For Delivery" || order.status === "out_for_delivery" || order.status === "transit" || order.status === "In Transit" || order.status === "accepted" || order.status === "Order Delivered" || order.status === "Order Picked Up") && (
                         <div className="mt-3 p-4 bg-orange-50/40 dark:bg-orange-950/20 rounded-2xl border border-orange-100 dark:border-orange-900/40 max-w-md space-y-2">
-                          <p className="text-[10px] font-black text-orange-600 dark:text-orange-400 uppercase tracking-widest flex items-center gap-1.5">
+                          <p className="text-[10px] font-black text-orange-600 dark:text-orange-400 uppercase tracking-widest flex items-center gap-1.5 flex-wrap">
                             <Truck className="w-3.5 h-3.5" />
-                            {order.logisticsName || (order.kwikRiderId?.startsWith("CAMPUS-") ? "Campus Logistics Tracker" : "Outsourced Courier Tracker")}
+                            <span>
+                              {order.logisticsId
+                                ? formatEntityTag({
+                                    uid: order.logisticsId,
+                                    uniqueCode: order.logisticsCode,
+                                    name: order.logisticsName || "Campus Courier"
+                                  })
+                                : order.logisticsName || (order.kwikRiderId?.startsWith("CAMPUS-") ? "Campus Logistics Tracker" : "Outsourced Courier Tracker")}
+                            </span>
                           </p>
                           <div className="space-y-1">
                             <p className="text-xs font-bold text-slate-800 dark:text-slate-200">

@@ -27,6 +27,7 @@ import { cn } from "../lib/utils";
 import { handleFirestoreError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType } from "../lib/firebase-errors";
 import DashboardSlideshow from "./DashboardSlideshow";
 import { removeFromWishlist } from "../utils/wishlist";
+import { getUserTagCode } from "../utils/userTags";
 
 interface BuyerDashboardProps {
   user: UserProfile;
@@ -308,9 +309,12 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00] text-[10px] font-black uppercase tracking-wider border border-orange-200 dark:border-orange-800/60">
                 Customer Account
+              </span>
+              <span className="px-2.5 py-0.5 rounded-md bg-slate-900 dark:bg-zinc-800 text-white dark:text-zinc-100 font-mono text-[11px] font-bold border border-slate-700">
+                {getUserTagCode(user)} · {user.displayName || user.username || "Customer"}
               </span>
             </div>
             <h2 className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight break-words">

@@ -58,7 +58,8 @@ import { cn } from "../lib/utils";
 import { generateSmartUsername, cascadeDeleteUserAccount, verifyFirebaseAuthUserExists } from "../utils/accountCleanup";
 import { triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import { UserProfile, Notification } from "../types";
-import { PRIMARY_ADMIN_EMAIL, isAdminEmailAddress } from "../constants/admins";
+import { isAdminEmailAddress } from "../constants/admins";
+import { ensurePrimaryAdminUnbanned } from "../utils/adminUnban";
 import { handleFirestoreError, OperationType, getFirestoreErrorMessage, isFirestoreQuotaError } from "../lib/firebase-errors";
 import {
   getCachedUserProfile,
@@ -283,7 +284,7 @@ export default function AuthPage({
     }
   }, [firstName, lastName]);
   const [username, setUsername] = React.useState("");
-  const [email, setEmail] = React.useState(() => (isAdminLoginMode ? PRIMARY_ADMIN_EMAIL : ""));
+  const [email, setEmail] = React.useState("");
 
   React.useEffect(() => {
     if (isAdminLoginMode) {
@@ -291,7 +292,6 @@ export default function AuthPage({
       setStep(1);
       setError("");
       setFieldErrors({});
-      setEmail(PRIMARY_ADMIN_EMAIL);
     }
   }, [isAdminLoginMode]);
   const [state, setState] = React.useState("");
@@ -824,7 +824,7 @@ export default function AuthPage({
         const rawTrimmedEmail = email.trim();
 
         if (isAdminLoginMode && !isAdminEmailAddress(cleanEmail)) {
-          setError(`Access denied: Only ${PRIMARY_ADMIN_EMAIL} can log into the Admin Dashboard.`);
+          setError("Access denied: This account is not authorized for the Admin Dashboard.");
           setLoading(false);
           return;
         }
@@ -992,12 +992,8 @@ export default function AuthPage({
               }).catch(() => {});
             }
 
-            if (userData.isSuspended && isAdminEmailAddress(cleanEmail)) {
-              userData = { ...userData, isSuspended: false, suspendedUntil: null };
-              await updateDoc(doc(db, "users", user.uid), {
-                isSuspended: false,
-                suspendedUntil: null
-              }).catch(() => {});
+            if (isAdminEmailAddress(cleanEmail)) {
+              userData = await ensurePrimaryAdminUnbanned(userData) || userData;
             } else if (userData.isSuspended) {
               await signOut(auth);
               const reasonText = userData.suspensionReason ? ` Reason: ${userData.suspensionReason}.` : "";
@@ -2258,7 +2254,7 @@ export default function AuthPage({
     const cleanGoogleEmail = (user.email || "").toLowerCase().trim();
     if (isAdminLoginMode && !isAdminEmailAddress(cleanGoogleEmail)) {
       await signOut(auth).catch(() => {});
-      setError(`Access denied: Signed in with ${cleanGoogleEmail || "another email"}. Only ${PRIMARY_ADMIN_EMAIL} can log into the Admin Dashboard.`);
+      setError("Access denied. This Google account does not have administrator permissions.");
       setLoading(false);
       return;
     }
@@ -2573,12 +2569,8 @@ export default function AuthPage({
           suspendedUntil: null
         }).catch(() => {});
       }
-      if (profile.isSuspended && isAdminEmailAddress(cleanGoogleEmail)) {
-        profile = { ...profile, isSuspended: false, suspendedUntil: undefined };
-        await updateDoc(doc(db, "users", user.uid), {
-          isSuspended: false,
-          suspendedUntil: null
-        }).catch(() => {});
+      if (isAdminEmailAddress(cleanGoogleEmail)) {
+        profile = (await ensurePrimaryAdminUnbanned(profile)) || profile;
       } else if (profile.isSuspended) {
         await signOut(auth);
         const reasonText = profile.suspensionReason ? ` Reason: ${profile.suspensionReason}.` : "";
@@ -3812,7 +3804,7 @@ export default function AuthPage({
                       )}
                     </div>
                     <p className="text-[11px] text-slate-200 leading-relaxed">
-                      Restricted exclusively to <strong className="font-mono text-amber-300">{PRIMARY_ADMIN_EMAIL}</strong>. All other email addresses are blocked.
+                      Sign in using an authorized Google administrator account to open Admin Operations.
                     </p>
                   </div>
                 )}

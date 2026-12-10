@@ -43,6 +43,109 @@ app.use((req, res, next) => {
 
   const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
+  const SOLE_EXECUTIVE_ADMIN_EMAIL = "fashinaayomide2005@gmail.com";
+  const SUPPORT_DESK_EMAIL = "mailinfo@shopiversity.shop";
+
+  interface ServerAdminInboxEntry {
+    id: string;
+    source: "support" | "feedback" | "email_dispatch";
+    fromName: string;
+    fromEmail: string;
+    toEmail: string;
+    forwardedTo?: string;
+    subject: string;
+    message: string;
+    category?: string;
+    campus?: string;
+    rating?: number;
+    ticketId?: string;
+    userId?: string;
+    userCode?: string;
+    status: "open" | "replied" | "resolved";
+    repliedAt?: string;
+    replyMessage?: string;
+    createdAt: string;
+  }
+
+  const ADMIN_INBOX_FILE = path.join(process.cwd(), "admin-inbox.json");
+  const TMP_ADMIN_INBOX_FILE = "/tmp/admin-inbox.json";
+  let adminInboxLogs: ServerAdminInboxEntry[] = [];
+
+  for (const iFile of [ADMIN_INBOX_FILE, TMP_ADMIN_INBOX_FILE]) {
+    try {
+      if (fs.existsSync(iFile)) {
+        const parsed = JSON.parse(fs.readFileSync(iFile, "utf-8"));
+        if (Array.isArray(parsed)) {
+          adminInboxLogs = parsed.slice(0, 300);
+          break;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function persistAdminInboxToDisk() {
+    const json = JSON.stringify(adminInboxLogs.slice(0, 300), null, 2);
+    for (const target of [ADMIN_INBOX_FILE, TMP_ADMIN_INBOX_FILE]) {
+      try {
+        fs.writeFileSync(target, json, "utf-8");
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+
+  async function recordAdminInboxEntry(entry: Omit<ServerAdminInboxEntry, "id" | "createdAt" | "status"> & { id?: string; createdAt?: string; status?: ServerAdminInboxEntry["status"] }) {
+    const fullEntry: ServerAdminInboxEntry = {
+      id: entry.id || `srv_${Date.now()}_${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+      status: entry.status || "open",
+      createdAt: entry.createdAt || new Date().toISOString(),
+      ...entry,
+    };
+    const dupIdx = adminInboxLogs.findIndex(
+      (item) =>
+        (fullEntry.ticketId && item.ticketId === fullEntry.ticketId && item.source === fullEntry.source) ||
+        (item.subject === fullEntry.subject &&
+          item.fromEmail === fullEntry.fromEmail &&
+          Math.abs(new Date(item.createdAt).getTime() - new Date(fullEntry.createdAt).getTime()) < 15000)
+    );
+    if (dupIdx === -1) {
+      adminInboxLogs.unshift(fullEntry);
+      if (adminInboxLogs.length > 300) adminInboxLogs = adminInboxLogs.slice(0, 300);
+    } else {
+      adminInboxLogs[dupIdx] = { ...adminInboxLogs[dupIdx], ...fullEntry };
+    }
+    persistAdminInboxToDisk();
+
+    try {
+      if (firebaseAdminDb && isAdminDbAuthorized) {
+        await firebaseAdminDb.collection("admin_inbox").doc(fullEntry.id).set(fullEntry, { merge: true });
+      }
+    } catch {
+      // Fallback safely to local disk store when Admin DB lacks Starter permissions
+    }
+    return fullEntry;
+  }
+
+  async function verifyAdminBearerRequest(req: express.Request): Promise<{ ok: true; uid: string; email: string } | { ok: false; status: number; error: string }> {
+    const authHeader = String(req.headers.authorization || "");
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!token) {
+      return { ok: false, status: 401, error: "Authentication required." };
+    }
+    try {
+      const decoded = await admin.auth().verifyIdToken(token);
+      const email = String(decoded.email || "").trim().toLowerCase();
+      if (!email || email !== SOLE_EXECUTIVE_ADMIN_EMAIL) {
+        return { ok: false, status: 403, error: "Access denied." };
+      }
+      return { ok: true, uid: decoded.uid, email };
+    } catch {
+      return { ok: false, status: 401, error: "Invalid or expired session token." };
+    }
+  }
+
   // Paystack Environment Resolution
   // Securely resolves secret key without exposing to client, and resolves public key
   const PAYSTACK_SECRET_KEY = (
@@ -469,6 +572,43 @@ ${trimmed}
 
     if (recipients.length === 0) {
       return { success: false, provider: "none", error: "No recipient email provided" };
+    }
+
+    // Automatically forward any email addressed to mailinfo@shopiversity.shop -> fashinaayomide2005@gmail.com AND log to Admin Inbox
+    const targetsSupportDesk = recipients.some(
+      (r) => r.email.toLowerCase() === SUPPORT_DESK_EMAIL.toLowerCase()
+    );
+    if (targetsSupportDesk) {
+      const hasAdminRecipient = recipients.some(
+        (r) => r.email.toLowerCase() === SOLE_EXECUTIVE_ADMIN_EMAIL.toLowerCase()
+      );
+      if (!hasAdminRecipient) {
+        recipients.push({ email: SOLE_EXECUTIVE_ADMIN_EMAIL, name: "Shopiversity Admin" });
+      }
+      const plainSummary = (
+        options.textContent ||
+        options.htmlContent
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+      ).slice(0, 3000);
+
+      void recordAdminInboxEntry({
+        source: options.tags?.includes("internal-feedback")
+          ? "feedback"
+          : options.tags?.includes("support-inbox")
+            ? "support"
+            : "email_dispatch",
+        fromName: options.replyTo?.name || "Shopiversity Desk Relay",
+        fromEmail: options.replyTo?.email || fromEmail,
+        toEmail: SUPPORT_DESK_EMAIL,
+        forwardedTo: SOLE_EXECUTIVE_ADMIN_EMAIL,
+        subject: options.subject,
+        message: plainSummary,
+      });
     }
 
     let lastError: string | null = null;
@@ -1889,8 +2029,23 @@ ${trimmed}
       </div>
     `;
 
+    const deskRecipients = Array.from(new Set([teamEmail, SOLE_EXECUTIVE_ADMIN_EMAIL].filter(Boolean)));
+    void recordAdminInboxEntry({
+      source: "support",
+      fromName: requesterName,
+      fromEmail: requesterEmail || "anonymous@shopiversity.shop",
+      toEmail: teamEmail,
+      forwardedTo: SOLE_EXECUTIVE_ADMIN_EMAIL,
+      subject: `[Support Ticket ${refId}] ${category || "Support"}: ${subject || requesterName}`,
+      message: message || "No message provided",
+      category: category || "General Inquiry",
+      ticketId: refId,
+      userId: typeof req.body?.userId === "string" ? req.body.userId : undefined,
+      userCode: typeof req.body?.userCode === "string" ? req.body.userCode : undefined,
+    });
+
     const teamDispatch = await sendBrevoOrFallbackEmail({
-      to: teamEmail,
+      to: deskRecipients.map((em) => ({ email: em, name: "Shopiversity Support" })),
       subject: `[Support Ticket ${refId}] ${category || "Support"}: ${subject || requesterName}`,
       htmlContent: teamHtml,
       textContent: `New Support Ticket ${refId}\nFrom: ${requesterName} (${requesterEmail || "No email provided"})\nCategory: ${category || "General Inquiry"}\nSubject: ${subject || "Support Inquiry"}\n\n${message || ""}\n\nOpen Support Desk on Website: ${supportDeskUrl}`,
@@ -1903,8 +2058,9 @@ ${trimmed}
       ticketId: refId,
       teamNotified: teamDispatch.success,
       teamEmail,
+      forwardedTo: SOLE_EXECUTIVE_ADMIN_EMAIL,
       studentNotified: studentSent,
-      message: `Support ticket ${refId} logged and dispatched to ${teamEmail}!`
+      message: `Support ticket ${refId} logged and dispatched!`
     });
   });
 
@@ -1981,8 +2137,24 @@ ${trimmed}
       </div>
     `;
 
+    const feedbackRecipients = Array.from(new Set([teamEmail, SOLE_EXECUTIVE_ADMIN_EMAIL].filter(Boolean)));
+    void recordAdminInboxEntry({
+      source: "feedback",
+      fromName: requesterName,
+      fromEmail: requesterEmail || "anonymous@shopiversity.shop",
+      toEmail: teamEmail,
+      forwardedTo: SOLE_EXECUTIVE_ADMIN_EMAIL,
+      subject: `[Feedback] ${feedbackType || "User Review"} from ${requesterName}`,
+      message: message || "No comment entered",
+      category: feedbackType || "General Feedback",
+      campus: campus || undefined,
+      rating: typeof rating === "number" ? rating : Number(rating) || undefined,
+      userId: typeof req.body?.userId === "string" ? req.body.userId : undefined,
+      userCode: typeof req.body?.userCode === "string" ? req.body.userCode : undefined,
+    });
+
     const teamDispatch = await sendBrevoOrFallbackEmail({
-      to: teamEmail,
+      to: feedbackRecipients.map((em) => ({ email: em, name: "Shopiversity Feedback Desk" })),
       subject: `[Feedback] ${feedbackType || "User Review"} from ${requesterName}`,
       htmlContent: teamNotice,
       textContent: `User Feedback from ${requesterName} (${requesterEmail || "Anonymous"})\nType: ${feedbackType || "General"}\nCampus: ${campus || "N/A"}\nRating: ${rating || "N/A"}\n\n${message || ""}\n\nOpen Feedback Portal on Website: ${feedbackDeskUrl}`,
@@ -1994,8 +2166,9 @@ ${trimmed}
       success: true,
       teamNotified: teamDispatch.success,
       teamEmail,
+      forwardedTo: SOLE_EXECUTIVE_ADMIN_EMAIL,
       studentNotified,
-      message: `Feedback received and dispatched to ${teamEmail}!`
+      message: `Feedback received and dispatched!`
     });
   });
 
@@ -3078,15 +3251,13 @@ ${trimmed}
   // Memory store for active valid dynamic admin passkeys
   const activeAdminPasskeys = new Map<string, { passkey: string; token: string; email: string; createdAt: string }>();
 
-  const SOLE_EXECUTIVE_ADMIN_EMAIL = "fashinaayomide2005@gmail.com";
-
   // Verify Admin Dynamic Passkey Endpoint
   app.post("/api/admin/verify-passkey", (req, res) => {
     const { passkey, email } = req.body;
     if (email && String(email).trim().toLowerCase() !== SOLE_EXECUTIVE_ADMIN_EMAIL) {
       return res.status(403).json({
         valid: false,
-        message: `Access denied: Only ${SOLE_EXECUTIVE_ADMIN_EMAIL} is authorized to access the Admin Dashboard.`
+        message: "Access denied. This account does not have administrator permissions."
       });
     }
     if (!passkey) {
@@ -7540,6 +7711,49 @@ const FALLBACK_BANKS = [
         });
       }
 
+      // Preserve deleted user snapshot in deleted_user_archives before purging live collections
+      try {
+        const [uSnap, lSnap, bOrders, sOrders, lOrders, pSeller, pUser] = await Promise.all([
+          firebaseAdminDb.collection("users").doc(uid).get(),
+          firebaseAdminDb.collection("logistics_companies").doc(uid).get(),
+          firebaseAdminDb.collection("orders").where("buyerId", "==", uid).get(),
+          firebaseAdminDb.collection("orders").where("sellerId", "==", uid).get(),
+          firebaseAdminDb.collection("orders").where("logisticsId", "==", uid).get(),
+          firebaseAdminDb.collection("products").where("sellerId", "==", uid).get(),
+          firebaseAdminDb.collection("products").where("userId", "==", uid).get(),
+        ]);
+        const userSnapshot = uSnap.exists ? { uid, ...uSnap.data() } : { uid, email: capturedEmail, displayName: capturedName, role: capturedRole };
+        const ordersMap = new Map<string, any>();
+        for (const d of [...bOrders.docs, ...sOrders.docs, ...lOrders.docs]) {
+          ordersMap.set(d.id, { id: d.id, ...d.data() });
+        }
+        const prodsMap = new Map<string, any>();
+        for (const d of [...pSeller.docs, ...pUser.docs]) {
+          prodsMap.set(d.id, { id: d.id, ...d.data() });
+        }
+        const ordersList = Array.from(ordersMap.values());
+        const totalSpent = ordersList.filter((o) => o.buyerId === uid).reduce((acc, o) => acc + (Number(o.totalPrice) || 0), 0);
+        const totalRevenue = ordersList.filter((o) => o.sellerId === uid).reduce((acc, o) => acc + (Number(o.sellerEarnings || o.totalPrice) || 0), 0);
+        const suffix = uid.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase().padEnd(6, "0");
+        await firebaseAdminDb.collection("deleted_user_archives").doc(uid).set({
+          id: uid,
+          uid,
+          userCode: `USR-${suffix}`,
+          displayName: (userSnapshot as any).displayName || capturedName || "Deleted Member",
+          email: (userSnapshot as any).email || capturedEmail || "",
+          role: (userSnapshot as any).role || (isLogisticsAccount ? "logistics" : capturedRole || "buyer"),
+          deletedAt: new Date().toISOString(),
+          profileSnapshot: userSnapshot,
+          logisticsSnapshot: lSnap.exists ? { id: lSnap.id, ...lSnap.data() } : null,
+          ordersSnapshot: ordersList.slice(0, 120),
+          productsSnapshot: Array.from(prodsMap.values()).slice(0, 120),
+          totalSpent,
+          totalRevenue,
+        }, { merge: true });
+      } catch (archiveErr) {
+        console.warn("[ACCOUNT PURGE] Server archive snapshot notice:", archiveErr);
+      }
+
       const collectionsToPurge = [
         { name: "products", field: "sellerId" },
         { name: "products", field: "userId" },
@@ -7553,7 +7767,6 @@ const FALLBACK_BANKS = [
         { name: "notifications", field: "userId" },
         { name: "logistics_deliveries", field: "senderId" },
         { name: "logistics_deliveries", field: "logisticsId" },
-        { name: "product_history", field: "userId" },
         { name: "disputes", field: "userId" },
         { name: "disputes", field: "buyerId" },
         { name: "disputes", field: "sellerId" },
@@ -9271,6 +9484,365 @@ const FALLBACK_BANKS = [
     }
   });
 
+
+  // ==================== EXECUTIVE ADMIN INBOX, MODERATION EMAIL & AI USER INTELLIGENCE ====================
+  app.get("/api/admin/inbox-logs", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    return res.status(200).json({
+      success: true,
+      messages: adminInboxLogs,
+    });
+  });
+
+  app.post("/api/admin/inbox-reply", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { messageId, inboxDocId, ticketId, toEmail, recipientName, toName, subject, replyBody, replyMessage } = req.body || {};
+    const targetEmail = String(toEmail || "").trim();
+    const targetName = String(toName || recipientName || "there").trim();
+    const cleanReply = String(replyMessage || replyBody || "").trim();
+    if (!targetEmail || !targetEmail.includes("@") || !cleanReply) {
+      return res.status(400).json({ error: "Valid recipient email and reply message are required." });
+    }
+
+    const origin = resolveRequestOrigin(req);
+    const replySubject = String(subject || "Response from Shopiversity Support").trim();
+    const htmlContent = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 20px; background-color: #ffffff;">
+        ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Official Customer Support Reply" })}
+        <div style="padding: 20px 0; color: #1e293b; font-size: 14px; line-height: 1.6;">
+          <p>Hi ${escapeHtml(targetName)},</p>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; margin: 14px 0;">
+            ${escapeHtml(cleanReply).replace(/\n/g, "<br/>")}
+          </div>
+          <p style="font-size: 12px; color: #64748b;">You can reply directly to this message or reach us at ${SUPPORT_DESK_EMAIL}.</p>
+        </div>
+      </div>
+    `;
+
+    const dispatchRes = await sendBrevoOrFallbackEmail({
+      to: [{ email: targetEmail, name: targetName }, { email: SOLE_EXECUTIVE_ADMIN_EMAIL, name: "Shopiversity Admin" }],
+      subject: replySubject,
+      htmlContent,
+      textContent: `Hi ${targetName},\n\n${cleanReply}\n\nShopiversity Support Desk (${SUPPORT_DESK_EMAIL})`,
+      replyTo: { email: SUPPORT_DESK_EMAIL, name: "Shopiversity Support" },
+      tags: ["admin-inbox-reply"],
+    });
+
+    const targetLogId = inboxDocId || messageId;
+    const idx = adminInboxLogs.findIndex((m) => (targetLogId && m.id === targetLogId) || (ticketId && m.ticketId === ticketId));
+    if (idx !== -1) {
+      adminInboxLogs[idx] = {
+        ...adminInboxLogs[idx],
+        status: "replied",
+        repliedAt: new Date().toISOString(),
+        replyMessage: cleanReply,
+      };
+      persistAdminInboxToDisk();
+    }
+    if (targetLogId && firebaseAdminDb && isAdminDbAuthorized) {
+      await firebaseAdminDb.collection("admin_inbox").doc(String(targetLogId)).set({
+        status: "replied",
+        repliedAt: new Date().toISOString(),
+        replyMessage: cleanReply,
+      }, { merge: true }).catch(() => {});
+    }
+
+    return res.status(200).json({
+      success: dispatchRes.success,
+      provider: dispatchRes.provider,
+      error: dispatchRes.error,
+    });
+  });
+
+  app.post("/api/admin/send-moderation-email", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { targetEmail, targetName, action, reason, durationLabel, userCode } = req.body || {};
+    const cleanEmail = String(targetEmail || "").trim();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      return res.status(400).json({ error: "Valid recipient email is required." });
+    }
+
+    const actionLabels: Record<string, { title: string; badge: string; color: string; summary: string }> = {
+      suspend: {
+        title: "Account Temporarily Suspended",
+        badge: "SUSPENDED",
+        color: "#d97706",
+        summary: `Your Shopiversity account has been temporarily suspended${durationLabel ? ` (${durationLabel})` : ""}.`,
+      },
+      unsuspend: {
+        title: "Account Suspension Lifted",
+        badge: "REACTIVATED",
+        color: "#059669",
+        summary: "Your temporary account suspension has been lifted. You now have full access back.",
+      },
+      ban: {
+        title: "Account Permanently Restricted",
+        badge: "PERMANENT BAN",
+        color: "#dc2626",
+        summary: "Your Shopiversity account has been permanently restricted due to a policy violation.",
+      },
+      unban: {
+        title: "Account Restriction Lifted",
+        badge: "UNBANNED",
+        color: "#059669",
+        summary: "Your Shopiversity account restriction has been fully lifted and restored to good standing.",
+      },
+      hibernate: {
+        title: "Account Placed in Hibernation",
+        badge: "HIBERNATED",
+        color: "#4f46e5",
+        summary: "Your Shopiversity account has been placed into temporary hibernation.",
+      },
+      unhibernate: {
+        title: "Account Awakened from Hibernation",
+        badge: "ACTIVE",
+        color: "#059669",
+        summary: "Your Shopiversity account has been woken from hibernation and is now active again.",
+      },
+      verify: {
+        title: "Account Verification Approved",
+        badge: "VERIFIED",
+        color: "#059669",
+        summary: "Congratulations! Your Shopiversity profile is now verified with an official verified badge.",
+      },
+      unverify: {
+        title: "Account Verification Revoked",
+        badge: "UNVERIFIED",
+        color: "#d97706",
+        summary: "Your Shopiversity verification badge has been revoked pending re-verification.",
+      },
+      delete: {
+        title: "Account Deleted by Administration",
+        badge: "ACCOUNT DELETED",
+        color: "#dc2626",
+        summary: "Your Shopiversity account has been deleted by platform moderation. Your record remains archived.",
+      },
+      restore: {
+        title: "Account Archive Restored",
+        badge: "RESTORED",
+        color: "#059669",
+        summary: "Your Shopiversity account has been restored from administration archive and is accessible again.",
+      },
+    };
+
+    const meta = actionLabels[String(action || "").toLowerCase()] || {
+      title: "Account Status Updated",
+      badge: "MODERATION NOTICE",
+      color: "#ea580c",
+      summary: "An administrator updated the moderation status on your Shopiversity account.",
+    };
+
+    const origin = resolveRequestOrigin(req);
+    const htmlContent = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 20px; background-color: #ffffff;">
+        ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Trust, Safety & Compliance" })}
+        <div style="margin: 20px 0; padding: 20px; border-radius: 16px; background: #f8fafc; border: 1px solid #e2e8f0;">
+          <span style="display: inline-block; background: ${meta.color}; color: #ffffff; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;">
+            ${meta.badge}
+          </span>
+          <h2 style="margin: 12px 0 8px 0; font-size: 20px; color: #0f172a;">${escapeHtml(meta.title)}</h2>
+          <p style="margin: 0 0 12px 0; font-size: 14px; color: #334155; line-height: 1.5;">
+            Hello ${escapeHtml(String(targetName || "Member"))}${userCode ? ` (${escapeHtml(String(userCode))})` : ""},<br/><br/>
+            ${escapeHtml(meta.summary)}
+          </p>
+          ${reason ? `<div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; font-size: 13px; color: #1e293b;"><strong>Reason / Notes:</strong> ${escapeHtml(String(reason))}</div>` : ""}
+          ${durationLabel ? `<p style="margin: 10px 0 0 0; font-size: 12px; color: #475569;"><strong>Duration:</strong> ${escapeHtml(String(durationLabel))}</p>` : ""}
+        </div>
+        <p style="font-size: 12px; color: #64748b; text-align: center; margin: 0;">
+          Questions? Contact <a href="mailto:${SUPPORT_DESK_EMAIL}" style="color: #ff6b00;">${SUPPORT_DESK_EMAIL}</a>
+        </p>
+      </div>
+    `;
+
+    const dispatchRes = await sendBrevoOrFallbackEmail({
+      to: [{ email: cleanEmail, name: targetName || "Shopiversity Member" }],
+      subject: `[Shopiversity] ${meta.title}`,
+      htmlContent,
+      textContent: `${meta.title}\n\n${meta.summary}\n${reason ? `Reason: ${reason}\n` : ""}${durationLabel ? `Duration: ${durationLabel}\n` : ""}\nSupport: ${SUPPORT_DESK_EMAIL}`,
+      replyTo: { email: SUPPORT_DESK_EMAIL, name: "Shopiversity Trust & Safety" },
+      tags: ["admin-moderation", String(action || "notice")],
+    });
+
+    return res.status(200).json({
+      success: dispatchRes.success,
+      provider: dispatchRes.provider,
+      error: dispatchRes.error,
+    });
+  });
+
+  app.post("/api/admin/ai-user-query", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { prompt, usersContext } = req.body || {};
+    const cleanPrompt = String(prompt || "").trim();
+    if (!cleanPrompt) {
+      return res.status(400).json({ error: "Query prompt is required." });
+    }
+
+    const contextList: any[] = Array.isArray(usersContext) ? usersContext.slice(0, 150) : [];
+
+    // Helper deterministic fallback if GEMINI_API_KEY is unavailable or quota fails
+    const runDeterministicSearch = (q: string) => {
+      const tokens = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+      const scored = contextList
+        .map((u) => {
+          const blob = JSON.stringify(u).toLowerCase();
+          let score = 0;
+          if (u.userCode && q.toLowerCase().includes(String(u.userCode).toLowerCase())) score += 20;
+          if (u.uid && q.toLowerCase().includes(String(u.uid).toLowerCase())) score += 20;
+          if (u.displayName && q.toLowerCase().includes(String(u.displayName).toLowerCase())) score += 15;
+          for (const tk of tokens) {
+            if (blob.includes(tk)) score += 3;
+          }
+          return { u, score };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 8)
+        .map(({ u }) => {
+          const topBought = u.highestBoughtProduct || "None";
+          const topSold = u.highestSoldProduct || "None";
+          const topDeliv = u.highestDeliveredProduct || "None";
+          return {
+            uid: String(u.uid || ""),
+            userCode: String(u.userCode || ""),
+            displayName: String(u.displayName || "Member"),
+            email: String(u.email || ""),
+            role: String(u.role || "buyer"),
+            isDeleted: Boolean(u.isDeleted),
+            reason: `Matched activity profile (${u.statusLabel || "active"}).`,
+            highlightLabel: q.toLowerCase().includes("deliver")
+              ? "Top Delivered"
+              : q.toLowerCase().includes("sold") || q.toLowerCase().includes("sell")
+                ? "Top Sold"
+                : "Top Bought / Paid",
+            highlightValue: q.toLowerCase().includes("deliver")
+              ? topDeliv
+              : q.toLowerCase().includes("sold") || q.toLowerCase().includes("sell")
+                ? topSold
+                : `${topBought} (₦${Number(u.totalSpent || 0).toLocaleString()} paid)`,
+            totalSpent: Number(u.totalSpent || 0),
+            totalRevenue: Number(u.totalRevenue || 0),
+          };
+        });
+
+      const answer =
+        scored.length > 0
+          ? `Found ${scored.length} matching account${scored.length === 1 ? "" : "s"} based on your query. Top result: ${scored[0].userCode} · ${scored[0].displayName} (${scored[0].highlightLabel}: ${scored[0].highlightValue}). Select any card below to inspect full profile & product interactions.`
+          : "No user records matched that specific ID, name, or product activity keyword. Try searching by USR-code, email, or product name.";
+
+      return {
+        answer,
+        matchedUsers: scored,
+        followUpSuggestions: [
+          "Show deleted accounts with past orders",
+          "Which users added items to cart without buying?",
+          "Top spenders across the marketplace",
+        ],
+      };
+    };
+
+    const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
+    if (!geminiApiKey) {
+      return res.status(200).json({ success: true, ...runDeterministicSearch(cleanPrompt), provider: "local-index" });
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: `You are the Shopiversity Executive Admin User Intelligence Engine.
+Analyze the dataset of platform users (including active and deleted user archives) and answer the admin's query concisely, accurately, and strictly using ONLY facts present in the dataset below.
+
+Admin Query:
+"${cleanPrompt}"
+
+Platform Users Context JSON:
+${JSON.stringify(contextList).slice(0, 65000)}
+
+Instructions:
+1. If the admin asks by User ID (uid or USR-code), name, or email, return that exact user and summarize what they bought, sold, delivered, carted (including unpurchased items), viewed, or deleted.
+2. If the admin asks for someone's highest bought, sold, or delivered product, state the exact product name and naira amount / count in "answer" and "highlightLabel"/"highlightValue", and include the user in "matchedUsers".
+3. If the admin describes a product or activity they remember (e.g. "who sells laptops" or "who delivered sneakers" or "who added watches to cart"), return every matching user in "matchedUsers".
+4. Always provide exact uid & userCode from context so the UI can open their full dossier modal.`,
+              },
+            ],
+          },
+        ],
+        config: {
+          temperature: 0.2,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              answer: { type: Type.STRING },
+              matchedUsers: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    uid: { type: Type.STRING },
+                    userCode: { type: Type.STRING },
+                    displayName: { type: Type.STRING },
+                    email: { type: Type.STRING },
+                    role: { type: Type.STRING },
+                    isDeleted: { type: Type.BOOLEAN },
+                    reason: { type: Type.STRING },
+                    highlightLabel: { type: Type.STRING },
+                    highlightValue: { type: Type.STRING },
+                    totalSpent: { type: Type.NUMBER },
+                    totalRevenue: { type: Type.NUMBER },
+                  },
+                  required: ["uid", "userCode", "displayName", "reason"],
+                },
+              },
+              followUpSuggestions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ["answer", "matchedUsers"],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || "{}");
+      return res.status(200).json({
+        success: true,
+        answer: parsed.answer || "Analysis complete.",
+        matchedUsers: Array.isArray(parsed.matchedUsers) ? parsed.matchedUsers : [],
+        followUpSuggestions: Array.isArray(parsed.followUpSuggestions) ? parsed.followUpSuggestions : [],
+        provider: "gemini-4-hydrogen",
+      });
+    } catch (aiErr: any) {
+      console.warn("[ADMIN AI QUERY] Falling back to deterministic index:", aiErr?.message || aiErr);
+      return res.status(200).json({
+        success: true,
+        ...runDeterministicSearch(cleanPrompt),
+        provider: "local-index",
+      });
+    }
+  });
 
   // Ensure any unhandled Express/middleware error returns clean JSON instead of crashing
   app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

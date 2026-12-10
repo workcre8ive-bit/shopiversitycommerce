@@ -639,6 +639,36 @@ service cloud.firestore {
       allow delete: if isAdmin() || (isAuthenticated() && resource.data.sellerId == request.auth.uid);
     }
 
+    match /user_interactions/{interactionId} {
+      allow get, list: if isAdminEmail() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                      request.resource.data.userId == request.auth.uid &&
+                      request.resource.data.productId is string &&
+                      request.resource.data.productName is string &&
+                      request.resource.data.action in ['view', 'cart_add', 'cart_remove', 'wishlist_add', 'order_placed', 'product_deleted', 'delivery'] &&
+                      isValidDateString(request.resource.data.timestamp);
+      allow update, delete: if isAdmin();
+    }
+
+    match /deleted_user_archives/{archiveUid} {
+      allow get, list: if isAdminEmail() || isAdmin();
+      allow create, update: if isAdmin() || isOwner(archiveUid);
+      allow delete: if isAdmin();
+    }
+
+    match /admin_inbox/{messageId} {
+      allow get, list, update, delete: if isAdminEmail() || isAdmin();
+      allow create: if (
+        (isAuthenticated() && request.resource.data.userId == request.auth.uid) ||
+        (!isAuthenticated() && request.resource.data.userId == 'guest')
+      ) &&
+      request.resource.data.source in ['support', 'feedback', 'email_dispatch', 'system'] &&
+      request.resource.data.subject is string && request.resource.data.subject.size() <= 300 &&
+      request.resource.data.message is string && request.resource.data.message.size() <= 10000 &&
+      request.resource.data.status in ['unread', 'open', 'replied', 'resolved'] &&
+      isValidDateString(request.resource.data.createdAt);
+    }
+
     match /test/{testId} {
       allow read: if true;
     }

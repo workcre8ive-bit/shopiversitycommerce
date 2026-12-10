@@ -22,6 +22,8 @@ import {
   pruneExpiredCartItems,
   resolveAvailableStockForCartItem,
 } from "../lib/cartStock";
+import { getUserTagCode } from "../utils/userTags";
+import { trackUserInteraction } from "../utils/interactionTracker";
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -239,10 +241,12 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           sellerHandoverPin,
           sellerHandoverOtp: sellerHandoverPin,
           buyerId: auth.currentUser!.uid,
+          buyerCode: getUserTagCode({ uid: auth.currentUser!.uid, uniqueCode: currentUser?.uniqueCode }),
           buyerName: currentUser?.displayName || "Anonymous",
           buyerEmail: currentUser?.email || auth.currentUser?.email || "",
           buyerPhone: resolvedBuyerPhone,
           sellerId: item.sellerId,
+          sellerCode: getUserTagCode({ uid: item.sellerId, uniqueCode: sellerData?.uniqueCode }),
           sellerName: dbSellerName,
           sellerEmail: dbSellerEmail,
           sellerPhone: dbSellerPhone,
@@ -315,6 +319,23 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         try {
           const orderRef = await addDoc(collection(db, "orders"), orderData);
           orderId = orderRef.id;
+          void trackUserInteraction({
+            userId: auth.currentUser!.uid,
+            userCode: orderData.buyerCode,
+            userName: orderData.buyerName,
+            userEmail: orderData.buyerEmail,
+            action: "order_placed",
+            productId: item.productId,
+            productName: item.name,
+            productImageUrl: item.imageUrl || "",
+            sellerId: item.sellerId,
+            sellerName: dbSellerName,
+            orderId,
+            amount: itemTotal,
+            quantity: item.quantity,
+            isOneDollar: Boolean(item.isOneDollar),
+            metadata: { paymentMethod: orderData.paymentMethod, deliveryType }
+          });
         } catch (error) {
           handleFirestoreError(error, OperationType.CREATE, "orders");
         }
@@ -382,16 +403,19 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                 productImageUrl: item.imageUrl || "",
                 quantity: item.quantity,
                 buyerId: auth.currentUser!.uid,
+                buyerCode: orderData.buyerCode,
                 buyerName: currentUser?.displayName || "Anonymous",
                 buyerPhone: resolvedBuyerPhone,
                 buyerAddress: resolvedDeliveryAddress || "Campus Deliveries",
                 sellerId: item.sellerId,
+                sellerCode: orderData.sellerCode,
                 sellerName: dbSellerName,
                 sellerAddress: fullPickupAddr,
                 pickupAddress: fullPickupAddr,
                 campus: prodData.pickupSchool || currentUser?.campus || "General",
                 status: "pending",
                 logisticsId: prodData.logisticsCompanyId,
+                logisticsCode: getUserTagCode(prodData.logisticsCompanyId),
                 logisticsName: compName,
                 ...(compEmail ? { logisticsEmail: compEmail } : {}),
                 deliveryPrice: resolvedDeliveryPrice,

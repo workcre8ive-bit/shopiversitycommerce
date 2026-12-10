@@ -160,11 +160,12 @@ export default function AdminAiAssistantPanel({
           status: o.status
         });
       }
-      const courierUid = o.logisticsCompanyId || o.courierId || o.driverId;
+      const courierUid = o.logisticsId || o.logisticsCompanyId || o.courierId || o.driverId;
       if (courierUid && combinedMap.has(courierUid)) {
         const entry = combinedMap.get(courierUid);
         entry.delivered.push({
           orderId: o.uniqueOrderId || o.id,
+          productId: o.productId,
           name: o.productName,
           qty,
           fee: Number(o.deliveryPrice || o.deliveryFee || 0),
@@ -184,7 +185,7 @@ export default function AdminAiAssistantPanel({
             category: p.category,
             price: p.price,
             qty: 0,
-            status: "listed"
+            status: p.isDeleted ? "deleted" : "listed"
           });
         }
       }
@@ -224,7 +225,34 @@ export default function AdminAiAssistantPanel({
       }
     });
 
-    return Array.from(combinedMap.values()).slice(0, 220);
+    const pickTopProductName = (items: any[], valueKey: "amount" | "fee" | "qty") => {
+      if (!Array.isArray(items) || items.length === 0) return "";
+      const tally = new Map<string, number>();
+      items.forEach((item) => {
+        const label = String(item.name || item.productName || "").trim();
+        if (!label) return;
+        const val = Number(item[valueKey] ?? item.amountPaid ?? item.totalPrice ?? item.qty ?? 1);
+        tally.set(label, (tally.get(label) || 0) + (Number.isFinite(val) ? val : 1));
+      });
+      const sorted = Array.from(tally.entries()).sort((a, b) => b[1] - a[1]);
+      return sorted[0]?.[0] || "";
+    };
+
+    return Array.from(combinedMap.values())
+      .map((entry) => ({
+        ...entry,
+        statusLabel: entry.status,
+        highestBoughtProduct: pickTopProductName(entry.ordered, "amount"),
+        highestSoldProduct: pickTopProductName(entry.sold, "amount"),
+        highestDeliveredProduct: pickTopProductName(entry.delivered, "fee"),
+        ordered: entry.ordered.slice(0, 20),
+        sold: entry.sold.slice(0, 20),
+        delivered: entry.delivered.slice(0, 20),
+        carted: entry.carted.slice(0, 20),
+        viewed: entry.viewed.slice(0, 15),
+        deletedProducts: entry.deletedProducts.slice(0, 15)
+      }))
+      .slice(0, 220);
   }, [users, deletedArchives, orders, products, userInteractions]);
 
   const submitQuery = async (promptToSend?: string) => {

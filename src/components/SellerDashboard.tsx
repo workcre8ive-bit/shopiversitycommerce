@@ -30,6 +30,9 @@ import {
   cancelUnacceptedPendingOrdersBeforeDelete
 } from "../utils/deletionGuards";
 import { releaseExpiredOrdersInventoryBatch } from "../lib/orderInventoryLifecycle";
+import { getUserTagCode } from "../utils/userTags";
+import { trackUserInteraction } from "../utils/interactionTracker";
+import { ensurePrimaryAdminUnbanned } from "../utils/adminUnban";
 import { 
   LayoutDashboard, 
   LayoutGrid,
@@ -357,6 +360,12 @@ export default function SellerDashboard({
   const offlineSubmitting = false;
 
 
+
+  React.useEffect(() => {
+    if (currentUser?.email) {
+      void ensurePrimaryAdminUnbanned(currentUser);
+    }
+  }, [currentUser?.uid, currentUser?.email, currentUser?.isSuspended, currentUser?.banType]);
 
   React.useEffect(() => {
     if (initialSubTab) {
@@ -937,8 +946,25 @@ export default function SellerDashboard({
       const deletePlanPromises = plansSnap.docs.map(d => deleteDoc(d.ref));
       await Promise.all(deletePlanPromises);
 
-      // 3. Delete the product itself
+      // 3. Log product_deleted interaction then delete the product itself
       const deletedId = productToDelete;
+      let deletedProdPayload: any = existingProd || null;
+      if (!deletedProdPayload) {
+        const snapP = await getDoc(doc(db, "products", deletedId)).catch(() => null);
+        if (snapP && snapP.exists()) deletedProdPayload = snapP.data();
+      }
+      void trackUserInteraction({
+        action: "product_deleted",
+        productId: deletedId,
+        productName: prodName || deletedProdPayload?.name || "Product Listing",
+        productPrice: Number(deletedProdPayload?.price || 0),
+        productImageUrl: deletedProdPayload?.imageUrl || deletedProdPayload?.imageUrls?.[0],
+        category: deletedProdPayload?.category,
+        sellerId: sellerUid,
+        sellerName: currentUser?.displayName || auth.currentUser?.displayName || "Seller",
+        user: currentUser,
+        notes: "Permanently deleted by seller"
+      });
       await deleteDoc(doc(db, "products", deletedId));
 
       // 4. Send automated seller product deletion email confirmation
@@ -1102,9 +1128,16 @@ export default function SellerDashboard({
 
   return (
     <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 sm:space-y-8 pb-24 overflow-x-hidden">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
-          <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">Seller Dashboard</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">Seller Dashboard</h2>
+            {currentUser && (
+              <span className="px-2.5 py-1 rounded-md bg-slate-900 dark:bg-zinc-800 text-white dark:text-zinc-100 font-mono text-[11px] font-bold border border-slate-700">
+                {getUserTagCode(currentUser)} · {currentUser.businessName || currentUser.displayName || currentUser.username || "Vendor"}
+              </span>
+            )}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 font-medium tracking-tight">Manage your shop, products, and earnings</p>
         </div>
       </div>

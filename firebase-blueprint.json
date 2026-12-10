@@ -482,6 +482,65 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderId", "buyerId", "sellerId", "status", "logisticsId"]
+    },
+    "UserInteraction": {
+      "title": "UserInteraction",
+      "description": "Audit trail of product views, cart additions/removals, wishlist saves, orders, deletions, and deliveries per user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userCode": { "type": "string" },
+        "userName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "productPrice": { "type": "number" },
+        "productImageUrl": { "type": "string" },
+        "category": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "action": { "type": "string", "enum": ["view", "cart_add", "cart_remove", "wishlist_add", "order_placed", "product_deleted", "delivery"] },
+        "quantity": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "orderId": { "type": "string" },
+        "notes": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "productName", "action", "timestamp"]
+    },
+    "DeletedUserArchive": {
+      "title": "DeletedUserArchive",
+      "description": "Preserved user dossier snapshot retained for executive admin review after account deletion",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "userCode": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "totalPaid": { "type": "number" },
+        "totalSellerRevenue": { "type": "number" }
+      },
+      "required": ["uid", "userCode", "displayName", "deletedAt"]
+    },
+    "AdminInboxMessage": {
+      "title": "AdminInboxMessage",
+      "description": "Unified mail desk inbox mirroring support, feedback, and mailinfo@shopiversity.shop dispatches",
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "enum": ["support", "feedback", "email_dispatch", "system"] },
+        "ticketId": { "type": "string" },
+        "fromEmail": { "type": "string" },
+        "fromName": { "type": "string" },
+        "userId": { "type": "string" },
+        "userCode": { "type": "string" },
+        "toEmail": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["unread", "open", "replied", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["source", "fromEmail", "subject", "message", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -552,6 +611,18 @@
     "/logistics_deliveries/{deliveryId}": {
       "schema": "LogisticsDelivery",
       "description": "Logistics dispatch tracking records"
+    },
+    "/user_interactions/{interactionId}": {
+      "schema": "UserInteraction",
+      "description": "User product interaction tracking log"
+    },
+    "/deleted_user_archives/{uid}": {
+      "schema": "DeletedUserArchive",
+      "description": "Retained user dossier archives after account deletion"
+    },
+    "/admin_inbox/{messageId}": {
+      "schema": "AdminInboxMessage",
+      "description": "Executive admin mail desk inbox"
     }
   }
 }

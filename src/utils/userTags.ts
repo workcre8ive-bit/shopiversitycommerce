@@ -40,14 +40,31 @@ export function formatUserTag(
 }
 
 export function formatEntityTag(
-  idOrCode?: string | null,
+  idOrEntity?:
+    | string
+    | {
+        uid?: string | null;
+        id?: string | null;
+        uniqueCode?: string | null;
+        userCode?: string | null;
+        name?: string | null;
+        displayName?: string | null;
+      }
+    | null,
   name?: string | null,
   explicitCode?: string | null,
   fallbackName: string = "User"
 ): string {
+  if (idOrEntity && typeof idOrEntity === "object") {
+    const code = getUserTagCode(idOrEntity);
+    const cleanName =
+      (idOrEntity.name || idOrEntity.displayName || name || "").trim() || fallbackName;
+    return `${code} · ${cleanName}`;
+  }
+
   const code = explicitCode?.trim()
     ? explicitCode.trim().toUpperCase()
-    : getUserTagCode(idOrCode);
+    : getUserTagCode(idOrEntity);
   const cleanName = (name || "").trim() || fallbackName;
   return `${code} · ${cleanName}`;
 }

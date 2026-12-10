@@ -60,9 +60,12 @@ import ProductHistory from "./components/ProductHistory";
 import NotificationsPage from "./components/NotificationsPage";
 import BuyerDashboard from "./components/BuyerDashboard";
 import AdminDashboard from "./components/AdminDashboard";
+import AdminLoginPage from "./components/AdminLoginPage";
 import SecretAdminGatewayModal from "./components/SecretAdminGatewayModal";
 import ChatView from "./components/Chat/ChatView";
 import TermsAndConditions from "./components/TermsAndConditions";
+import { trackUserInteraction } from "./utils/interactionTracker";
+import { ensurePrimaryAdminUnbanned } from "./utils/adminUnban";
 import PrivacyPolicy from "./components/PrivacyPolicy";
 import CookiesPolicy from "./components/CookiesPolicy";
 import RefundPolicy from "./components/RefundPolicy";
@@ -1193,11 +1196,10 @@ export default function App() {
               setPendingProfileSync(user.uid, false);
             }
             
-            // ADMIN CHECK: Only grant admin privileges to the sole executive admin email
+            // ADMIN CHECK & AUTOMATIC SELLER UNBAN FOR PRIMARY ADMIN EMAIL
             const cleanProfileEmail = (profile.email || user.email || "").trim().toLowerCase();
-            if (isAdminEmailAddress(cleanProfileEmail) && profile.isSuspended) {
-              profile = { ...profile, isSuspended: false, suspendedUntil: undefined } as UserProfile;
-              updateDoc(doc(db, "users", profile.uid), { isSuspended: false, suspendedUntil: null }).catch(() => {});
+            if (isAdminEmailAddress(cleanProfileEmail)) {
+              profile = (await ensurePrimaryAdminUnbanned(profile)) || profile;
             }
             if (
               cleanProfileEmail &&
@@ -2082,6 +2084,18 @@ export default function App() {
       setActiveTab("cart");
     }
     triggerDynamicIsland(`Added ${formatUsd(itemUsd)} deal to Cart! 🛒`);
+    void trackUserInteraction({
+      action: "cart_add",
+      productId: listing.productId,
+      productName: listing.productName,
+      productPrice: itemNgn,
+      productImageUrl: listing.imageUrl,
+      category: listing.category || "One Dollar ($1)",
+      sellerId: listing.sellerId,
+      sellerName: listing.sellerName,
+      quantity: 1,
+      user: currentUser
+    });
   };
 
   const handleAddToCart = async (product: Product, menuItem?: any, ticketTier?: any, formResponses?: Record<string, string>) => {
@@ -2174,8 +2188,20 @@ export default function App() {
     setActiveTab("cart");
     triggerDynamicIsland("Added to Cart! 🛒");
 
-    // Analytics: Log add to cart
+    // Analytics & Interaction Tracking: Log add to cart (even if never purchased)
     if (currentUser && currentUser.uid !== product.sellerId) {
+      void trackUserInteraction({
+        action: "cart_add",
+        productId: product.id,
+        productName: menuItem ? `${product.name} - ${menuItem.name}` : (ticketTier ? `${product.name} (${ticketTier.name})` : product.name),
+        productPrice: Number(menuItem ? menuItem.price : (ticketTier ? ticketTier.price : product.price)) || 0,
+        productImageUrl: menuItem?.imageUrl || ticketTier?.imageUrl || product.imageUrl,
+        category: product.category,
+        sellerId: product.sellerId,
+        sellerName: product.sellerName,
+        quantity: itemQuantity,
+        user: currentUser
+      });
       try {
         await addDoc(collection(db, "analytics"), {
           productId: product.id,
@@ -2461,7 +2487,6 @@ export default function App() {
   const isTabRestricted = restrictedTabs.includes(activeTab);
   
   const cleanCurrentEmail = (currentUser?.email || auth.currentUser?.email || "").trim().toLowerCase();
-  // Strictly allow ONLY fashinaayomide2005@gmail.com to access Admin Dashboard
   const isUserAdmin = isAdminEmailAddress(cleanCurrentEmail);
 
   const handleOpenAdminLogin = () => {
@@ -2473,26 +2498,37 @@ export default function App() {
       scrollToTop();
       return;
     }
-    if (cleanCurrentEmail && !isUserAdmin) {
-      setIsSecretAdminModalOpen(true);
-      return;
-    }
     requestedAdminTabRef.current = true;
     setIsAdminLoginFlow(true);
     setViewingProduct(null);
     setViewingSellerId(null);
-    setAuthMode("login");
-    setActiveTab("auth");
+    setActiveTab("admin");
     scrollToTop();
   };
 
-  // Block any signed-in non-admin account from staying on the admin tab
-  if (activeTab === "admin" && cleanCurrentEmail && !isUserAdmin) {
-    if (!isSecretAdminModalOpen) {
-      setIsSecretAdminModalOpen(true);
-    }
-    setActiveTab("market");
-    return null;
+  // Dedicated Google-Only Admin Login Page when accessing admin portal without an authorized admin session
+  if ((activeTab === "admin" || isAdminLoginFlow) && !isUserAdmin) {
+    return (
+      <AdminLoginPage
+        currentEmail={cleanCurrentEmail}
+        onAuthenticated={(verifiedAdminProfile) => {
+          if (verifiedAdminProfile) {
+            setCurrentUser(verifiedAdminProfile);
+          }
+          requestedAdminTabRef.current = false;
+          setIsAdminLoginFlow(false);
+          setIsAdminSessionUnlocked(true);
+          setActiveTab("admin");
+          scrollToTop();
+        }}
+        onBackToStore={() => {
+          requestedAdminTabRef.current = false;
+          setIsAdminLoginFlow(false);
+          setActiveTab("market");
+          scrollToTop();
+        }}
+      />
+    );
   }
 
   const appLayout = (
@@ -2784,20 +2820,13 @@ export default function App() {
                 exit={{ opacity: 0, y: -10 }}
                 className="min-h-full flex flex-col justify-center"
               >
-                {(activeTab === "admin" || isAdminLoginFlow) && (!currentUser || !auth.currentUser) && (
-                  <div className="max-w-md mx-auto w-full mb-4 px-4 py-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 text-center">
-                    <p className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
-                      Admin Dashboard Login · Sign in strictly with <span className="font-mono">{PRIMARY_ADMIN_EMAIL}</span> to open Admin Operations.
-                    </p>
-                  </div>
-                )}
                 <AuthPage 
                   currentUser={currentUser}
                   pendingVerificationEmail={pendingVerificationEmail}
                   initialNeedsProfile={needsProfile} 
                   initialMode={authMode} 
                   initialRole={authRole}
-                  isAdminLoginMode={isAdminLoginFlow || activeTab === "admin"}
+                  isAdminLoginMode={false}
                   onCancelAdminLogin={() => {
                     requestedAdminTabRef.current = false;
                     setIsAdminLoginFlow(false);
@@ -3858,11 +3887,26 @@ export default function App() {
                       };
                     }).filter(item => item.quantity > 0));
                   }}
-                  onRemove={(productId, menuItemId, ticketTierId, isOneDollar) => 
+                  onRemove={(productId, menuItemId, ticketTierId, isOneDollar) => {
+                    const targetRemoved = cart.find(item =>
+                      item.productId === productId && item.menuItemId === menuItemId && item.ticketTierId === ticketTierId && Boolean(item.isOneDollar) === Boolean(isOneDollar)
+                    );
+                    if (targetRemoved && currentUser) {
+                      void trackUserInteraction({
+                        action: "cart_remove",
+                        productId: targetRemoved.productId,
+                        productName: targetRemoved.name,
+                        productPrice: targetRemoved.price,
+                        productImageUrl: targetRemoved.imageUrl,
+                        sellerId: targetRemoved.sellerId,
+                        quantity: targetRemoved.quantity,
+                        user: currentUser
+                      });
+                    }
                     setCart(prev => prev.filter(item => 
                       !(item.productId === productId && item.menuItemId === menuItemId && item.ticketTierId === ticketTierId && Boolean(item.isOneDollar) === Boolean(isOneDollar))
-                    ))
-                  }
+                    ));
+                  }}
                   onClear={() => setCart([])}
                   currentUser={currentUser}
                   setActiveTab={setActiveTab}
@@ -4288,13 +4332,11 @@ export default function App() {
         isOpen={isSecretAdminModalOpen}
         onClose={() => setIsSecretAdminModalOpen(false)}
         initialPasskey={secretAdminPasskey}
-        initialEmail={PRIMARY_ADMIN_EMAIL}
         currentSignedInEmail={cleanCurrentEmail}
         onOpenAuthLogin={() => {
           requestedAdminTabRef.current = true;
           setIsAdminLoginFlow(true);
-          setAuthMode("login");
-          setActiveTab("auth");
+          setActiveTab("admin");
           scrollToTop();
         }}
         onSwitchAccount={async () => {
@@ -4303,8 +4345,7 @@ export default function App() {
           setCurrentUser(null);
           requestedAdminTabRef.current = true;
           setIsAdminLoginFlow(true);
-          setAuthMode("login");
-          setActiveTab("auth");
+          setActiveTab("admin");
           scrollToTop();
         }}
         onAdminAuthenticated={() => {
@@ -4317,8 +4358,7 @@ export default function App() {
             requestedAdminTabRef.current = true;
             setIsAdminLoginFlow(true);
             setIsAdminSessionUnlocked(true);
-            setAuthMode("login");
-            setActiveTab("auth");
+            setActiveTab("admin");
           }
           scrollToTop();
         }}

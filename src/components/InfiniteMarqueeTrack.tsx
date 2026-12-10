@@ -38,9 +38,11 @@ export default function InfiniteMarqueeTrack<T>({
   const loopDistanceRef = React.useRef<number>(0);
 
   const hoverPausedRef = React.useRef<boolean>(false);
-  const touchPausedRef = React.useRef<boolean>(false);
+  const scrollPausedRef = React.useRef<boolean>(false);
   const focusPausedRef = React.useRef<boolean>(false);
+  const lastTouchTimeRef = React.useRef<number>(0);
   const resumeTimerRef = React.useRef<number | null>(null);
+  const scrollEventTimerRef = React.useRef<number | null>(null);
 
   const clearResumeTimer = React.useCallback(() => {
     if (resumeTimerRef.current !== null) {
@@ -49,12 +51,35 @@ export default function InfiniteMarqueeTrack<T>({
     }
   }, []);
 
-  const pauseTemporarily = React.useCallback(
-    (delayMs = 1100) => {
-      touchPausedRef.current = true;
+  const clearScrollEventTimer = React.useCallback(() => {
+    if (scrollEventTimerRef.current !== null) {
+      window.clearTimeout(scrollEventTimerRef.current);
+      scrollEventTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleResumeAfterScroll = React.useCallback(
+    (delayMs = 850) => {
+      scrollPausedRef.current = true;
+      // If user intentionally scrolled (wheel, trackpad, touch, or scrollbar),
+      // do not let a resting pointer keep the marquee frozen once scrolling settles.
+      hoverPausedRef.current = false;
       clearResumeTimer();
       resumeTimerRef.current = window.setTimeout(() => {
-        touchPausedRef.current = false;
+        const container = containerRef.current;
+        const loopDistance = loopDistanceRef.current;
+        if (container && loopDistance > 0) {
+          let current = container.scrollLeft;
+          if (current >= loopDistance) {
+            current = current % loopDistance;
+            container.scrollLeft = current;
+          }
+          posRef.current = current;
+          lastWrittenScrollRef.current = current;
+        }
+        scrollPausedRef.current = false;
+        hoverPausedRef.current = false;
+        focusPausedRef.current = false;
         resumeTimerRef.current = null;
       }, delayMs);
     },
@@ -64,8 +89,9 @@ export default function InfiniteMarqueeTrack<T>({
   React.useEffect(() => {
     return () => {
       clearResumeTimer();
+      clearScrollEventTimer();
     };
-  }, [clearResumeTimer]);
+  }, [clearResumeTimer, clearScrollEventTimer]);
 
   const measureAndAdjustCopies = React.useCallback(() => {
     const container = containerRef.current;
@@ -132,13 +158,13 @@ export default function InfiniteMarqueeTrack<T>({
       const loopDistance = loopDistanceRef.current;
       const isPaused =
         hoverPausedRef.current ||
-        touchPausedRef.current ||
+        scrollPausedRef.current ||
         focusPausedRef.current;
 
       if (container && loopDistance > 0 && !isPaused) {
         const currentScroll = container.scrollLeft;
         if (Math.abs(currentScroll - lastWrittenScrollRef.current) > 2) {
-          posRef.current = currentScroll;
+          posRef.current = currentScroll % loopDistance;
         }
 
         posRef.current += speedPxPerSec * dt;
@@ -172,45 +198,66 @@ export default function InfiniteMarqueeTrack<T>({
     <div
       ref={containerRef}
       aria-label={ariaLabel}
-      onMouseEnter={() => {
-        hoverPausedRef.current = true;
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse" && Date.now() - lastTouchTimeRef.current > 1200) {
+          hoverPausedRef.current = true;
+        }
       }}
-      onMouseLeave={() => {
-        hoverPausedRef.current = false;
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") {
+          hoverPausedRef.current = false;
+        }
       }}
       onTouchStart={() => {
-        touchPausedRef.current = true;
+        lastTouchTimeRef.current = Date.now();
+        hoverPausedRef.current = false;
+        scrollPausedRef.current = true;
+        clearResumeTimer();
+      }}
+      onTouchMove={() => {
+        lastTouchTimeRef.current = Date.now();
+        scrollPausedRef.current = true;
         clearResumeTimer();
       }}
       onTouchEnd={() => {
-        pauseTemporarily(1100);
+        lastTouchTimeRef.current = Date.now();
+        scheduleResumeAfterScroll(750);
       }}
       onTouchCancel={() => {
-        pauseTemporarily(800);
+        lastTouchTimeRef.current = Date.now();
+        scheduleResumeAfterScroll(500);
       }}
-      onWheel={(e) => {
-        if (Math.abs(e.deltaX) > 0 || e.shiftKey) {
-          pauseTemporarily(1100);
-        }
+      onWheel={() => {
+        scheduleResumeAfterScroll(850);
       }}
       onScroll={() => {
         const container = containerRef.current;
         const loopDistance = loopDistanceRef.current;
         if (!container || loopDistance <= 0) return;
+
+        const diffFromProgrammatic = Math.abs(container.scrollLeft - lastWrittenScrollRef.current);
         const isPaused =
           hoverPausedRef.current ||
-          touchPausedRef.current ||
+          scrollPausedRef.current ||
           focusPausedRef.current;
-        if (isPaused) {
-          if (container.scrollLeft >= loopDistance - 1) {
-            const wrapped = container.scrollLeft % loopDistance;
-            container.scrollLeft = wrapped;
-            posRef.current = wrapped;
-            lastWrittenScrollRef.current = wrapped;
-          } else {
-            posRef.current = container.scrollLeft;
-            lastWrittenScrollRef.current = container.scrollLeft;
-          }
+
+        // Wrap smoothly if scrolled past half boundary
+        if (container.scrollLeft >= loopDistance - 1) {
+          const wrapped = container.scrollLeft % loopDistance;
+          container.scrollLeft = wrapped;
+          posRef.current = wrapped;
+          lastWrittenScrollRef.current = wrapped;
+        } else {
+          posRef.current = container.scrollLeft;
+        }
+
+        // Detect manual scroll (scrollbar drag, trackpad momentum, mouse wheel, touch inertia)
+        if (isPaused || diffFromProgrammatic > 4) {
+          lastWrittenScrollRef.current = container.scrollLeft;
+          clearScrollEventTimer();
+          scrollEventTimerRef.current = window.setTimeout(() => {
+            scheduleResumeAfterScroll(650);
+          }, 80);
         }
       }}
       onFocusCapture={(e) => {

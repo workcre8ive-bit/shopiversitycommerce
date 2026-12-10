@@ -17,6 +17,7 @@ import {
   ArrowRight
 } from "lucide-react";
 import { cn, sanitizeContactPhone, formatSellerDeliverySchedule } from "../../lib/utils";
+import { formatEntityTag } from "../../utils/userTags";
 import type { DeliveryJob, LogisticsCompany } from "./types";
 import { isLogisticsCompanyProfileComplete, getLogisticsCompanyProfileChecklist } from "../../utils/logisticsDeduplication";
 
@@ -86,7 +87,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
               </span>
             )}
           </h3>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+          <p className="text-xs text-slate-700 dark:text-zinc-200 mt-0.5">
             Dispatch orders awaiting courier acceptance on campus
           </p>
         </div>
@@ -180,19 +181,19 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
           {/* Search bar */}
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-600 dark:text-zinc-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               placeholder="Search by order ref (#123), item, merchant, buyer, or campus..."
               value={availableSearchQuery}
               onChange={(e) => setAvailableSearchQuery(e.target.value)}
-              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
+              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-600 dark:text-zinc-300"
             />
             {availableSearchQuery && (
               <button
                 type="button"
                 onClick={() => setAvailableSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -201,8 +202,8 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
 
           {/* Sort selector */}
           <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
+            <ArrowUpDown className="w-3.5 h-3.5 text-slate-600 dark:text-zinc-300 shrink-0" />
+            <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={availableSortBy}
               onChange={(e) => setAvailableSortBy(e.target.value as any)}
@@ -218,7 +219,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
 
         {/* Segmented Filter Tabs */}
         <div className="flex items-center gap-2 overflow-x-auto pt-2.5 scrollbar-none border-t border-slate-100 dark:border-zinc-800">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0 mr-1">Filter:</span>
+          <span className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider shrink-0 mr-1">Filter:</span>
           <button
             type="button"
             onClick={() => setAvailableTypeFilter("all")}
@@ -283,7 +284,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
               ? "No orders match your filter criteria" 
               : "No unassigned orders right now"}
           </h4>
-          <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-sm mx-auto">
+          <p className="text-xs text-slate-700 dark:text-zinc-200 max-w-sm mx-auto">
             {availableSearchQuery.trim() || availableTypeFilter !== "all"
               ? "Try resetting your search query or switching to 'All Orders'."
               : scopeCampusFilter === "covered"
@@ -327,7 +328,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                   <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-zinc-800">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-zinc-400 tabular-nums">
+                        <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-zinc-200 tabular-nums">
                           #{job.orderId.slice(-6).toUpperCase()}
                         </span>
                         {isDirectOffer ? (
@@ -339,7 +340,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                             Campus Pool
                           </span>
                         )}
-                        <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1 tabular-nums">
+                        <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-300 flex items-center gap-1 tabular-nums">
                           <Clock className="w-3 h-3" />
                           {formatJobTime(job.createdAt)}
                         </span>
@@ -347,9 +348,9 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       <h4 className="font-black text-slate-900 dark:text-zinc-100 text-sm sm:text-base break-words whitespace-normal">
                         {job.productName} <span className="text-slate-500 font-bold text-xs tabular-nums">×{job.quantity || 1}</span>
                       </h4>
-                      <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-500 dark:text-zinc-400">
+                      <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-700 dark:text-zinc-200">
                         <span className="inline-flex items-center gap-1 font-medium">
-                          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                          <MapPin className="w-3 h-3 text-slate-600 dark:text-zinc-300 shrink-0" />
                           {job.campus}
                         </span>
                         <span className="text-slate-300 dark:text-zinc-700">•</span>
@@ -360,7 +361,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <span className="text-[10px] font-bold text-slate-400 block uppercase tracking-wider">Fare</span>
+                      <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block uppercase tracking-wider">Fare</span>
                       <span className="font-black text-orange-600 dark:text-orange-400 text-lg tabular-nums">
                         ₦{job.deliveryPrice.toLocaleString()}
                       </span>
@@ -373,11 +374,11 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       <span className="absolute -left-5 top-0.5 w-4 h-4 rounded-full bg-slate-200 dark:bg-zinc-700 text-slate-700 dark:text-zinc-200 flex items-center justify-center text-[9px] font-black">
                         A
                       </span>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pickup • Merchant</p>
-                      <p className="font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
-                        {job.sellerName}
+                      <p className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider">Pickup • Merchant</p>
+                      <p className="font-bold text-slate-900 dark:text-zinc-100 break-words whitespace-normal">
+                        {formatEntityTag({ uid: job.sellerId, uniqueCode: (job as any).sellerCode, name: job.sellerName })}
                       </p>
-                      <p className="text-slate-600 dark:text-zinc-400 text-[11px] leading-relaxed break-words whitespace-normal">
+                      <p className="text-slate-700 dark:text-zinc-200 text-[11px] leading-relaxed break-words whitespace-normal">
                         {job.pickupAddress || job.sellerAddress || "Merchant pickup address pending"}
                       </p>
                     </div>
@@ -397,10 +398,10 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           </a>
                         )}
                       </div>
-                      <p className="font-bold text-slate-800 dark:text-zinc-200 break-words whitespace-normal">
-                        {job.buyerName}
+                      <p className="font-bold text-slate-900 dark:text-zinc-100 break-words whitespace-normal">
+                        {formatEntityTag({ uid: (job as any).buyerId, uniqueCode: (job as any).buyerCode, name: job.buyerName })}
                       </p>
-                      <p className="text-slate-600 dark:text-zinc-400 text-[11px] leading-relaxed break-words whitespace-normal">
+                      <p className="text-slate-700 dark:text-zinc-200 text-[11px] leading-relaxed break-words whitespace-normal">
                         {job.buyerAddress || "Buyer delivery address pending"}
                       </p>
                     </div>
@@ -421,7 +422,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setJobAcceptingId(null)}
-                          className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 cursor-pointer bg-transparent border-none"
+                          className="text-[11px] font-bold text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 cursor-pointer bg-transparent border-none"
                         >
                           Cancel
                         </button>
@@ -437,7 +438,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           <span className="text-[9px] font-black uppercase tracking-wider block">Delivery Day (Set by Seller)</span>
                           <span className="text-xs font-black">{formatSellerDeliverySchedule(job)}</span>
                         </div>
-                        <div className="space-y-1 text-slate-500 dark:text-zinc-400">
+                        <div className="space-y-1 text-slate-700 dark:text-zinc-200">
                           <p className="break-words whitespace-normal leading-relaxed">📍 Pickup: <strong className="text-slate-700 dark:text-zinc-300">{job.pickupAddress || job.sellerAddress}</strong></p>
                           <p className="break-words whitespace-normal leading-relaxed">🏁 Dropoff: <strong className="text-slate-700 dark:text-zinc-300">{job.buyerAddress}</strong></p>
                         </div>
@@ -454,7 +455,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           onChange={(e) => setCourierPhoneInput(e.target.value)}
                           className="w-full h-9 px-2.5 text-xs bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-lg outline-none focus:border-orange-500 text-slate-800 dark:text-zinc-100"
                         />
-                        <p className="text-[10px] text-slate-500 dark:text-zinc-400">
+                        <p className="text-[10px] text-slate-700 dark:text-zinc-200">
                           Delivery day is determined by the seller. Confirm your courier contact number to accept this dispatch.
                         </p>
                       </div>

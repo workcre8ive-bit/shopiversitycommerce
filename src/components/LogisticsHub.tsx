@@ -88,6 +88,8 @@ import { ActiveDeliveriesView } from "./logistics/ActiveDeliveriesView";
 import { DeliveryHistoryView } from "./logistics/DeliveryHistoryView";
 import type { LogisticsCompany, DeliveryJob } from "./logistics/types";
 import { isLogisticsCompanyProfileComplete } from "../utils/logisticsDeduplication";
+import { getUserTagCode } from "../utils/userTags";
+import { trackUserInteraction } from "../utils/interactionTracker";
 
 export default function LogisticsHub({ 
   onBackToMarket,
@@ -2153,11 +2155,13 @@ export default function LogisticsHub({
       // 2. Update / create logistics_deliveries doc with setDoc merge (strictly omit sellerPhone so couriers never see it)
       const deliveryDocId = jobId.startsWith("DLV_") ? jobId : `DLV_${actualOrderId}`;
       const jobDocRef = doc(db, "logistics_deliveries", deliveryDocId);
+      const courierTagCode = getUserTagCode({ uid: companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode });
       await setDoc(jobDocRef, {
         orderId: actualOrderId,
         uniqueOrderId: orderData.uniqueOrderId || actualOrderId,
         status: "accepted",
         logisticsId: companyProfile.id,
+        logisticsCode: courierTagCode,
         logisticsName: companyProfile.companyName,
         logisticsEmail: resolvedCourierEmail,
         logisticsPhone: courierPhone,
@@ -2166,9 +2170,12 @@ export default function LogisticsHub({
         ...(orderData.deliveryTime || jobItem?.deliveryTime ? { deliveryTime: orderData.deliveryTime || jobItem?.deliveryTime } : {}),
         ...(orderData.deliveryTimeUnit || jobItem?.deliveryTimeUnit ? { deliveryTimeUnit: orderData.deliveryTimeUnit || jobItem?.deliveryTimeUnit } : {}),
         productName: jobItem?.productName || orderData.productName || "Campus Order",
+        buyerId: orderData.buyerId || (jobItem as any)?.buyerId || "",
+        buyerCode: orderData.buyerCode || (jobItem as any)?.buyerCode || (orderData.buyerId ? getUserTagCode(orderData.buyerId) : ""),
         buyerName: jobItem?.buyerName || orderData.buyerName || "Buyer",
         buyerPhone: cleanBuyerPhone,
         buyerAddress: fullBuyerAddr,
+        sellerCode: orderData.sellerCode || (jobItem as any)?.sellerCode || (orderData.sellerId ? getUserTagCode(orderData.sellerId) : ""),
         sellerName: jobItem?.sellerName || orderData.sellerName || "Merchant",
         sellerAddress: fullPickup,
         pickupAddress: fullPickup,
@@ -2194,6 +2201,7 @@ export default function LogisticsHub({
           logisticsOfferStatus: "accepted",
           logisticsAcceptedAt: new Date().toISOString(),
           logisticsId: companyProfile.id,
+          logisticsCode: courierTagCode,
           logisticsName: companyProfile.companyName,
           logisticsEmail: resolvedCourierEmail,
           logisticsPhone: courierPhone,
@@ -2584,6 +2592,24 @@ export default function LogisticsHub({
             phoneNumber: companyProfile.phoneNumber
           }
         });
+
+        if (nextStatus === "delivered") {
+          void trackUserInteraction({
+            userId: companyProfile.id,
+            userCode: getUserTagCode({ uid: companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode }),
+            userName: companyProfile.companyName,
+            userEmail: companyProfile.email || auth.currentUser?.email || "",
+            action: "delivery",
+            productId: orderData.productId || actualOrderId,
+            productName: orderData.productName || jobItem?.productName || "Campus Delivery",
+            productImageUrl: orderData.productImageUrl || "",
+            sellerId: orderData.sellerId,
+            sellerName: orderData.sellerName,
+            orderId: actualOrderId,
+            amount: Number(orderData.deliveryFee || jobItem?.deliveryPrice || 0),
+            quantity: Number(orderData.quantity || 1),
+          });
+        }
       }
       setSuccessMsg(`Status updated to: ${nextStatus.replace("_", " ").toUpperCase()}`);
       setTimeout(() => setSuccessMsg(""), 4000);
@@ -2909,7 +2935,7 @@ export default function LogisticsHub({
                 <Truck className="w-10 h-10" />
               </div>
               <h2 className="text-3xl font-black text-slate-800 dark:text-zinc-100">Deliver and Earn on Campus</h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+              <p className="text-sm text-slate-500 dark:text-slate-600 dark:text-zinc-300 max-w-lg mx-auto">
                 Join our trusted student courier network. Deliver packages securely to buyers inside your university campus with real-time tracking and dispatch updates.
               </p>
             </div>
@@ -2921,7 +2947,7 @@ export default function LogisticsHub({
                 </div>
                 <div className="space-y-2">
                   <h3 className="font-bold text-slate-800 dark:text-zinc-100 text-lg">Account Conflicted</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <p className="text-xs text-slate-500 dark:text-slate-600 dark:text-zinc-300 leading-relaxed">
                     You are currently signed in as a standard student user account. Standard student accounts cannot access logistics company operation tools directly. Please sign out first.
                   </p>
                 </div>
@@ -2995,7 +3021,7 @@ export default function LogisticsHub({
                       <UserCheck className="w-5 h-5" />
                     </div>
                     <h3 className="font-bold text-slate-800 dark:text-zinc-100 text-lg">Existing Partner</h3>
-                    <p className="text-xs text-slate-400">Access your logistics fleet manager dashboard, track shipments, and request bank payouts.</p>
+                    <p className="text-xs text-slate-600 dark:text-zinc-300">Access your logistics fleet manager dashboard, track shipments, and request bank payouts.</p>
                   </div>
                   <button
                     type="button"
@@ -3012,7 +3038,7 @@ export default function LogisticsHub({
                       <Sparkles className="w-5 h-5" />
                     </div>
                     <h3 className="font-bold text-slate-800 dark:text-zinc-100 text-lg">New Logistics Company</h3>
-                    <p className="text-xs text-slate-400">Register your dispatch company, define your coverage campuses, select vehicle types, and set base prices.</p>
+                    <p className="text-xs text-slate-600 dark:text-zinc-300">Register your dispatch company, define your coverage campuses, select vehicle types, and set base prices.</p>
                   </div>
                   <button
                     type="button"
@@ -3049,7 +3075,7 @@ export default function LogisticsHub({
 
             <div className="text-center space-y-1 mb-6 sm:mb-8">
               <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-zinc-100">Log In Partner</h2>
-              <p className="text-xs text-slate-400">Manage dispatch and deliver goods across campus</p>
+              <p className="text-xs text-slate-600 dark:text-zinc-300">Manage dispatch and deliver goods across campus</p>
             </div>
 
             {/* Google Sign In Option */}
@@ -3066,15 +3092,15 @@ export default function LogisticsHub({
 
               <div className="relative flex items-center justify-center">
                 <div className="border-t border-slate-200 dark:border-zinc-800 w-full"></div>
-                <span className="bg-white dark:bg-zinc-900 px-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest absolute">or login with email</span>
+                <span className="bg-white dark:bg-zinc-900 px-3 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-widest absolute">or login with email</span>
               </div>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-5">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Email Address</label>
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Email Address</label>
                 <div className="relative">
-                  <Mail className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                  <Mail className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                   <input
                     type="email"
                     required
@@ -3088,7 +3114,7 @@ export default function LogisticsHub({
 
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Password</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Password</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -3108,7 +3134,7 @@ export default function LogisticsHub({
                   </button>
                 </div>
                 <div className="relative">
-                  <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                  <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                   <input
                     type={showLoginPassword ? "text" : "password"}
                     required
@@ -3120,7 +3146,7 @@ export default function LogisticsHub({
                   <button
                     type="button"
                     onClick={() => setShowLoginPassword(!showLoginPassword)}
-                    className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+                    className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
                   >
                     {showLoginPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
@@ -3137,7 +3163,7 @@ export default function LogisticsHub({
             </form>
 
             <div className="text-center mt-6">
-              <p className="text-xs font-medium text-slate-400">
+              <p className="text-xs font-medium text-slate-600 dark:text-zinc-300">
                 Don't have a logistics account?{" "}
                 <button onClick={() => setView("signup")} className="text-orange-600 hover:underline font-bold bg-transparent border-none cursor-pointer touch-manipulation">
                   Register Company
@@ -3169,7 +3195,7 @@ export default function LogisticsHub({
 
             <div className="text-center space-y-1 mb-6 sm:mb-8">
               <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-zinc-100 font-sans">Register Logistics Company</h2>
-              <p className="text-xs text-slate-400">Set up your delivery details to receive high-demand dispatch jobs</p>
+              <p className="text-xs text-slate-600 dark:text-zinc-300">Set up your delivery details to receive high-demand dispatch jobs</p>
             </div>
 
             {/* Google Sign Up */}
@@ -3186,7 +3212,7 @@ export default function LogisticsHub({
 
               <div className="relative flex items-center justify-center">
                 <div className="border-t border-slate-200 dark:border-zinc-800 w-full"></div>
-                <span className="bg-white dark:bg-zinc-900 px-3 text-[10px] font-bold text-slate-400 uppercase tracking-widest absolute">or register company details manually</span>
+                <span className="bg-white dark:bg-zinc-900 px-3 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-widest absolute">or register company details manually</span>
               </div>
             </div>
 
@@ -3194,9 +3220,9 @@ export default function LogisticsHub({
               {/* Row 1: Company Name & RC Number */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Company Name</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Company Name</label>
                   <div className="relative">
-                    <Building className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <Building className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type="text"
                       required
@@ -3209,9 +3235,9 @@ export default function LogisticsHub({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Business RC / CAC Number (Optional)</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Business RC / CAC Number (Optional)</label>
                   <div className="relative">
-                    <ShieldCheck className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <ShieldCheck className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type="text"
                       value={rcNumber}
@@ -3226,9 +3252,9 @@ export default function LogisticsHub({
               {/* Row 2: Email & Phone Number */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Corporate Email Address</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Corporate Email Address</label>
                   <div className="relative">
-                    <Mail className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <Mail className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type="email"
                       required
@@ -3241,9 +3267,9 @@ export default function LogisticsHub({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Phone Number</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Phone Number</label>
                   <div className="relative">
-                    <Phone className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <Phone className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type="tel"
                       required
@@ -3259,9 +3285,9 @@ export default function LogisticsHub({
               {/* Row 3: Office Address & Base Delivery Pricing */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Physical Office Address</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Physical Office Address</label>
                   <div className="relative">
-                    <MapPin className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <MapPin className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type="text"
                       required
@@ -3274,9 +3300,9 @@ export default function LogisticsHub({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Base Delivery Fee (₦)</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Base Delivery Fee (₦)</label>
                   <div className="relative">
-                    <DollarSign className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <DollarSign className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type="number"
                       required
@@ -3292,7 +3318,7 @@ export default function LogisticsHub({
 
               {/* Vehicle Types Selector */}
               <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1 block">Vehicles in your Fleet</label>
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1 block">Vehicles in your Fleet</label>
                 <div className="flex flex-wrap gap-2">
                   {["Bicycle", "Motorcycle", "Car", "Mini-Van", "Truck"].map((vehicle, idx) => {
                     const isSelected = selectedVehicles.includes(vehicle);
@@ -3319,12 +3345,12 @@ export default function LogisticsHub({
               {/* Covered Campuses Selector */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Covered Campus Locations ({selectedCampuses.length})</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Covered Campus Locations ({selectedCampuses.length})</label>
                   <span className="text-[10px] text-orange-600 font-bold bg-orange-50 dark:bg-orange-950/20 px-2 py-0.5 rounded-full">Select Covered Sites</span>
                 </div>
                 
                 <div className="relative">
-                  <Search className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400" />
+                  <Search className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-600 dark:text-zinc-300" />
                   <input
                     type="text"
                     value={campusSearch}
@@ -3360,9 +3386,9 @@ export default function LogisticsHub({
               {/* Passwords */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Password</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Password</label>
                   <div className="relative">
-                    <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type={showRegisterPassword ? "text" : "password"}
                       required
@@ -3374,7 +3400,7 @@ export default function LogisticsHub({
                     <button
                       type="button"
                       onClick={() => setShowRegisterPassword(!showRegisterPassword)}
-                      className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+                      className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
                     >
                       {showRegisterPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
@@ -3382,9 +3408,9 @@ export default function LogisticsHub({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1">Confirm Password</label>
+                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Confirm Password</label>
                   <div className="relative">
-                    <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-400" />
+                    <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                     <input
                       type={showConfirmPassword ? "text" : "password"}
                       required
@@ -3396,7 +3422,7 @@ export default function LogisticsHub({
                     <button
                       type="button"
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-4 top-4 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+                      className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
                     >
                       {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
@@ -3413,7 +3439,7 @@ export default function LogisticsHub({
             </form>
 
             <div className="text-center mt-6">
-              <p className="text-xs font-medium text-slate-400">
+              <p className="text-xs font-medium text-slate-600 dark:text-zinc-300">
                 Already registered?{" "}
                 <button onClick={() => setView("login")} className="text-orange-600 hover:underline font-bold bg-transparent border-none cursor-pointer">
                   Log In Instead
@@ -3431,7 +3457,7 @@ export default function LogisticsHub({
                 <ShieldCheck className="w-6 h-6 animate-pulse" />
               </div>
               <h2 className="text-xl font-black text-slate-800 dark:text-zinc-100">Verify Your Information</h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-600 dark:text-zinc-300">
                 {error && !successMsg ? (
                   <>Email verification pending for <strong className="text-slate-700 dark:text-zinc-300">{email}</strong>. Resolve the delivery notice below and click Resend Code.</>
                 ) : (
@@ -3442,7 +3468,7 @@ export default function LogisticsHub({
 
             <form onSubmit={handleVerifyAndCreate} className="space-y-5">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-400 uppercase tracking-wider ml-1 block text-center">Enter 6-Digit OTP Code</label>
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1 block text-center">Enter 6-Digit OTP Code</label>
                 <input
                   type="text"
                   required
@@ -3464,7 +3490,7 @@ export default function LogisticsHub({
             </form>
 
             <div className="flex items-center justify-between text-xs mt-4 pt-4 border-t border-slate-100 dark:border-zinc-800">
-              <span className="text-slate-400 font-medium">Didn't receive the code?</span>
+              <span className="text-slate-600 dark:text-zinc-300 font-medium">Didn't receive the code?</span>
               <button
                 type="button"
                 onClick={handleResendLogisticsCode}
@@ -3549,13 +3575,13 @@ export default function LogisticsHub({
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Available Jobs</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Available Jobs</span>
                       <Package className="w-4 h-4 text-orange-600 shrink-0" />
                     </div>
                     <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       {availableJobs.length}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
                       {directOffersCount > 0 ? `${directOffersCount} direct contract${directOffersCount > 1 ? "s" : ""}` : "Ready to accept"}
                     </p>
                   </button>
@@ -3571,13 +3597,13 @@ export default function LogisticsHub({
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">In Progress</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">In Progress</span>
                       <Truck className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
                     </div>
                     <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       {activeDeliveries.length}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
                       {stageAcceptedCount} pickup • {stagePickedUpCount} transit • {stageInTransitCount} doorstep
                     </p>
                   </button>
@@ -3593,13 +3619,13 @@ export default function LogisticsHub({
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Completed</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Completed</span>
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
                     <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       {historyDeliveredCount}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
                       {deliveryHistory.length} total historical logs
                     </p>
                   </button>
@@ -3610,13 +3636,13 @@ export default function LogisticsHub({
                     className="text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer min-w-0"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Settled Earnings</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Settled Earnings</span>
                       <DollarSign className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
                     <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
                       ₦{totalSettledFare.toLocaleString()}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
                       Base rate: ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()}
                     </p>
                   </button>
@@ -3631,11 +3657,14 @@ export default function LogisticsHub({
                   <div className="space-y-1">
                     <span className="text-[10px] font-bold tracking-widest uppercase text-orange-400">Active Fleet Partner</span>
                     <h3 className="text-base font-black tracking-tight truncate">{companyProfile.companyName}</h3>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 text-zinc-100 text-[10px] font-mono font-bold tabular-nums">
+                      {getUserTagCode({ uid: companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode })} · {companyProfile.companyName}
+                    </span>
                   </div>
 
                   <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Dispatch Status</p>
+                      <p className="text-[10px] font-semibold text-slate-200 uppercase tracking-wider">Dispatch Status</p>
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 mt-0.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-400" />
                         Online &amp; Active
@@ -3657,7 +3686,7 @@ export default function LogisticsHub({
                       <button
                         type="button"
                         onClick={handleLogout}
-                        className="p-1.5 bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
+                        className="p-1.5 bg-white/5 hover:bg-red-500/20 text-slate-200 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
                         title="Log Out"
                       >
                         <LogOut className="w-4 h-4" />
@@ -3684,7 +3713,7 @@ export default function LogisticsHub({
                           "w-full min-h-[44px] flex items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2.5 rounded-xl text-[11px] sm:text-xs font-bold tracking-tight transition-colors text-left cursor-pointer border min-w-0",
                           isActive
                             ? "bg-orange-50 dark:bg-orange-950/30 text-orange-700 dark:text-orange-400 border-orange-200 dark:border-orange-900/60"
-                            : "text-slate-600 dark:text-zinc-400 border-transparent hover:bg-slate-50 dark:hover:bg-zinc-850"
+                            : "text-slate-700 dark:text-zinc-200 border-transparent hover:bg-slate-50 dark:hover:bg-zinc-850"
                         )}
                       >
                         <span className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
@@ -3841,7 +3870,7 @@ export default function LogisticsHub({
                         <Building className="w-5 h-5 text-orange-600 shrink-0" />
                         <span>Logistics Company Fleet Profile</span>
                       </h3>
-                      <p className="text-xs text-slate-500">Manage dispatch pricing, fleet vehicles, campuses, and operating hours</p>
+                      <p className="text-xs text-slate-700 dark:text-zinc-200">Manage dispatch pricing, fleet vehicles, campuses, and operating hours</p>
                     </div>
 
                     <button
@@ -3882,39 +3911,39 @@ export default function LogisticsHub({
                     <div className="space-y-6">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Registered Company Name</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Registered Company Name</span>
                           <p className="text-sm font-black text-slate-800 dark:text-zinc-200">{companyProfile.companyName}</p>
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Business CAC / RC Number (Optional)</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Business CAC / RC Number (Optional)</span>
                           <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">{companyProfile.rcNumber || "Not provided (Optional)"}</p>
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Operational Email Address</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Operational Email Address</span>
                           <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">{companyProfile.email}</p>
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Operational Phone Number</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Operational Phone Number</span>
                           <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">{companyProfile.phoneNumber}</p>
                         </div>
 
                         {companyProfile.whatsappNumber && (
                           <div className="space-y-1">
-                            <span className="text-[10px] font-bold text-slate-400 uppercase">WhatsApp Dispatch Line</span>
+                            <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">WhatsApp Dispatch Line</span>
                             <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">{companyProfile.whatsappNumber}</p>
                           </div>
                         )}
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Office Hub Address</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Office Hub Address</span>
                           <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">{companyProfile.officeAddress || "Not set"}</p>
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Default Base Delivery Price</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Default Base Delivery Price</span>
                           <p className="text-base font-black text-orange-600">
                             {Number(companyProfile.baseDeliveryPrice) > 0
                               ? `₦${Number(companyProfile.baseDeliveryPrice).toLocaleString()}`
@@ -3923,7 +3952,7 @@ export default function LogisticsHub({
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Delivery Day / Schedule</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Delivery Day / Schedule</span>
                           <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 mt-0.5">
                             <Clock className="w-3.5 h-3.5 shrink-0" />
                             <span>Set by Seller per product & order</span>
@@ -3931,13 +3960,13 @@ export default function LogisticsHub({
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Operating Hours</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Operating Hours</span>
                           <p className="text-sm font-bold text-slate-700 dark:text-zinc-300">{companyProfile.operatingHours || "8:00 AM - 8:00 PM"}</p>
                         </div>
 
                         {companyProfile.bankName && (
                           <div className="space-y-1">
-                            <span className="text-[10px] font-bold text-slate-400 uppercase">Settlement Bank Account</span>
+                            <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Settlement Bank Account</span>
                             <p className="text-xs font-bold text-slate-700 dark:text-zinc-300">{companyProfile.bankName} - {companyProfile.accountNumber} ({companyProfile.accountName})</p>
                           </div>
                         )}
@@ -3945,13 +3974,13 @@ export default function LogisticsHub({
 
                       {companyProfile.description && (
                         <div className="space-y-1 pt-2">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">About Our Dispatch Service</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">About Our Dispatch Service</span>
                           <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed bg-slate-50 dark:bg-zinc-850/50 p-4 rounded-2xl">{companyProfile.description}</p>
                         </div>
                       )}
 
                       <div className="space-y-2 pt-2">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase">Active Fleet Vehicle Coverage</span>
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Active Fleet Vehicle Coverage</span>
                         <div className="flex flex-wrap gap-2">
                           {companyProfile.vehicleTypes.map((vehicle, idx) => (
                             <span key={`${vehicle}-${idx}`} className="px-3 py-1.5 bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl text-xs font-bold flex items-center gap-1.5">
@@ -3964,7 +3993,7 @@ export default function LogisticsHub({
 
                       <div className="space-y-2 pt-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold text-slate-400 uppercase">Covered Campus Locations ({companyProfile.coveredCampuses.length})</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Covered Campus Locations ({companyProfile.coveredCampuses.length})</span>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-48 overflow-y-auto border border-slate-100 dark:border-zinc-800 p-4 rounded-2xl bg-slate-50/50 dark:bg-zinc-900/50">
                           {companyProfile.coveredCampuses.map((campus, idx) => (
@@ -4132,7 +4161,7 @@ export default function LogisticsHub({
                                 <button
                                   type="button"
                                   onClick={() => setEditSelectedCampuses(editSelectedCampuses.filter(item => item !== c))}
-                                  className="text-slate-400 hover:text-red-500 cursor-pointer bg-transparent border-none p-0 ml-0.5"
+                                  className="text-slate-600 dark:text-zinc-300 hover:text-red-500 cursor-pointer bg-transparent border-none p-0 ml-0.5"
                                 >
                                   ✕
                                 </button>
@@ -4144,7 +4173,7 @@ export default function LogisticsHub({
                         {/* Search & Add Campus */}
                         <div className="space-y-2">
                           <div className="relative">
-                            <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                            <Search className="w-4 h-4 absolute left-3 top-3 text-slate-600 dark:text-zinc-300" />
                             <input
                               type="text"
                               value={profileCampusSearch}
@@ -4176,7 +4205,7 @@ export default function LogisticsHub({
                                   )}
                                 >
                                   <span className="truncate">{campus}</span>
-                                  {isSelected ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Plus className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
+                                  {isSelected ? <Check className="w-3.5 h-3.5 shrink-0" /> : <Plus className="w-3.5 h-3.5 shrink-0 text-slate-600 dark:text-zinc-300" />}
                                 </button>
                               );
                             })}
@@ -4249,7 +4278,7 @@ export default function LogisticsHub({
                           <AlertTriangle className="w-4 h-4 shrink-0" />
                           Delete Logistics Company Account
                         </h4>
-                        <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
+                        <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400 mt-1">
                           Permanently removes this company profile, active delivery routes, and fleet credentials from Shopiversity.
                         </p>
                       </div>
@@ -4287,13 +4316,13 @@ export default function LogisticsHub({
                     </div>
                     <div className="text-left">
                       <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">Reset Password</h3>
-                      <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium">Brevo email code verification</p>
+                      <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400 font-medium">Brevo email code verification</p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowForgotPassword(false)}
-                    className="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center justify-center text-slate-500 dark:text-zinc-400 transition-colors cursor-pointer text-sm font-bold"
+                    className="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 flex items-center justify-center text-slate-700 dark:text-zinc-200 dark:text-zinc-400 transition-colors cursor-pointer text-sm font-bold"
                   >
                     ✕
                   </button>
@@ -4357,7 +4386,7 @@ export default function LogisticsHub({
                         value={resetNewPassword}
                         onChange={(e) => setResetNewPassword(e.target.value)}
                         placeholder="At least 6 characters"
-                        className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-300 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-orange-500 outline-none text-xs"
+                        className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-300 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-600 dark:text-zinc-300 focus:border-orange-500 outline-none text-xs"
                       />
                     </div>
 
@@ -4369,7 +4398,7 @@ export default function LogisticsHub({
                         value={resetConfirmPassword}
                         onChange={(e) => setResetConfirmPassword(e.target.value)}
                         placeholder="Re-enter new password"
-                        className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-300 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-orange-500 outline-none text-xs"
+                        className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-300 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-600 dark:text-zinc-300 focus:border-orange-500 outline-none text-xs"
                       />
                     </div>
 
@@ -4389,7 +4418,7 @@ export default function LogisticsHub({
                           setResetEmailSent(false);
                           setResetError("");
                         }}
-                        className="text-slate-500 hover:underline font-semibold bg-transparent border-none p-0 cursor-pointer"
+                        className="text-slate-700 dark:text-zinc-200 hover:underline font-semibold bg-transparent border-none p-0 cursor-pointer"
                       >
                         Change Email
                       </button>
@@ -4432,7 +4461,7 @@ export default function LogisticsHub({
                         value={resetEmail}
                         onChange={(e) => setResetEmail(e.target.value)}
                         placeholder="partner@logistics.com"
-                        className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-300 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none text-xs transition-all"
+                        className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-950 border border-slate-300 dark:border-zinc-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-600 dark:text-zinc-300 focus:border-orange-500 focus:ring-1 focus:ring-orange-500 outline-none text-xs transition-all"
                       />
                     </div>
 
@@ -4481,7 +4510,7 @@ export default function LogisticsHub({
                       <h3 className="text-base font-black text-slate-900 dark:text-white">
                         {otpModalType === "seller" ? "Verify Seller Handover PIN" : "Verify Buyer Delivery PIN"}
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-zinc-400">
+                      <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400">
                         {otpModalType === "seller" ? "Merchant Package Handover" : "Doorstep Buyer Handover"} • Order #{otpModalJob.orderId?.slice(0, 8) || otpModalJob.id.slice(0, 8)}
                       </p>
                     </div>
@@ -4494,7 +4523,7 @@ export default function LogisticsHub({
                       setOtpError(null);
                       setOtpEmailStatus({ state: "idle" });
                     }}
-                    className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    className="p-2 rounded-xl text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -4552,7 +4581,7 @@ export default function LogisticsHub({
                     }}
                     placeholder="e.g. 123456"
                     className={cn(
-                      "w-full h-14 text-center font-mono text-2xl font-black tracking-widest bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl text-slate-900 dark:text-white placeholder:text-slate-400 outline-none uppercase transition-all",
+                      "w-full h-14 text-center font-mono text-2xl font-black tracking-widest bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl text-slate-900 dark:text-white placeholder:text-slate-600 dark:text-zinc-300 outline-none uppercase transition-all",
                       otpModalType === "seller"
                         ? "border-purple-300 dark:border-purple-700 focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20"
                         : "border-slate-300 dark:border-zinc-700 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20"
@@ -4610,7 +4639,7 @@ export default function LogisticsHub({
                     <h3 className="text-base font-black text-slate-900 dark:text-white">
                       Delete Logistics Company?
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400">
                       This action cannot be undone.
                     </p>
                   </div>
