@@ -262,7 +262,20 @@ export async function cascadeDeleteUserAccount(
         uProdSnap,
         ixSnap,
         histSnap,
-        wishSnap
+        wishSnap,
+        reviewsSnap,
+        repReporterSnap,
+        repVendorSnap,
+        dispBuyerSnap,
+        dispSellerSnap,
+        dispUserSnap,
+        payoutSnap,
+        supportSnap,
+        delivLogSnap,
+        delivSellerSnap,
+        delivBuyerSnap,
+        chatsSnap,
+        modLogsSnap
       ] = await Promise.all([
         getDocs(query(collection(db, "orders"), where("buyerId", "==", uid))).catch(() => ({ docs: [] } as any)),
         getDocs(query(collection(db, "orders"), where("sellerId", "==", uid))).catch(() => ({ docs: [] } as any)),
@@ -271,7 +284,20 @@ export async function cascadeDeleteUserAccount(
         getDocs(query(collection(db, "products"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
         getDocs(query(collection(db, "user_interactions"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
         getDocs(query(collection(db, "product_history"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
-        getDocs(query(collection(db, "wishlists"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any))
+        getDocs(query(collection(db, "wishlists"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "reviews"), where("buyerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "reports"), where("reporterId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "reports"), where("vendorId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "disputes"), where("buyerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "disputes"), where("sellerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "disputes"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "payoutRequests"), where("sellerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "supportTickets"), where("userId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "logistics_deliveries"), where("logisticsId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "logistics_deliveries"), where("sellerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "logistics_deliveries"), where("buyerId", "==", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "chats"), where("participants", "array-contains", uid))).catch(() => ({ docs: [] } as any)),
+        getDocs(query(collection(db, "contact_moderation_logs"), where("senderId", "==", uid))).catch(() => ({ docs: [] } as any))
       ]);
 
       const buyerOrdersData = bOrdersSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
@@ -283,6 +309,20 @@ export async function cascadeDeleteUserAccount(
       const interactionsData = ixSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
       const historyData = histSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
       const wishlistData = wishSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+      const reviewsSnapshot = reviewsSnap.docs.map((d: any) => ({ id: d.id, ...d.data() })).slice(0, 100);
+      const reportsSnapshot = Array.from(
+        new Map([...repReporterSnap.docs, ...repVendorSnap.docs].map((d: any) => [d.id, { id: d.id, ...d.data() }])).values()
+      ).slice(0, 100);
+      const disputesSnapshot = Array.from(
+        new Map([...dispBuyerSnap.docs, ...dispSellerSnap.docs, ...dispUserSnap.docs].map((d: any) => [d.id, { id: d.id, ...d.data() }])).values()
+      ).slice(0, 100);
+      const payoutsSnapshot = payoutSnap.docs.map((d: any) => ({ id: d.id, ...d.data() })).slice(0, 100);
+      const supportTicketsSnapshot = supportSnap.docs.map((d: any) => ({ id: d.id, ...d.data() })).slice(0, 100);
+      const logisticsDeliveries = Array.from(
+        new Map([...delivLogSnap.docs, ...delivSellerSnap.docs, ...delivBuyerSnap.docs].map((d: any) => [d.id, { id: d.id, ...d.data() }])).values()
+      ).slice(0, 100);
+      const chatsSnapshot = chatsSnap.docs.map((d: any) => ({ id: d.id, ...d.data() })).slice(0, 80);
+      const moderationLogsSnapshot = modLogsSnap.docs.map((d: any) => ({ id: d.id, ...d.data() })).slice(0, 100);
 
       const userCode = String(
         userSnapshot?.uniqueCode || userSnapshot?.userCode || `USR-${uid.substring(0, 6).toUpperCase()}`
@@ -342,7 +382,7 @@ export async function cascadeDeleteUserAccount(
         deletedBy: auth.currentUser?.email || "user_or_admin",
         totalPaid,
         totalSellerRevenue,
-        totalDelivered: logisticsOrdersData.length,
+        totalDelivered: Math.max(logisticsOrdersData.length, logisticsDeliveries.length),
         orderedProducts: buyerOrdersData.slice(0, 100),
         soldProducts: sellerOrdersData.slice(0, 100),
         deletedProducts: [...deletedProductsIx, ...productsSnapshot.map((p: any) => ({ ...p, deletedReason: "account_deleted" }))].slice(0, 100),
@@ -351,7 +391,17 @@ export async function cascadeDeleteUserAccount(
         wishlistedProducts: wishlistedProductsIx,
         deliveredOrders: logisticsOrdersData.slice(0, 100),
         ordersSnapshot: Array.from(new Map([...buyerOrdersData, ...sellerOrdersData, ...logisticsOrdersData].map((o: any) => [o.id, o])).values()).slice(0, 150),
-        productsSnapshot: productsSnapshot.slice(0, 150)
+        productsSnapshot: productsSnapshot.slice(0, 150),
+        logisticsCompany: logisticsSnapshot || null,
+        logisticsDeliveries,
+        reviewsSnapshot,
+        reportsSnapshot,
+        disputesSnapshot,
+        payoutsSnapshot,
+        supportTicketsSnapshot,
+        chatsSnapshot,
+        moderationLogsSnapshot,
+        allInteractions: interactionsData.slice(0, 200)
       };
 
       await setDoc(doc(db, "deleted_user_archives", uid), archivePayload, { merge: true });

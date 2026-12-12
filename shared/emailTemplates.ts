@@ -209,6 +209,8 @@ export function getSampleEmailVariables(
       discount_badge: "7% OFF CAMPUS DEAL",
       stock_remaining: "2 units",
       stock_count: "2 units",
+      availability_status: "Currently Out of Stock",
+      update_summary: "Price, stock count, and campus delivery details updated",
       cart_items_summary: "MacBook Air M2 + Wireless Mouse (2 items)",
       cart_total: "NGN 497,500",
       promo_title: "Mid-Semester Campus Tech Week",

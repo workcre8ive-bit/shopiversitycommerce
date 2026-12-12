@@ -2439,8 +2439,14 @@ ${trimmed}
 
   function isMarketingTemplateAllowed(templateId: string, prefs: UserEmailPreferences): boolean {
     if (prefs.unsubscribedAllMarketing || !prefs.marketingOptIn) return false;
-    if (templateId === "buyer_abandoned_cart") return prefs.abandonedCartReminders !== false;
-    if (templateId === "buyer_wishlist_price_drop" || templateId === "buyer_wishlist_back_in_stock") {
+    if (templateId === "buyer_abandoned_cart" || templateId.startsWith("buyer_abandoned_product")) {
+      return prefs.abandonedCartReminders !== false;
+    }
+    if (
+      templateId === "buyer_wishlist_price_drop" ||
+      templateId === "buyer_wishlist_back_in_stock" ||
+      templateId.startsWith("buyer_product_")
+    ) {
       return prefs.wishlistAlerts !== false;
     }
     if (templateId === "buyer_special_promotions" || templateId === "buyer_new_products_favourite_seller") {
@@ -2876,6 +2882,993 @@ ${trimmed}
 </html>`);
   });
 
+  // ============================================================================
+  // 7. Automated Lifecycle & Scheduled Reminder Engine:
+  //    - Unpaid Orders (12 hours after creation)
+  //    - Abandoned Products (2 days, 1 week, 1 month)
+  //    - Product Stock & Update Notifications (Low stock, Not available, Back on stock, Updated)
+  // ============================================================================
+  interface TrackedUnpaidOrder {
+    orderId: string;
+    uniqueOrderId?: string;
+    buyerId?: string;
+    buyerEmail: string;
+    buyerName: string;
+    sellerName?: string;
+    productId?: string;
+    productName: string;
+    totalPrice: number;
+    paymentMethod?: string;
+    paymentStatus: string;
+    status: string;
+    createdAt: string;
+    updatedAt: string;
+    reminded12hAt?: string;
+  }
+
+  interface TrackedAbandonedProduct {
+    key: string;
+    userId?: string;
+    buyerEmail: string;
+    buyerName: string;
+    productId: string;
+    productName: string;
+    productPrice: number;
+    productImageUrl?: string;
+    sellerId?: string;
+    sellerName?: string;
+    stock?: number;
+    isAvailable: boolean;
+    source: "cart" | "wishlist" | "view";
+    abandonedAt: string;
+    convertedAt?: string;
+    sent2dAt?: string;
+    sent7dAt?: string;
+    sent30dAt?: string;
+    updatedAt: string;
+  }
+
+  interface ProductWatcherEntry {
+    userId?: string;
+    email: string;
+    name: string;
+    interestType: "wishlist" | "cart" | "order";
+    updatedAt: string;
+  }
+
+  interface ProductWatcherRecord {
+    productId: string;
+    productName: string;
+    sellerId?: string;
+    sellerEmail?: string;
+    sellerName?: string;
+    storeName?: string;
+    price?: number;
+    stock?: number;
+    initialStock?: number;
+    status?: string;
+    isHibernated?: boolean;
+    isDeleted?: boolean;
+    watchers: Record<string, ProductWatcherEntry>;
+    lastLowStockKey?: string;
+    lastLowStockEmailAt?: string;
+    lastUnavailableEmailAt?: string;
+    lastBackInStockEmailAt?: string;
+    updatedAt: string;
+  }
+
+  interface ReminderEngineState {
+    unpaidOrders: Record<string, TrackedUnpaidOrder>;
+    abandonedProducts: Record<string, TrackedAbandonedProduct>;
+    productWatchers: Record<string, ProductWatcherRecord>;
+  }
+
+  const REMINDER_STATE_FILE = path.join(process.cwd(), "reminder-state.json");
+  const TMP_REMINDER_STATE_FILE = "/tmp/reminder-state.json";
+
+  let reminderState: ReminderEngineState = {
+    unpaidOrders: {},
+    abandonedProducts: {},
+    productWatchers: {}
+  };
+
+  for (const rFile of [REMINDER_STATE_FILE, TMP_REMINDER_STATE_FILE]) {
+    try {
+      if (fs.existsSync(rFile)) {
+        const parsed = JSON.parse(fs.readFileSync(rFile, "utf-8"));
+        if (parsed && typeof parsed === "object") {
+          reminderState = {
+            unpaidOrders: parsed.unpaidOrders && typeof parsed.unpaidOrders === "object" ? parsed.unpaidOrders : {},
+            abandonedProducts: parsed.abandonedProducts && typeof parsed.abandonedProducts === "object" ? parsed.abandonedProducts : {},
+            productWatchers: parsed.productWatchers && typeof parsed.productWatchers === "object" ? parsed.productWatchers : {}
+          };
+          break;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function persistReminderStateToDisk() {
+    const unpaidEntries = Object.entries(reminderState.unpaidOrders);
+    if (unpaidEntries.length > 1500) {
+      unpaidEntries.sort((a, b) => new Date(b[1].updatedAt || 0).getTime() - new Date(a[1].updatedAt || 0).getTime());
+      reminderState.unpaidOrders = Object.fromEntries(unpaidEntries.slice(0, 1200));
+    }
+    const abandonedEntries = Object.entries(reminderState.abandonedProducts);
+    if (abandonedEntries.length > 2500) {
+      abandonedEntries.sort((a, b) => new Date(b[1].updatedAt || 0).getTime() - new Date(a[1].updatedAt || 0).getTime());
+      reminderState.abandonedProducts = Object.fromEntries(abandonedEntries.slice(0, 2000));
+    }
+    const json = JSON.stringify(reminderState, null, 2);
+    for (const target of [REMINDER_STATE_FILE, TMP_REMINDER_STATE_FILE]) {
+      try {
+        fs.writeFileSync(target, json, "utf-8");
+      } catch {
+        // Ignore read-only filesystem errors
+      }
+    }
+  }
+
+  function upsertWatcher(
+    productId: string,
+    meta: Partial<ProductWatcherRecord>,
+    watcher?: { email?: string; userId?: string; name?: string; interestType?: "wishlist" | "cart" | "order" }
+  ) {
+    if (!productId) return;
+    const existing = reminderState.productWatchers[productId] || {
+      productId,
+      productName: meta.productName || "Campus Product",
+      watchers: {},
+      updatedAt: new Date().toISOString()
+    };
+    const next: ProductWatcherRecord = {
+      ...existing,
+      ...(meta.productName ? { productName: meta.productName } : {}),
+      ...(meta.sellerId ? { sellerId: meta.sellerId } : {}),
+      ...(meta.sellerEmail ? { sellerEmail: meta.sellerEmail } : {}),
+      ...(meta.sellerName ? { sellerName: meta.sellerName } : {}),
+      ...(meta.storeName ? { storeName: meta.storeName } : {}),
+      ...(meta.price !== undefined ? { price: meta.price } : {}),
+      ...(meta.stock !== undefined ? { stock: meta.stock } : {}),
+      ...(meta.initialStock !== undefined ? { initialStock: meta.initialStock } : {}),
+      ...(meta.status !== undefined ? { status: meta.status } : {}),
+      ...(meta.isHibernated !== undefined ? { isHibernated: meta.isHibernated } : {}),
+      ...(meta.isDeleted !== undefined ? { isDeleted: meta.isDeleted } : {}),
+      watchers: existing.watchers || {},
+      updatedAt: new Date().toISOString()
+    };
+    const cleanEmail = (watcher?.email || "").trim().toLowerCase();
+    if (cleanEmail && cleanEmail.includes("@")) {
+      const prevWatcher = next.watchers[cleanEmail];
+      next.watchers[cleanEmail] = {
+        userId: watcher?.userId || prevWatcher?.userId,
+        email: cleanEmail,
+        name: watcher?.name || prevWatcher?.name || "Shopper",
+        interestType: watcher?.interestType || prevWatcher?.interestType || "cart",
+        updatedAt: new Date().toISOString()
+      };
+    }
+    reminderState.productWatchers[productId] = next;
+  }
+
+  async function fetchPublicProductSnapshot(productId: string): Promise<{
+    exists: boolean;
+    stock?: number;
+    price?: number;
+    status?: string;
+    isDeleted?: boolean;
+    isHibernated?: boolean;
+    isDraft?: boolean;
+    name?: string;
+    sellerName?: string;
+  } | null> {
+    if (!productId) return null;
+    if (firebaseAdminDb && isAdminDbAuthorized) {
+      const snap = await runAdminDbWithTimeout(
+        () => firebaseAdminDb!.collection("products").doc(productId).get(),
+        2000
+      );
+      if (snap) {
+        if (!snap.exists) return { exists: false };
+        const d = snap.data() || {};
+        return {
+          exists: true,
+          stock: typeof d.stock === "number" ? d.stock : Number(d.stock ?? 0),
+          price: typeof d.price === "number" ? d.price : Number(d.price ?? 0),
+          status: d.status,
+          isDeleted: Boolean(d.isDeleted),
+          isHibernated: Boolean(d.isHibernated),
+          isDraft: Boolean(d.isDraft),
+          name: d.name,
+          sellerName: d.sellerName
+        };
+      }
+    }
+    const cfg = getAppletFirebaseConfig();
+    if (!cfg.projectId) return null;
+    const databaseId = cfg.firestoreDatabaseId || "(default)";
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/products/${encodeURIComponent(productId)}`;
+    try {
+      const resp = await axios.get(url, { timeout: 3000 });
+      const f = resp.data?.fields || {};
+      const readNum = (field: any) => {
+        if (!field) return undefined;
+        if (field.integerValue !== undefined) return Number(field.integerValue);
+        if (field.doubleValue !== undefined) return Number(field.doubleValue);
+        return undefined;
+      };
+      return {
+        exists: true,
+        stock: readNum(f.stock),
+        price: readNum(f.price),
+        status: f.status?.stringValue,
+        isDeleted: Boolean(f.isDeleted?.booleanValue),
+        isHibernated: Boolean(f.isHibernated?.booleanValue),
+        isDraft: Boolean(f.isDraft?.booleanValue),
+        name: f.name?.stringValue,
+        sellerName: f.sellerName?.stringValue
+      };
+    } catch (err: any) {
+      if (err?.response?.status === 404) {
+        return { exists: false };
+      }
+      return null;
+    }
+  }
+
+  let isProcessingReminders = false;
+
+  async function processScheduledEmailReminders(): Promise<{
+    unpaidSent: number;
+    abandoned2dSent: number;
+    abandoned7dSent: number;
+    abandoned30dSent: number;
+  }> {
+    if (isProcessingReminders) {
+      return { unpaidSent: 0, abandoned2dSent: 0, abandoned7dSent: 0, abandoned30dSent: 0 };
+    }
+    isProcessingReminders = true;
+
+    let unpaidSent = 0;
+    let abandoned2dSent = 0;
+    let abandoned7dSent = 0;
+    let abandoned30dSent = 0;
+    let dirty = false;
+
+    const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+    const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
+    const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+    const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+    const MAX_ORDER_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+    try {
+      const origin = resolveRequestOrigin();
+      const now = Date.now();
+
+      if (firebaseAdminDb && isAdminDbAuthorized && Date.now() >= firestoreQuotaBackoffUntil) {
+        const recentOrdersSnap = await runAdminDbWithTimeout(
+          () => firebaseAdminDb!.collection("orders").where("paymentStatus", "!=", "paid").limit(120).get(),
+          3500
+        );
+        if (recentOrdersSnap && !recentOrdersSnap.empty) {
+          for (const docSnap of recentOrdersSnap.docs) {
+            const o = docSnap.data() || {};
+            const orderId = docSnap.id;
+            const buyerEmail = String(o.buyerEmail || "").trim().toLowerCase();
+            if (!buyerEmail || !buyerEmail.includes("@")) continue;
+            const existing = reminderState.unpaidOrders[orderId];
+            reminderState.unpaidOrders[orderId] = {
+              orderId,
+              uniqueOrderId: o.uniqueOrderId || existing?.uniqueOrderId,
+              buyerId: o.buyerId || existing?.buyerId,
+              buyerEmail,
+              buyerName: o.buyerName || existing?.buyerName || "Valued Buyer",
+              sellerName: o.sellerName || existing?.sellerName || "Campus Merchant",
+              productId: o.productId || existing?.productId,
+              productName: o.productName || existing?.productName || "Campus Order",
+              totalPrice: Number(o.totalPrice || existing?.totalPrice || 0),
+              paymentMethod: o.paymentMethod || existing?.paymentMethod,
+              paymentStatus: String(o.paymentStatus || "pending"),
+              status: String(o.status || "Pending Seller Acceptance"),
+              createdAt: o.createdAt || existing?.createdAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              reminded12hAt: existing?.reminded12hAt
+            };
+            dirty = true;
+          }
+        }
+      }
+
+      // 1. Check Unpaid Orders >= 12 Hours
+      for (const order of Object.values(reminderState.unpaidOrders)) {
+        const payStat = String(order.paymentStatus || "").toLowerCase();
+        const stLower = String(order.status || "").toLowerCase();
+        if (
+          payStat === "paid" ||
+          stLower === "cancelled" ||
+          stLower === "completed" ||
+          order.reminded12hAt
+        ) {
+          continue;
+        }
+        const createdMs = new Date(order.createdAt).getTime();
+        if (!Number.isFinite(createdMs)) continue;
+        const elapsed = now - createdMs;
+        if (elapsed < TWELVE_HOURS_MS || elapsed > MAX_ORDER_AGE_MS) continue;
+
+        const res = await dispatchTemplatedEmail({
+          templateId: "buyer_order_unpaid_12h_reminder",
+          recipientEmail: order.buyerEmail,
+          recipientUserId: order.buyerId,
+          recipientRole: "buyer",
+          variables: {
+            buyer_name: order.buyerName || "Valued Buyer",
+            order_id: order.uniqueOrderId || order.orderId,
+            product_name: order.productName || "Campus Order",
+            seller_name: order.sellerName || "Campus Merchant",
+            order_total: `NGN ${Number(order.totalPrice || 0).toLocaleString()}`,
+            dashboard_url: `${origin}/?tab=orders&order=${encodeURIComponent(order.orderId)}`
+          },
+          idempotencyKey: `unpaid_12h_${order.orderId}`,
+          origin
+        });
+        if (res.success) {
+          order.reminded12hAt = new Date().toISOString();
+          order.updatedAt = order.reminded12hAt;
+          unpaidSent += 1;
+          dirty = true;
+        }
+      }
+
+      // 2. Check Abandoned Products at 2 days, 1 week (7 days), and 1 month (30 days)
+      const checkedProductCache = new Map<string, Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>();
+
+      for (const entry of Object.values(reminderState.abandonedProducts)) {
+        if (entry.convertedAt) continue;
+        const abandonedMs = new Date(entry.abandonedAt).getTime();
+        if (!Number.isFinite(abandonedMs)) continue;
+        const ageMs = now - abandonedMs;
+        if (ageMs < TWO_DAYS_MS) continue;
+
+        let milestone: "2d" | "7d" | "30d" | null = null;
+        if (ageMs >= ONE_MONTH_MS && !entry.sent30dAt) {
+          milestone = "30d";
+        } else if (ageMs >= ONE_WEEK_MS && !entry.sent7dAt && !entry.sent30dAt) {
+          milestone = "7d";
+        } else if (ageMs >= TWO_DAYS_MS && !entry.sent2dAt && !entry.sent7dAt && !entry.sent30dAt) {
+          milestone = "2d";
+        }
+        if (!milestone) continue;
+
+        let liveInfo = checkedProductCache.get(entry.productId);
+        if (liveInfo === undefined) {
+          liveInfo = await fetchPublicProductSnapshot(entry.productId);
+          checkedProductCache.set(entry.productId, liveInfo);
+        }
+        if (liveInfo) {
+          const isUnavailable =
+            !liveInfo.exists ||
+            liveInfo.isDeleted ||
+            liveInfo.isHibernated ||
+            liveInfo.isDraft ||
+            liveInfo.status === "inactive" ||
+            (typeof liveInfo.stock === "number" && liveInfo.stock <= 0);
+          if (isUnavailable) {
+            entry.isAvailable = false;
+            entry.updatedAt = new Date().toISOString();
+            dirty = true;
+            continue;
+          }
+          entry.isAvailable = true;
+          if (typeof liveInfo.price === "number" && liveInfo.price > 0) {
+            entry.productPrice = liveInfo.price;
+          }
+        } else if (entry.isAvailable === false) {
+          continue;
+        }
+
+        const templateId =
+          milestone === "30d"
+            ? "buyer_abandoned_product_30d"
+            : milestone === "7d"
+              ? "buyer_abandoned_product_7d"
+              : "buyer_abandoned_product_2d";
+
+        const res = await dispatchTemplatedEmail({
+          templateId,
+          recipientEmail: entry.buyerEmail,
+          recipientUserId: entry.userId,
+          recipientRole: "buyer",
+          variables: {
+            buyer_name: entry.buyerName || "Valued Student",
+            product_name: entry.productName || "Campus Product",
+            order_total: entry.productPrice > 0 ? `NGN ${Number(entry.productPrice).toLocaleString()}` : "",
+            seller_name: entry.sellerName || "Campus Merchant",
+            product_url: `${origin}/?product=${encodeURIComponent(entry.productId)}`,
+            dashboard_url: `${origin}/?tab=cart`
+          },
+          idempotencyKey: `abandoned_${milestone}_${entry.key}_${abandonedMs}`,
+          origin
+        });
+
+        if (res.success) {
+          const nowIso = new Date().toISOString();
+          if (milestone === "30d") {
+            entry.sent30dAt = nowIso;
+            if (!entry.sent7dAt) entry.sent7dAt = nowIso;
+            if (!entry.sent2dAt) entry.sent2dAt = nowIso;
+            abandoned30dSent += 1;
+          } else if (milestone === "7d") {
+            entry.sent7dAt = nowIso;
+            if (!entry.sent2dAt) entry.sent2dAt = nowIso;
+            abandoned7dSent += 1;
+          } else {
+            entry.sent2dAt = nowIso;
+            abandoned2dSent += 1;
+          }
+          entry.updatedAt = nowIso;
+          dirty = true;
+        }
+      }
+
+      if (dirty) {
+        persistReminderStateToDisk();
+      }
+      return { unpaidSent, abandoned2dSent, abandoned7dSent, abandoned30dSent };
+    } catch (err) {
+      console.warn("[REMINDER ENGINE] Sweep error:", err);
+      return { unpaidSent, abandoned2dSent, abandoned7dSent, abandoned30dSent };
+    } finally {
+      isProcessingReminders = false;
+    }
+  }
+
+  // Register / Update unpaid orders (called at order placement, checkout, payment/cancellation, & user login sync)
+  app.post("/api/emails/track-unpaid-orders", async (req, res) => {
+    const { orders, fallbackBuyerEmail, fallbackBuyerName } = req.body || {};
+    const list = Array.isArray(orders) ? orders : (req.body?.orderId ? [req.body] : []);
+    if (list.length === 0) {
+      return res.status(200).json({ success: true, tracked: 0 });
+    }
+
+    let updatedCount = 0;
+    let immediateCheckNeeded = false;
+    const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+
+    for (const raw of list) {
+      const orderId = String(raw?.orderId || raw?.id || "").trim();
+      if (!orderId) continue;
+      const existing = reminderState.unpaidOrders[orderId];
+      const buyerEmail = String(raw?.buyerEmail || fallbackBuyerEmail || existing?.buyerEmail || "").trim().toLowerCase();
+      if (!buyerEmail || !buyerEmail.includes("@")) continue;
+
+      const paymentStatus = String(raw?.paymentStatus || existing?.paymentStatus || "pending");
+      const status = String(raw?.status || existing?.status || "Pending Seller Acceptance");
+      const createdAt = String(raw?.createdAt || existing?.createdAt || new Date().toISOString());
+
+      reminderState.unpaidOrders[orderId] = {
+        orderId,
+        uniqueOrderId: raw?.uniqueOrderId || existing?.uniqueOrderId,
+        buyerId: raw?.buyerId || existing?.buyerId,
+        buyerEmail,
+        buyerName: String(raw?.buyerName || fallbackBuyerName || existing?.buyerName || "Valued Buyer"),
+        sellerName: String(raw?.sellerName || existing?.sellerName || "Campus Merchant"),
+        productId: raw?.productId || existing?.productId,
+        productName: String(raw?.productName || existing?.productName || "Campus Order"),
+        totalPrice: Number(raw?.totalPrice ?? existing?.totalPrice ?? 0),
+        paymentMethod: raw?.paymentMethod || existing?.paymentMethod,
+        paymentStatus,
+        status,
+        createdAt,
+        updatedAt: new Date().toISOString(),
+        reminded12hAt: existing?.reminded12hAt
+      };
+      updatedCount += 1;
+
+      const createdMs = new Date(createdAt).getTime();
+      if (
+        paymentStatus.toLowerCase() !== "paid" &&
+        status.toLowerCase() !== "cancelled" &&
+        status.toLowerCase() !== "completed" &&
+        !existing?.reminded12hAt &&
+        Number.isFinite(createdMs) &&
+        Date.now() - createdMs >= TWELVE_HOURS_MS
+      ) {
+        immediateCheckNeeded = true;
+      }
+    }
+
+    if (updatedCount > 0) {
+      persistReminderStateToDisk();
+    }
+    if (immediateCheckNeeded) {
+      void processScheduledEmailReminders();
+    }
+    return res.status(200).json({ success: true, tracked: updatedCount });
+  });
+
+  // Track abandoned products (cart add / sync / purchase conversion) for 2d, 7d, 30d reminders
+  app.post("/api/emails/track-abandoned-product", async (req, res) => {
+    const { action, items, userId, buyerEmail, buyerName } = req.body || {};
+    const cleanEmail = String(buyerEmail || "").trim().toLowerCase();
+    const list = Array.isArray(items) ? items : [];
+    if (!cleanEmail || !cleanEmail.includes("@") || list.length === 0) {
+      return res.status(200).json({ success: true, processed: 0 });
+    }
+
+    let processed = 0;
+    const nowIso = new Date().toISOString();
+
+    for (const item of list) {
+      const productId = String(item?.productId || "").trim();
+      if (!productId) continue;
+      const entryKey = `${userId || cleanEmail}::${productId}`;
+      const existing = reminderState.abandonedProducts[entryKey];
+
+      if (action === "convert") {
+        if (existing) {
+          existing.convertedAt = nowIso;
+          existing.updatedAt = nowIso;
+          processed += 1;
+        }
+        const emailOnlyKey = `${cleanEmail}::${productId}`;
+        if (emailOnlyKey !== entryKey && reminderState.abandonedProducts[emailOnlyKey]) {
+          reminderState.abandonedProducts[emailOnlyKey].convertedAt = nowIso;
+          reminderState.abandonedProducts[emailOnlyKey].updatedAt = nowIso;
+        }
+      } else {
+        const addedAtIso = item?.addedAt
+          ? new Date(item.addedAt).toISOString()
+          : (existing && !existing.convertedAt ? existing.abandonedAt : nowIso);
+
+        reminderState.abandonedProducts[entryKey] = {
+          key: entryKey,
+          userId: userId || existing?.userId,
+          buyerEmail: cleanEmail,
+          buyerName: String(buyerName || existing?.buyerName || "Valued Student"),
+          productId,
+          productName: String(item?.productName || item?.name || existing?.productName || "Campus Product"),
+          productPrice: Number(item?.productPrice ?? item?.price ?? existing?.productPrice ?? 0),
+          productImageUrl: item?.productImageUrl || item?.imageUrl || existing?.productImageUrl,
+          sellerId: item?.sellerId || existing?.sellerId,
+          sellerName: String(item?.sellerName || existing?.sellerName || "Campus Merchant"),
+          stock: item?.stock !== undefined ? Number(item.stock) : existing?.stock,
+          isAvailable: item?.isAvailable !== false,
+          source: item?.source === "wishlist" ? "wishlist" : "cart",
+          abandonedAt: existing && !existing.convertedAt ? existing.abandonedAt : addedAtIso,
+          convertedAt: undefined,
+          sent2dAt: existing && !existing.convertedAt ? existing.sent2dAt : undefined,
+          sent7dAt: existing && !existing.convertedAt ? existing.sent7dAt : undefined,
+          sent30dAt: existing && !existing.convertedAt ? existing.sent30dAt : undefined,
+          updatedAt: nowIso
+        };
+
+        upsertWatcher(
+          productId,
+          {
+            productName: String(item?.productName || item?.name || "Campus Product"),
+            sellerId: item?.sellerId,
+            sellerName: item?.sellerName,
+            price: Number(item?.productPrice ?? item?.price ?? 0) || undefined,
+            stock: item?.stock !== undefined ? Number(item.stock) : undefined
+          },
+          {
+            email: cleanEmail,
+            userId,
+            name: String(buyerName || "Shopper"),
+            interestType: item?.source === "wishlist" ? "wishlist" : "cart"
+          }
+        );
+        processed += 1;
+      }
+    }
+
+    if (processed > 0) {
+      persistReminderStateToDisk();
+    }
+    return res.status(200).json({ success: true, processed });
+  });
+
+  // Track buyer interest in products (wishlist / cart add or remove) without exposing buyer PII in Firestore
+  app.post("/api/emails/track-interest", (req, res) => {
+    const {
+      action,
+      productId,
+      productName,
+      productPrice,
+      stock,
+      sellerId,
+      sellerName,
+      userId,
+      email,
+      name,
+      interestType
+    } = req.body || {};
+
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const cleanProductId = String(productId || "").trim();
+    if (!cleanProductId || !cleanEmail || !cleanEmail.includes("@")) {
+      return res.status(200).json({ success: true, updated: false });
+    }
+
+    if (action === "remove") {
+      const rec = reminderState.productWatchers[cleanProductId];
+      if (rec?.watchers?.[cleanEmail]) {
+        delete rec.watchers[cleanEmail];
+        rec.updatedAt = new Date().toISOString();
+        persistReminderStateToDisk();
+      }
+      return res.status(200).json({ success: true, removed: true });
+    }
+
+    upsertWatcher(
+      cleanProductId,
+      {
+        productName: productName || "Campus Product",
+        sellerId,
+        sellerName,
+        price: typeof productPrice === "number" ? productPrice : undefined,
+        stock: typeof stock === "number" ? stock : undefined
+      },
+      {
+        email: cleanEmail,
+        userId,
+        name: name || "Shopper",
+        interestType: interestType === "wishlist" ? "wishlist" : "cart"
+      }
+    );
+    persistReminderStateToDisk();
+    return res.status(200).json({ success: true, updated: true });
+  });
+
+  // Notify seller and interested buyers when a product goes low on stock, becomes unavailable, comes back in stock, or is updated
+  app.post("/api/emails/track-product-lifecycle", async (req, res) => {
+    const body = req.body || {};
+    const productId = String(body.productId || "").trim();
+    if (!productId) {
+      return res.status(400).json({ success: false, error: "productId is required" });
+    }
+
+    const origin = resolveRequestOrigin(req);
+    const existingRecord = reminderState.productWatchers[productId];
+    const nowIso = new Date().toISOString();
+
+    const productName = String(body.productName || existingRecord?.productName || "Campus Product");
+    const sellerId = String(body.sellerId || existingRecord?.sellerId || "");
+    const sellerEmail = String(body.sellerEmail || existingRecord?.sellerEmail || "").trim().toLowerCase();
+    const sellerName = String(body.sellerName || existingRecord?.sellerName || "Campus Merchant");
+    const storeName = String(body.storeName || existingRecord?.storeName || sellerName || "Campus Store");
+
+    const newStock = body.stock !== undefined && body.stock !== null ? Number(body.stock) : existingRecord?.stock;
+    const initialStock = body.initialStock !== undefined && body.initialStock !== null ? Number(body.initialStock) : existingRecord?.initialStock;
+    const prevStock = body.previousStock !== undefined && body.previousStock !== null ? Number(body.previousStock) : existingRecord?.stock;
+
+    const newPrice = body.price !== undefined && body.price !== null ? Number(body.price) : existingRecord?.price;
+    const prevPrice = body.previousPrice !== undefined && body.previousPrice !== null ? Number(body.previousPrice) : existingRecord?.price;
+
+    const newStatus = String(body.status || (body.isDeleted ? "deleted" : (newStock !== undefined && newStock <= 0 ? "inactive" : "active")));
+    const prevStatus = String(body.previousStatus || existingRecord?.status || "active");
+    const newHibernated = Boolean(body.isHibernated);
+    const prevHibernated = body.previousIsHibernated !== undefined ? Boolean(body.previousIsHibernated) : Boolean(existingRecord?.isHibernated);
+    const newDeleted = Boolean(body.isDeleted);
+    const prevDeleted = body.previousIsDeleted !== undefined ? Boolean(body.previousIsDeleted) : Boolean(existingRecord?.isDeleted);
+
+    const eventType = String(body.eventType || "seller_edit");
+    const skipSellerStockEmail = Boolean(body.skipSellerStockEmail);
+    const isNewPublish = Boolean(body.isNewPublish);
+    const updatedFieldsSummary = String(body.updatedFieldsSummary || "").trim();
+
+    const wasUnavailable =
+      prevDeleted ||
+      prevHibernated ||
+      prevStatus === "inactive" ||
+      (prevStock !== undefined && prevStock <= 0);
+    const isNowUnavailable =
+      newDeleted ||
+      newHibernated ||
+      newStatus === "inactive" ||
+      (newStock !== undefined && newStock <= 0);
+
+    const isNowLowStock =
+      !isNowUnavailable &&
+      newStock !== undefined &&
+      newStock > 0 &&
+      (newStock <= 5 || (initialStock && initialStock > 0 && newStock <= 0.2 * initialStock));
+
+    const becameUnavailable = !wasUnavailable && isNowUnavailable;
+    const becameBackInStock = wasUnavailable && !isNowUnavailable && (newStock === undefined || newStock > 0);
+
+    upsertWatcher(productId, {
+      productName,
+      sellerId,
+      sellerEmail: sellerEmail || undefined,
+      sellerName,
+      storeName,
+      price: newPrice,
+      stock: newStock,
+      initialStock,
+      status: newStatus,
+      isHibernated: newHibernated,
+      isDeleted: newDeleted
+    });
+
+    for (const ab of Object.values(reminderState.abandonedProducts)) {
+      if (ab.productId === productId && !ab.convertedAt) {
+        ab.isAvailable = !isNowUnavailable;
+        ab.stock = newStock;
+        if (newPrice !== undefined && newPrice > 0) ab.productPrice = newPrice;
+        ab.updatedAt = nowIso;
+      }
+    }
+
+    const buyerRecipients = new Map<string, { email: string; userId?: string; name: string; isWishlist: boolean }>();
+    const rec = reminderState.productWatchers[productId];
+    if (rec?.watchers) {
+      for (const w of Object.values(rec.watchers)) {
+        if (!w.email || w.email === sellerEmail) continue;
+        buyerRecipients.set(w.email, {
+          email: w.email,
+          userId: w.userId,
+          name: w.name || "Shopper",
+          isWishlist: w.interestType === "wishlist"
+        });
+      }
+    }
+    for (const ab of Object.values(reminderState.abandonedProducts)) {
+      if (ab.productId === productId && !ab.convertedAt && ab.buyerEmail && ab.buyerEmail !== sellerEmail) {
+        if (!buyerRecipients.has(ab.buyerEmail)) {
+          buyerRecipients.set(ab.buyerEmail, {
+            email: ab.buyerEmail,
+            userId: ab.userId,
+            name: ab.buyerName || "Shopper",
+            isWishlist: ab.source === "wishlist"
+          });
+        }
+      }
+    }
+
+    const commonVars: Record<string, string> = {
+      product_name: productName,
+      seller_name: sellerName,
+      store_name: storeName,
+      order_total: newPrice !== undefined && newPrice > 0 ? `NGN ${Number(newPrice).toLocaleString()}` : "",
+      previous_price: prevPrice !== undefined && prevPrice > 0 ? `NGN ${Number(prevPrice).toLocaleString()}` : "",
+      stock_count: newStock !== undefined ? `${newStock} unit${newStock === 1 ? "" : "s"}` : "Available",
+      stock_remaining: newStock !== undefined ? `${newStock} unit${newStock === 1 ? "" : "s"}` : "Available",
+      product_url: `${origin}/?product=${encodeURIComponent(productId)}`,
+      dashboard_url: `${origin}/?tab=marketplace`
+    };
+
+    const dispatchPromises: Promise<any>[] = [];
+
+    if (becameUnavailable || (eventType === "seller_unavailable" && isNowUnavailable)) {
+      const availabilityReason = newDeleted
+        ? "Removed / Deleted by Seller"
+        : newHibernated
+          ? "Store Temporarily Hibernated"
+          : (newStock !== undefined && newStock <= 0)
+            ? "Out of Stock (0 units remaining)"
+            : "Temporarily Paused / Inactive";
+
+      if (sellerEmail && !skipSellerStockEmail) {
+        if (newStock !== undefined && newStock <= 0 && !newDeleted) {
+          dispatchPromises.push(
+            dispatchTemplatedEmail({
+              templateId: "seller_product_out_of_stock",
+              recipientEmail: sellerEmail,
+              recipientUserId: sellerId,
+              recipientRole: "seller",
+              variables: {
+                ...commonVars,
+                dashboard_url: `${origin}/?tab=seller`
+              },
+              idempotencyKey: `lifecycle_oos_${productId}_${nowIso.slice(0, 13)}`,
+              origin
+            })
+          );
+        } else if (!newDeleted && newStatus === "inactive") {
+          dispatchPromises.push(
+            dispatchTemplatedEmail({
+              templateId: "seller_product_deactivated",
+              recipientEmail: sellerEmail,
+              recipientUserId: sellerId,
+              recipientRole: "seller",
+              variables: {
+                ...commonVars,
+                deactivation_reason: availabilityReason,
+                dashboard_url: `${origin}/?tab=seller`
+              },
+              idempotencyKey: `lifecycle_deactivated_${productId}_${nowIso.slice(0, 13)}`,
+              origin
+            })
+          );
+        }
+      }
+
+      for (const buyer of buyerRecipients.values()) {
+        dispatchPromises.push(
+          dispatchTemplatedEmail({
+            templateId: "buyer_product_unavailable",
+            recipientEmail: buyer.email,
+            recipientUserId: buyer.userId,
+            recipientRole: "buyer",
+            variables: {
+              ...commonVars,
+              buyer_name: buyer.name,
+              availability_status: availabilityReason
+            },
+            idempotencyKey: `buyer_unavail_${productId}_${nowIso.slice(0, 13)}`,
+            origin
+          })
+        );
+      }
+      if (rec) rec.lastUnavailableEmailAt = nowIso;
+    }
+
+    if (becameBackInStock) {
+      if (sellerEmail) {
+        dispatchPromises.push(
+          dispatchTemplatedEmail({
+            templateId: "seller_product_back_in_stock",
+            recipientEmail: sellerEmail,
+            recipientUserId: sellerId,
+            recipientRole: "seller",
+            variables: {
+              ...commonVars,
+              dashboard_url: `${origin}/?tab=seller`
+            },
+            idempotencyKey: `seller_back_in_stock_${productId}_${nowIso.slice(0, 13)}`,
+            origin
+          })
+        );
+      }
+
+      for (const buyer of buyerRecipients.values()) {
+        dispatchPromises.push(
+          dispatchTemplatedEmail({
+            templateId: buyer.isWishlist ? "buyer_wishlist_back_in_stock" : "buyer_product_back_in_stock",
+            recipientEmail: buyer.email,
+            recipientUserId: buyer.userId,
+            recipientRole: "buyer",
+            variables: {
+              ...commonVars,
+              buyer_name: buyer.name,
+              dashboard_url: commonVars.product_url
+            },
+            idempotencyKey: `buyer_back_in_stock_${productId}_${nowIso.slice(0, 13)}`,
+            origin
+          })
+        );
+      }
+      if (rec) rec.lastBackInStockEmailAt = nowIso;
+    }
+
+    const lowStockKey = `${productId}:${newStock}`;
+    const lastLowMs = rec?.lastLowStockEmailAt ? new Date(rec.lastLowStockEmailAt).getTime() : 0;
+    const lowStockChanged = rec?.lastLowStockKey !== lowStockKey && (Date.now() - lastLowMs > 30 * 60 * 1000 || prevStock !== newStock);
+    if (isNowLowStock && !isNewPublish && (eventType === "checkout_stock" || lowStockChanged)) {
+      if (sellerEmail && !skipSellerStockEmail) {
+        dispatchPromises.push(
+          dispatchTemplatedEmail({
+            templateId: "seller_product_low_stock",
+            recipientEmail: sellerEmail,
+            recipientUserId: sellerId,
+            recipientRole: "seller",
+            variables: {
+              ...commonVars,
+              dashboard_url: `${origin}/?tab=seller`
+            },
+            idempotencyKey: `lifecycle_low_${productId}_${newStock}_${nowIso.slice(0, 13)}`,
+            origin
+          })
+        );
+      }
+
+      for (const buyer of buyerRecipients.values()) {
+        dispatchPromises.push(
+          dispatchTemplatedEmail({
+            templateId: "buyer_product_low_stock",
+            recipientEmail: buyer.email,
+            recipientUserId: buyer.userId,
+            recipientRole: "buyer",
+            variables: {
+              ...commonVars,
+              buyer_name: buyer.name
+            },
+            idempotencyKey: `buyer_low_${productId}_${newStock}_${nowIso.slice(0, 13)}`,
+            origin
+          })
+        );
+      }
+      if (rec) {
+        rec.lastLowStockKey = lowStockKey;
+        rec.lastLowStockEmailAt = nowIso;
+      }
+    }
+
+    if (eventType === "seller_edit" && !isNewPublish && !newDeleted) {
+      const priceDroppedNoticeably =
+        prevPrice !== undefined &&
+        newPrice !== undefined &&
+        prevPrice > 0 &&
+        newPrice > 0 &&
+        newPrice <= prevPrice * 0.95;
+
+      const summaryText =
+        updatedFieldsSummary ||
+        (becameBackInStock
+          ? "Restocked and reactivated on marketplace"
+          : "Product listing details updated by merchant");
+
+      if (sellerEmail && !becameBackInStock) {
+        dispatchPromises.push(
+          dispatchTemplatedEmail({
+            templateId: "seller_product_updated",
+            recipientEmail: sellerEmail,
+            recipientUserId: sellerId,
+            recipientRole: "seller",
+            variables: {
+              ...commonVars,
+              update_summary: summaryText,
+              dashboard_url: `${origin}/?tab=seller`
+            },
+            idempotencyKey: `seller_updated_${productId}_${nowIso.slice(0, 16)}`,
+            origin
+          })
+        );
+      }
+
+      if (!becameBackInStock && !becameUnavailable) {
+        for (const buyer of buyerRecipients.values()) {
+          const usePriceDropTemplate = buyer.isWishlist && priceDroppedNoticeably;
+          dispatchPromises.push(
+            dispatchTemplatedEmail({
+              templateId: usePriceDropTemplate ? "buyer_wishlist_price_drop" : "buyer_product_updated",
+              recipientEmail: buyer.email,
+              recipientUserId: buyer.userId,
+              recipientRole: "buyer",
+              variables: {
+                ...commonVars,
+                buyer_name: buyer.name,
+                update_summary: summaryText,
+                dashboard_url: commonVars.product_url
+              },
+              idempotencyKey: `buyer_updated_${productId}_${nowIso.slice(0, 15)}`,
+              origin
+            })
+          );
+        }
+      }
+    }
+
+    persistReminderStateToDisk();
+    if (dispatchPromises.length > 0) {
+      await Promise.allSettled(dispatchPromises);
+    }
+
+    return res.status(200).json({
+      success: true,
+      dispatched: dispatchPromises.length,
+      transitions: { becameUnavailable, becameBackInStock, isNowLowStock }
+    });
+  });
+
+  app.post("/api/emails/process-reminders", async (_req, res) => {
+    const result = await processScheduledEmailReminders();
+    return res.status(200).json({ success: true, ...result });
+  });
+
+  if (process.env.VERCEL !== "1" && !process.env.NOW_REGION) {
+    setTimeout(() => {
+      processScheduledEmailReminders().catch((err) => console.warn("[REMINDER ENGINE] Initial sweep warning:", err));
+    }, 15 * 1000);
+    setInterval(() => {
+      processScheduledEmailReminders().catch((err) => console.warn("[REMINDER ENGINE] Interval sweep warning:", err));
+    }, 10 * 60 * 1000);
+  }
+
   // API Routes: 6. Comprehensive Transactional Order & Lifecycle Notifications (Powered by Brevo)
   app.post("/api/send-order-status", async (req, res) => {
     const {
@@ -3057,7 +4050,7 @@ ${trimmed}
       }
     } else {
       if (deliveryOtp) {
-        defaultCtaLabel = "Track Order & View Delivery PIN";
+        defaultCtaLabel = "Enter Delivery PIN on Order Tracking";
         defaultCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodedOrderId}`;
       } else if (sLower.includes("deliver") && !sLower.includes("complete")) {
         defaultCtaLabel = "Confirm Order Delivery on Website";
@@ -3076,8 +4069,10 @@ ${trimmed}
     );
     const pinCaptionText =
       recipientRole === "logistics"
-        ? "Enter this exact 6-digit confirmation PIN on Shopiversity to verify handover."
-        : "Share this PIN strictly during physical handover after inspection.";
+        ? "Enter this exact 6-digit confirmation PIN on Shopiversity to verify seller handover."
+        : recipientRole === "buyer"
+          ? "Enter this exact 6-digit Delivery PIN on your Shopiversity Order Tracking page after inspecting your item."
+          : "Share this Handover PIN with the courier during physical package collection.";
     const orderCtaBlock = buildEmailCtaBlock(resolvedCtaLabel, resolvedCtaUrl);
 
     const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;

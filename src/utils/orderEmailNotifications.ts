@@ -244,7 +244,6 @@ export async function notifyOrderPlaced(params: {
   const productName = order?.productName || "Campus Marketplace Order";
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
-  const deliveryPin = order?.deliveryOtp || order?.deliveryPin || getOrderDeliveryPin({ id: orderId, ...order });
   const publicOrigin = getSafeWebsiteOrigin();
 
   const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
@@ -283,10 +282,7 @@ export async function notifyOrderPlaced(params: {
         statusMessage: isPaid
           ? `Thank you for your order (${displayOrderId}). Your payment of NGN ${totalPrice.toLocaleString()} is secured in SHOPIVERSITY Escrow. Merchant ${sellerName} has been notified to review and prepare your item.`
           : `Thank you for your order (${displayOrderId}) for "${productName}" (x${quantity}). Merchant ${sellerName} has been notified to accept and fulfill your order.`,
-        deliveryOtp: deliveryPin,
-        pinLabel: order?.deliveryType === "pickup" ? "Secure Pickup Verification PIN" : "Secure Handover Delivery PIN",
-        pinStage: "buyer_delivery",
-        ctaLabel: "Track Order & View PIN on Website",
+        ctaLabel: "Track Order on Website",
         ctaUrl: `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `order_placed_${orderId}_buyer`
       })
@@ -398,7 +394,6 @@ export async function notifySellerOrderUpdate(params: {
   const productName = order?.productName || "Campus Order";
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
-  const deliveryOtp = order?.deliveryOtp || order?.deliveryPin || "";
 
   const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
 
@@ -410,11 +405,18 @@ export async function notifySellerOrderUpdate(params: {
       : Promise.resolve("")
   ]);
 
+  if (normalized === "cancelled") {
+    void syncUnpaidOrdersForReminders(
+      [{ ...order, id: orderId, status: "cancelled" }],
+      buyerEmail || undefined,
+      buyerName
+    );
+  }
+
   let buyerTitle = "Order Status Updated";
   let buyerMessage = `Your order ${displayOrderId} for "${productName}" has been updated to ${targetStatus}.`;
   let sellerTitle = `Order ${displayOrderId} Updated`;
   let sellerMessage = `You updated order ${displayOrderId} for "${productName}" to ${targetStatus}.`;
-  let includeDeliveryPinForBuyer = false;
 
   if (normalized === "accepted") {
     buyerTitle = "Seller Accepted Your Order";
@@ -427,23 +429,20 @@ export async function notifySellerOrderUpdate(params: {
         ? "Mark the order ready when prepared for buyer pickup."
         : "Prepare the package and book or hand over to your campus logistics courier."
     }`;
-    includeDeliveryPinForBuyer = Boolean(deliveryOtp);
   } else if (
     normalized === "start_dispatch" ||
     normalized === "out_for_delivery" ||
     normalized === "out to pickup station"
   ) {
     buyerTitle = "Order Dispatched to Pickup Point";
-    buyerMessage = `${sellerName} has dispatched "${productName}" to the designated campus pickup location. Keep your pickup verification PIN handy.`;
+    buyerMessage = `${sellerName} has dispatched "${productName}" to the designated campus pickup location. Confirm receipt on your Order Tracking page upon collection.`;
     sellerTitle = `Pickup Dispatch Started (${displayOrderId})`;
     sellerMessage = `You marked "${productName}" as en route to the campus pickup point for ${buyerName}.`;
-    includeDeliveryPinForBuyer = Boolean(deliveryOtp);
   } else if (normalized === "ready for pickup" || normalized === "ready_for_pickup") {
     buyerTitle = "Order Ready for Pickup";
-    buyerMessage = `Your order (${displayOrderId}) for "${productName}" is now ready for pickup from ${sellerName}. Present your verification PIN upon collection.`;
+    buyerMessage = `Your order (${displayOrderId}) for "${productName}" is now ready for pickup from ${sellerName}. Confirm package collection on your Order Tracking page.`;
     sellerTitle = `Order Marked Ready for Pickup (${displayOrderId})`;
     sellerMessage = `"${productName}" is marked ready for pickup by ${buyerName}.`;
-    includeDeliveryPinForBuyer = Boolean(deliveryOtp);
   } else if (normalized === "cancelled") {
     buyerTitle = "Order Cancelled";
     buyerMessage = `Your order (${displayOrderId}) for "${productName}" has been cancelled. If you paid via online escrow, your refund will be processed to your original payment method.`;
@@ -480,8 +479,6 @@ export async function notifySellerOrderUpdate(params: {
         status: targetStatus,
         statusTitle: buyerTitle,
         statusMessage: buyerMessage,
-        deliveryOtp: includeDeliveryPinForBuyer ? deliveryOtp : undefined,
-        pinLabel: order?.deliveryType === "pickup" ? "Secure Pickup Verification PIN" : "Secure Handover Delivery PIN",
         idempotencyKey: `seller_update_${orderId}_${normalized}_buyer`
       })
     );
@@ -662,7 +659,7 @@ export async function notifyLogisticsBooked(params: {
 }
 
 /**
- * Stage 3: Logistics Company accepts delivery job -> Email Seller (with Seller Handover PIN), Buyer (with Buyer Delivery PIN), and Logistics Company.
+ * Stage 3: Logistics Company accepts delivery job -> Email Seller (with Seller Handover PIN), Buyer, and Logistics Company.
  */
 export async function notifyLogisticsAccepted(params: {
   orderId: string;
@@ -676,9 +673,9 @@ export async function notifyLogisticsAccepted(params: {
   timeline: string;
   deliveryFee: number;
   sellerPin: string;
-  deliveryPin: string;
+  deliveryPin?: string;
 }): Promise<void> {
-  const { orderId, order, logisticsCompany, timeline, deliveryFee, sellerPin, deliveryPin } = params;
+  const { orderId, order, logisticsCompany, timeline, deliveryFee, sellerPin } = params;
   const displayOrderId = order?.uniqueOrderId || orderId;
   const buyerName = order?.buyerName || "Customer";
   const sellerName = order?.sellerName || "Campus Merchant";
@@ -753,9 +750,7 @@ export async function notifyLogisticsAccepted(params: {
         deliveryAddress,
         status: "Logistics Accepted",
         statusTitle: "Logistics Courier Accepted Your Delivery",
-        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted your delivery for "${productName}"! Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Keep your Delivery PIN below ready until inspection at handover.`,
-        deliveryOtp: deliveryPin,
-        pinLabel: "Buyer Delivery PIN (Provide After Inspection)",
+        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted your delivery for "${productName}"! Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Your delivery courier will send you a 6-digit Delivery PIN when out for doorstep delivery so you can verify receipt on Order Tracking.`,
         idempotencyKey: `logistics_accepted_${orderId}_buyer`
       })
     );
@@ -780,7 +775,7 @@ export async function notifyLogisticsAccepted(params: {
         deliveryAddress,
         status: "Logistics Accepted",
         statusTitle: `Delivery Job Accepted (${displayOrderId})`,
-        statusMessage: `You accepted delivery assignment ${displayOrderId} for "${productName}" (x${quantity}) from ${sellerName} to ${buyerName}. Delivery Fee: NGN ${Number(deliveryFee || 0).toLocaleString()} | Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Pickup: ${pickupAddress || "See Hub"} | Dropoff: ${deliveryAddress || "See Hub"}. Verify the Seller Handover PIN when picking up from the merchant and the Buyer Delivery PIN upon drop-off.`,
+        statusMessage: `You accepted delivery assignment ${displayOrderId} for "${productName}" (x${quantity}) from ${sellerName} to ${buyerName}. Delivery Fee: NGN ${Number(deliveryFee || 0).toLocaleString()} | Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Pickup: ${pickupAddress || "See Hub"} | Dropoff: ${deliveryAddress || "See Hub"}. Verify the Seller Handover PIN when picking up from the merchant and send the Delivery PIN to the buyer upon drop-off.`,
         idempotencyKey: `logistics_accepted_${orderId}_logistics`
       })
     );
@@ -933,7 +928,6 @@ export async function notifyLogisticsProgress(params: {
   const productName = order?.productName || "Campus Order";
   const quantity = order?.quantity || 1;
   const totalPrice = Number(order?.totalPrice || 0);
-  const deliveryPin = order?.deliveryOtp || order?.deliveryPin || "";
   const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
 
   const [buyerEmail, sellerEmail, logisticsEmail] = await Promise.all([
@@ -949,7 +943,7 @@ export async function notifyLogisticsProgress(params: {
     : "Courier Out for Doorstep Delivery";
   const buyerMessage = isPickedUp
     ? `${logisticsCompany.companyName} has collected "${productName}" from ${sellerName} and is now in transit to your delivery address.`
-    : `${logisticsCompany.companyName} is out for delivery with "${productName}". Have your 6-digit Delivery PIN ready once you inspect the package.`;
+    : `${logisticsCompany.companyName} is out for delivery with "${productName}". Your delivery service will send you a 6-digit Delivery PIN when arriving so you can enter it on your Order Tracking page.`;
 
   const sellerTitle = isPickedUp
     ? "Product Handed Over to Logistics Courier"
@@ -963,7 +957,7 @@ export async function notifyLogisticsProgress(params: {
     : `Out for Delivery (${displayOrderId})`;
   const logisticsMessage = isPickedUp
     ? `Seller handover confirmed for order ${displayOrderId} ("${productName}"). Proceed to the buyer's drop-off location: ${deliveryAddress || "See Logistics Hub"}.`
-    : `Order ${displayOrderId} ("${productName}") is marked Out for Delivery to ${buyerName} (${deliveryAddress || "See Logistics Hub"}). Request the Buyer Delivery PIN after inspection.`;
+    : `Order ${displayOrderId} ("${productName}") is marked Out for Delivery to ${buyerName} (${deliveryAddress || "See Logistics Hub"}). Press "Send Delivery PIN to Buyer" on your hub so the buyer can verify receipt.`;
 
   const tasks: Promise<void>[] = [];
 
@@ -987,8 +981,6 @@ export async function notifyLogisticsProgress(params: {
         status: nextStatus,
         statusTitle: buyerTitle,
         statusMessage: buyerMessage,
-        deliveryOtp: deliveryPin,
-        pinLabel: "Buyer Delivery PIN (Provide After Inspection)",
         idempotencyKey: `courier_update_${orderId}_${nextStatus}_buyer`
       })
     );
@@ -1075,6 +1067,12 @@ export async function notifyOrderCompleted(params: {
       ? resolveLogisticsEmail(params.logisticsEmail || order?.logisticsEmail, logisticsId, courierName)
       : Promise.resolve("")
   ]);
+
+  void syncUnpaidOrdersForReminders(
+    [{ ...order, id: orderId, status: "completed", paymentStatus: "paid" }],
+    buyerEmail || undefined,
+    buyerName
+  );
 
   const tasks: Promise<void>[] = [];
 
@@ -1184,6 +1182,12 @@ export async function notifyOrderCancelled(params: {
       ? resolveLogisticsEmail(order?.logisticsEmail, logisticsId, courierName)
       : Promise.resolve("")
   ]);
+
+  void syncUnpaidOrdersForReminders(
+    [{ ...order, id: orderId, status: "cancelled" }],
+    buyerEmail || undefined,
+    buyerName
+  );
 
   const tasks: Promise<void>[] = [];
   const reasonNote = reason ? ` Reason: ${reason}` : "";
@@ -1390,6 +1394,71 @@ export async function notifyCourierPinRequestedEmail(params: {
   };
 }
 
+/**
+ * Triggered when the logistics company explicitly presses "Send Delivery PIN to Buyer" on an Out for Delivery order.
+ * Emails the 6-digit Delivery PIN directly to the buyer so they can enter it on Order Tracking to confirm receipt.
+ */
+export async function notifyDeliveryPinSentToBuyer(params: {
+  orderId: string;
+  order: any;
+  pinCode: string;
+  logisticsCompany: {
+    id: string;
+    companyName: string;
+    email?: string | null;
+    phoneNumber?: string;
+  };
+}): Promise<{ sent: boolean; email?: string; error?: string }> {
+  const { orderId, order, pinCode, logisticsCompany } = params;
+  const displayOrderId = order?.uniqueOrderId || orderId;
+  const buyerName = order?.buyerName || "Customer";
+  const sellerName = order?.sellerName || "Campus Merchant";
+  const productName = order?.productName || "Campus Order";
+  const quantity = order?.quantity || 1;
+  const totalPrice = Number(order?.totalPrice || 0);
+  const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
+  const publicOrigin = getSafeWebsiteOrigin();
+
+  const buyerEmail = await resolveUserEmail(order?.buyerEmail, order?.buyerId);
+  if (!buyerEmail && !order?.buyerId) {
+    return { sent: false, error: "No buyer email or user account found for this order." };
+  }
+
+  const ctaUrl = `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`;
+  const result = await postOrderStatusEmail({
+    orderId,
+    recipientEmail: buyerEmail || undefined,
+    recipientUserId: order?.buyerId,
+    recipientRole: "buyer",
+    recipientName: buyerName,
+    buyerName,
+    sellerName,
+    logisticsName: logisticsCompany.companyName,
+    productName,
+    quantity,
+    totalPrice,
+    deliveryType: order?.deliveryType || "delivery",
+    pickupAddress,
+    deliveryAddress,
+    status: "Out For Delivery - PIN Sent",
+    statusTitle: `Your 6-Digit Delivery PIN (${displayOrderId})`,
+    statusMessage: `${logisticsCompany.companyName} has sent your 6-digit Delivery PIN for "${productName}" (x${quantity}). Inspect your package upon physical arrival and enter this Delivery PIN on your Shopiversity Order Tracking page to confirm delivery.`,
+    deliveryOtp: pinCode,
+    pinStage: "buyer_delivery",
+    pinLabel: "Delivery PIN from Courier (Enter in Order Tracking)",
+    ctaLabel: "Enter Delivery PIN on Order Tracking",
+    ctaUrl,
+    appOrigin: publicOrigin,
+    idempotencyKey: `delivery_pin_sent_buyer_${orderId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+  });
+
+  return {
+    sent: result.success,
+    email: result.email || buyerEmail || undefined,
+    error: result.success ? undefined : result.message
+  };
+}
+
 export interface TriggerTemplatedEmailParams {
   templateId: string;
   recipientEmail?: string | null;
@@ -1431,4 +1500,171 @@ export async function triggerTemplatedEmail(params: TriggerTemplatedEmailParams)
     console.warn(`[EMAIL ENGINE] Failed triggering ${params.templateId}:`, err);
   }
 }
+
+export async function syncUnpaidOrdersForReminders(
+  orders: Array<{
+    id?: string;
+    orderId?: string;
+    uniqueOrderId?: string;
+    buyerId?: string;
+    buyerEmail?: string;
+    buyerName?: string;
+    sellerName?: string;
+    productId?: string;
+    productName?: string;
+    totalPrice?: number;
+    paymentMethod?: string;
+    paymentStatus?: string;
+    status?: string;
+    createdAt?: string;
+  }>,
+  fallbackBuyerEmail?: string | null,
+  fallbackBuyerName?: string | null
+): Promise<void> {
+  if (!Array.isArray(orders) || orders.length === 0) return;
+  try {
+    await fetch("/api/emails/track-unpaid-orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orders: orders.map((o) => ({
+          orderId: o.orderId || o.id,
+          uniqueOrderId: o.uniqueOrderId,
+          buyerId: o.buyerId,
+          buyerEmail: normalizeEmail(o.buyerEmail) || normalizeEmail(fallbackBuyerEmail),
+          buyerName: o.buyerName || fallbackBuyerName || undefined,
+          sellerName: o.sellerName,
+          productId: o.productId,
+          productName: o.productName,
+          totalPrice: Number(o.totalPrice || 0),
+          paymentMethod: o.paymentMethod,
+          paymentStatus: o.paymentStatus || "pending",
+          status: o.status || "Pending Seller Acceptance",
+          createdAt: o.createdAt || new Date().toISOString()
+        })),
+        fallbackBuyerEmail: normalizeEmail(fallbackBuyerEmail),
+        fallbackBuyerName: fallbackBuyerName || undefined
+      })
+    });
+  } catch (err) {
+    console.warn("[EMAIL ENGINE] syncUnpaidOrdersForReminders notice:", err);
+  }
+}
+
+export async function trackAbandonedProductEvent(params: {
+  action: "add" | "convert" | "sync";
+  userId?: string;
+  buyerEmail?: string | null;
+  buyerName?: string | null;
+  items: Array<{
+    productId: string;
+    productName?: string;
+    productPrice?: number;
+    productImageUrl?: string;
+    sellerId?: string;
+    sellerName?: string;
+    stock?: number;
+    isAvailable?: boolean;
+    source?: "cart" | "wishlist" | "view";
+    addedAt?: number | string;
+  }>;
+}): Promise<void> {
+  const cleanEmail = normalizeEmail(params.buyerEmail);
+  if (!cleanEmail || !Array.isArray(params.items) || params.items.length === 0) return;
+  try {
+    await fetch("/api/emails/track-abandoned-product", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: params.action,
+        userId: params.userId,
+        buyerEmail: cleanEmail,
+        buyerName: params.buyerName || undefined,
+        items: params.items
+      })
+    });
+  } catch (err) {
+    console.warn("[EMAIL ENGINE] trackAbandonedProductEvent notice:", err);
+  }
+}
+
+export async function syncProductInterestWatcher(params: {
+  action: "add" | "remove";
+  productId: string;
+  productName?: string;
+  productPrice?: number;
+  stock?: number;
+  sellerId?: string;
+  sellerName?: string;
+  userId?: string;
+  email?: string | null;
+  name?: string | null;
+  interestType?: "wishlist" | "cart";
+}): Promise<void> {
+  const cleanEmail = normalizeEmail(params.email);
+  if (!cleanEmail || !params.productId) return;
+  try {
+    await fetch("/api/emails/track-interest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...params,
+        email: cleanEmail
+      })
+    });
+  } catch (err) {
+    console.warn("[EMAIL ENGINE] syncProductInterestWatcher notice:", err);
+  }
+}
+
+export async function notifyProductLifecycleChange(params: {
+  productId: string;
+  productName?: string;
+  sellerId?: string;
+  sellerEmail?: string | null;
+  sellerName?: string;
+  storeName?: string;
+  price?: number;
+  previousPrice?: number;
+  stock?: number;
+  previousStock?: number;
+  initialStock?: number;
+  status?: string;
+  previousStatus?: string;
+  isHibernated?: boolean;
+  previousIsHibernated?: boolean;
+  isDeleted?: boolean;
+  previousIsDeleted?: boolean;
+  isNewPublish?: boolean;
+  skipSellerStockEmail?: boolean;
+  eventType?: "seller_edit" | "checkout_stock" | "seller_unavailable";
+  updatedFieldsSummary?: string;
+}): Promise<void> {
+  if (!params.productId) return;
+  try {
+    let resolvedSellerEmail = normalizeEmail(params.sellerEmail);
+    if (!resolvedSellerEmail && params.sellerId) {
+      resolvedSellerEmail = await resolveUserEmail(undefined, params.sellerId);
+    }
+    await fetch("/api/emails/track-product-lifecycle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...params,
+        sellerEmail: resolvedSellerEmail || undefined
+      })
+    });
+  } catch (err) {
+    console.warn("[EMAIL ENGINE] notifyProductLifecycleChange notice:", err);
+  }
+}
+
+export async function triggerScheduledReminderSweep(): Promise<void> {
+  try {
+    await fetch("/api/emails/process-reminders", { method: "POST" });
+  } catch {
+    // Non-fatal
+  }
+}
+
 

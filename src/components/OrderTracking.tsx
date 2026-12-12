@@ -32,7 +32,7 @@ import {
   Calendar
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { cn, getOrderDeliveryPin, sanitizeContactPhone, resolveUserPhone, resolveUserDeliveryAddress, formatSellerDeliverySchedule } from "../lib/utils";
+import { cn, cleanPinInput, sanitizeContactPhone, resolveUserPhone, resolveUserDeliveryAddress, formatSellerDeliverySchedule } from "../lib/utils";
 import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType } from "../lib/firebase-errors";
 import { getCachedUserProfile } from "../lib/profileCache";
 import { formatEntityTag } from "../utils/userTags";
@@ -45,7 +45,7 @@ import CancelRefundModal from "./CancelRefundModal";
 import OrderAuditTrailModal from "./OrderAuditTrailModal";
 import OrderDisputeModal from "./OrderDisputeModal";
 import { Star, MessageSquare, AlertTriangle, ExternalLink as ExternalLinkIcon, Shield, History, Undo2, KeyRound, Lock } from "lucide-react";
-import { notifyOrderCompleted } from "../utils/orderEmailNotifications";
+import { notifyOrderCompleted, notifyOrderReachedBuyer, syncUnpaidOrdersForReminders } from "../utils/orderEmailNotifications";
 import {
   releaseOrderInventoryAfter24h,
   releaseExpiredOrdersInventoryBatch,
@@ -111,6 +111,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
   const [orderStatusFilter, setOrderStatusFilter] = React.useState<"all" | "action_needed" | "active" | "completed" | "cancelled">("all");
   const [orderSearchQuery, setOrderSearchQuery] = React.useState("");
   const [orderSortBy, setOrderSortBy] = React.useState<"action_first" | "newest" | "oldest">("action_first");
+  const [buyerPinInputs, setBuyerPinInputs] = React.useState<Record<string, string>>({});
+  const [buyerPinErrors, setBuyerPinErrors] = React.useState<Record<string, string | null>>({});
+  const [verifyingDeliveryPinOrderId, setVerifyingDeliveryPinOrderId] = React.useState<string | null>(null);
 
   const basePaystackConfig = {
     reference: `ORD_${Date.now()}`,
@@ -190,6 +193,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
         waitingForRefill: false,
         updatedAt: nowIso
       });
+      void syncUnpaidOrdersForReminders([{ ...order, status: "cancelled" }]);
       if (order.sellerId) {
         await addDoc(collection(db, "notifications"), {
           userId: order.sellerId,
@@ -399,6 +403,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                 verifiedStatus: "paid"
               }
             });
+            void syncUnpaidOrdersForReminders([{ ...activeOrder, paymentStatus: "paid", status: nextStatus }]);
             setPaymentNotice(`Payment of ₦${activeOrder.totalPrice.toLocaleString()} confirmed via Paystack! Funds are securely held in SHOPIVERSITY Escrow.`);
           }
 
@@ -450,15 +455,8 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const ordersData = Array.from(new Map(snapshot.docs.map(doc => {
-        const d = { id: doc.id, ...doc.data() } as any;
-        const pin = getOrderDeliveryPin(d);
-        if (!d.deliveryOtp) {
-          d.deliveryOtp = pin;
-          if (d.status !== "completed" && d.status !== "cancelled") {
-            updateDoc(doc.ref, { deliveryOtp: pin }).catch(() => {});
-          }
-        }
+      const ordersData = Array.from(new Map(snapshot.docs.map(docSnap => {
+        const d = { id: docSnap.id, ...docSnap.data() } as any;
         return [d.id, d];
       })).values())
         .filter((doc: any) => !doc.hiddenFromHistory)
@@ -561,26 +559,15 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     }
   };
 
-  const handleMarkAsDelivered = async (order: Order, bypassCountdown = false) => {
+  const handleMarkAsDelivered = async (order: Order) => {
     if (!auth.currentUser) return;
-    
+
     // Strict restriction: buyers can only confirm order when delivered (or dispatched by vendor for One Dollar)
     const effectiveStatus = getEffectiveStatus(order);
     const canConfirmOneDollar = order.isOneDollar && (effectiveStatus === "out_for_delivery" || effectiveStatus === "delivered" || effectiveStatus === "ready_for_pickup");
     if (order.deliveryType === "delivery" && effectiveStatus !== "delivered" && !canConfirmOneDollar) {
-      alert("Order can only be confirmed once it has reached the Delivered stage.");
+      setPaymentError("Order can only be confirmed once delivery PIN verification is completed.");
       return;
-    }
-    
-    // Check if delivery countdown has elapsed
-    if (!bypassCountdown && order.status === "Out For Delivery" && order.acceptedAt) {
-      const acceptedTime = new Date(order.acceptedAt).getTime();
-      const duration = (order.countdownDuration || 120) * 1000;
-      const remainingMs = (acceptedTime + duration) - currentTime;
-      if (remainingMs > 0) {
-        alert("Please wait for the delivery countdown to finish before confirming.");
-        return;
-      }
     }
 
     setMarkingId(order.id);
@@ -867,6 +854,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
       }
 
       await updateDoc(doc(db, "orders", order.id), updateData);
+      void syncUnpaidOrdersForReminders([{ ...order, paymentStatus: "paid", status: "completed" }]);
 
       // Notify seller
       await addDoc(collection(db, "notifications"), {
@@ -903,6 +891,145 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
       handleFirestoreError(error, OperationType.UPDATE, `orders/${order.id}`);
     } finally {
       setMarkingId(null);
+    }
+  };
+
+  const handleBuyerVerifyDeliveryPin = async (order: Order) => {
+    if (!auth.currentUser) return;
+    const enteredPin = cleanPinInput(buyerPinInputs[order.id]);
+    if (!enteredPin || enteredPin.length < 4) {
+      setBuyerPinErrors((prev) => ({
+        ...prev,
+        [order.id]: "Enter the 6-digit Delivery PIN sent by your delivery service or in your email."
+      }));
+      return;
+    }
+
+    setVerifyingDeliveryPinOrderId(order.id);
+    setBuyerPinErrors((prev) => ({ ...prev, [order.id]: null }));
+
+    try {
+      const validPins = new Set<string>();
+      if (order.deliveryPin) validPins.add(cleanPinInput(order.deliveryPin));
+      if (order.deliveryOtp) validPins.add(cleanPinInput(order.deliveryOtp));
+
+      let dlvSnap: any = null;
+      const dlvRef = doc(db, "logistics_deliveries", `DLV_${order.id}`);
+      try {
+        dlvSnap = await getDoc(dlvRef);
+        if (dlvSnap.exists()) {
+          const dlvData = dlvSnap.data();
+          if (dlvData?.deliveryPin) validPins.add(cleanPinInput(dlvData.deliveryPin));
+          if (dlvData?.deliveryOtp) validPins.add(cleanPinInput(dlvData.deliveryOtp));
+        }
+      } catch {}
+
+      if (validPins.size === 0) {
+        setBuyerPinErrors((prev) => ({
+          ...prev,
+          [order.id]: "Your delivery service has not sent a Delivery PIN yet. Please wait until they press Send Delivery PIN."
+        }));
+        setVerifyingDeliveryPinOrderId(null);
+        return;
+      }
+
+      if (!validPins.has(enteredPin)) {
+        setBuyerPinErrors((prev) => ({
+          ...prev,
+          [order.id]: "Incorrect Delivery PIN. Please check the 6-digit PIN from your delivery service or email."
+        }));
+        setVerifyingDeliveryPinOrderId(null);
+        return;
+      }
+
+      const now = new Date().toISOString();
+
+      // Mark logistics delivery record as delivered & PIN verified
+      try {
+        if (dlvSnap && dlvSnap.exists()) {
+          await updateDoc(dlvRef, {
+            status: "delivered",
+            deliveryPinVerified: true,
+            deliveryPinVerifiedAt: now,
+            courierHandedOver: true,
+            updatedAt: now
+          });
+        }
+      } catch (dlvErr) {
+        console.warn("Could not sync delivery PIN verification to logistics_deliveries:", dlvErr);
+      }
+
+      if (order.paymentMethod === "pod" && order.paymentStatus !== "paid") {
+        const podUpdate = {
+          deliveryPinVerified: true,
+          deliveryPinVerifiedAt: now,
+          deliveryStatus: "delivered",
+          logisticsStatus: "delivered",
+          courierHandedOver: true,
+          courierHandedOverAt: now,
+          handoverVerified: true,
+          handoverVerifiedAt: now,
+          buyerDeliveryConfirmed: true,
+          buyerDeliveryConfirmedAt: now,
+          deliveredAt: now,
+          deliveryAttemptStatus: "success",
+          status: "payment_required",
+          updatedAt: now
+        };
+        await updateDoc(doc(db, "orders", order.id), podUpdate);
+        setBuyerPinInputs((prev) => ({ ...prev, [order.id]: "" }));
+        triggerOrderPayment({ ...order, ...podUpdate } as Order);
+        return;
+      }
+
+      const deliveredUpdate = {
+        deliveryPinVerified: true,
+        deliveryPinVerifiedAt: now,
+        deliveryStatus: "delivered",
+        logisticsStatus: "delivered",
+        courierHandedOver: true,
+        courierHandedOverAt: now,
+        handoverVerified: true,
+        handoverVerifiedAt: now,
+        buyerDeliveryConfirmed: true,
+        buyerDeliveryConfirmedAt: now,
+        deliveredAt: now,
+        deliveryAttemptStatus: "success",
+        status: "Order Delivered",
+        updatedAt: now
+      };
+      await updateDoc(doc(db, "orders", order.id), deliveredUpdate);
+
+      if (order.logisticsId && order.logisticsId !== "outsourced") {
+        void addDoc(collection(db, "notifications"), {
+          userId: order.logisticsId,
+          title: "Delivery PIN Verified by Buyer 🎉",
+          message: `${order.buyerName || "Buyer"} entered the Delivery PIN for "${order.productName}". Delivery marked complete!`,
+          type: "order",
+          isRead: false,
+          createdAt: now
+        }).catch(() => {});
+      }
+
+      void notifyOrderReachedBuyer({
+        orderId: order.id,
+        order: { ...order, ...deliveredUpdate },
+        logisticsName: order.logisticsName,
+        logisticsCompanyId: order.logisticsId,
+        logisticsEmail: order.logisticsEmail,
+        sellerEmail: (order as any).sellerEmail
+      });
+
+      setBuyerPinInputs((prev) => ({ ...prev, [order.id]: "" }));
+      await processDeliveryConfirmation({ ...order, ...deliveredUpdate } as Order);
+    } catch (err: any) {
+      console.error("Delivery PIN verification failed:", err);
+      setBuyerPinErrors((prev) => ({
+        ...prev,
+        [order.id]: err?.message || "Failed to verify Delivery PIN. Please try again."
+      }));
+    } finally {
+      setVerifyingDeliveryPinOrderId(null);
     }
   };
 
@@ -1572,7 +1699,6 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
         {arrangedOrders.map((order, oIdx) => {
           const effectiveStatus = getEffectiveStatus(order);
           const remainingTime = formatRemainingTime(order);
-          const deliveryPin = getOrderDeliveryPin(order);
           const shortRef = ((order as any).uniqueOrderId || order.id || "ORDER").slice(-6).toUpperCase();
           
           return (
@@ -2062,63 +2188,6 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                       )}
                     </div>
                   </div>
-
-                  {/* Buyer's 6-Digit Handover PIN Display */}
-                  {order.status !== "completed" && order.status !== "cancelled" && (
-                    <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 dark:from-emerald-950/40 dark:via-teal-950/30 dark:to-emerald-950/40 border-2 border-emerald-300 dark:border-emerald-700/80 rounded-2xl shadow-xs space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-black shadow-sm shrink-0">
-                            <KeyRound className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h5 className="text-xs sm:text-sm font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
-                                Buyer's 6-Digit Delivery PIN
-                              </h5>
-                              <span className="px-2 py-0.5 bg-emerald-200/80 dark:bg-emerald-900/80 text-emerald-800 dark:text-emerald-300 rounded-full text-[10px] font-black uppercase tracking-wider">
-                                {order.deliveryType === "pickup" ? "Pickup Code" : "Handover PIN"}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
-                              {order.deliveryType === "pickup" 
-                                ? "Present this 6-digit PIN at the pickup station to collect your package"
-                                : "Provide this 6-digit PIN to the logistics courier when they hand over your package"}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center justify-between gap-3 shadow-inner">
-                        <div className="space-y-0.5">
-                          <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
-                            Your 6-Digit Confirmation PIN
-                          </p>
-                          <p className="text-2xl sm:text-3xl font-black font-mono tracking-[0.2em] text-emerald-600 dark:text-emerald-400 select-all">
-                            {deliveryPin}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(deliveryPin);
-                            alert(`Delivery PIN ${deliveryPin} copied to clipboard!`);
-                          }}
-                          className="px-4 py-2 bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/50 dark:hover:bg-emerald-800/60 text-emerald-800 dark:text-emerald-200 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy PIN</span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-400 bg-white/60 dark:bg-slate-900/60 p-2.5 rounded-xl border border-emerald-100 dark:border-emerald-900/40">
-                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>Delivery Handover Security:</strong> The logistics courier must enter this 6-digit PIN to confirm package handover to you. Only share this PIN after you receive and inspect your package in person.
-                        </span>
-                      </div>
-                    </div>
-                  )}
 
                   {/* Refund Status Card */}
                   {order.refundStatus && order.refundStatus !== "none" && (
@@ -2799,9 +2868,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             key: "delivered",
                             label: "Product Delivered",
                             desc: isStage5Complete
-                              ? "Courier verified 6-digit Delivery PIN & handed package to buyer"
-                              : "Share your 6-digit Delivery PIN with the courier upon inspection at doorstep",
-                            actor: isBuyer ? "Buyer PIN Check" : "Buyer / Courier",
+                              ? "Buyer verified courier Delivery PIN & confirmed receipt"
+                              : "Enter the 6-digit Delivery PIN sent by your delivery service or email upon arrival",
+                            actor: "Delivery PIN Check",
                             icon: Package,
                             isCompleted: isStage5Complete,
                             isActive: activeStage === 4,
@@ -3164,52 +3233,88 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         </div>
                       ) : effectiveStatus === "out_for_delivery" ? (
                         <div className="space-y-3 animate-in fade-in">
-                          <div className="p-5 bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-950/30 dark:to-amber-950/30 border-2 border-orange-300 dark:border-orange-800/80 rounded-2xl space-y-3">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <MapPin className="w-5 h-5 text-orange-600" />
-                                <span className="text-xs font-black text-orange-900 dark:text-orange-200 uppercase tracking-wide">
-                                  Rider Arrived at Your Location!
+                          {order.deliveryPinSent || order.deliveryPin || order.deliveryOtp ? (
+                            <div className="p-5 bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-950/30 dark:to-amber-950/30 border-2 border-orange-300 dark:border-orange-800/80 rounded-2xl space-y-3.5">
+                              <div className="flex items-center justify-between flex-wrap gap-2">
+                                <div className="flex items-center gap-2">
+                                  <KeyRound className="w-5 h-5 text-orange-600" />
+                                  <span className="text-xs font-black text-orange-900 dark:text-orange-200 uppercase tracking-wide">
+                                    Delivery PIN Sent by Courier!
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-bold px-2.5 py-0.5 bg-orange-200 dark:bg-orange-800 text-orange-900 dark:text-orange-100 rounded-full">
+                                  Step 5: Verify Delivery PIN
                                 </span>
                               </div>
-                              <span className="text-[10px] font-bold px-2.5 py-0.5 bg-orange-200 dark:bg-orange-800 text-orange-900 dark:text-orange-100 rounded-full">
-                                Step 5: Doorstep Handover
-                              </span>
+                              <p className="text-xs text-orange-800 dark:text-orange-300 leading-relaxed font-medium">
+                                Your delivery service has sent your <strong>6-digit Delivery PIN</strong>. Inspect your item upon arrival and enter the PIN from the delivery service or your email below to confirm delivery:
+                              </p>
+                              <div className="space-y-2">
+                                <input
+                                  type="text"
+                                  maxLength={10}
+                                  inputMode="numeric"
+                                  value={buyerPinInputs[order.id] || ""}
+                                  onChange={(e) => {
+                                    setBuyerPinInputs((prev) => ({
+                                      ...prev,
+                                      [order.id]: e.target.value.replace(/\s/g, "")
+                                    }));
+                                    if (buyerPinErrors[order.id]) {
+                                      setBuyerPinErrors((prev) => ({ ...prev, [order.id]: null }));
+                                    }
+                                  }}
+                                  placeholder="Enter 6-digit Delivery PIN"
+                                  className="w-full h-13 px-4 text-center font-mono text-xl font-black tracking-[0.25em] bg-white dark:bg-slate-900 border-2 border-orange-300 dark:border-orange-700 rounded-xl text-slate-900 dark:text-white outline-none focus:border-emerald-500"
+                                />
+                                {buyerPinErrors[order.id] && (
+                                  <p className="text-xs font-bold text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{buyerPinErrors[order.id]}</span>
+                                  </p>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={verifyingDeliveryPinOrderId === order.id || !(buyerPinInputs[order.id] || "").trim() || order.disputeStatus === "active"}
+                                  onClick={() => handleBuyerVerifyDeliveryPin(order)}
+                                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer border-none disabled:opacity-50"
+                                >
+                                  {verifyingDeliveryPinOrderId === order.id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <CheckCircle className="w-4 h-4" />
+                                  )}
+                                  Verify Delivery PIN &amp; Confirm Receipt
+                                </button>
+                              </div>
                             </div>
-                            <p className="text-xs text-orange-800 dark:text-orange-300 leading-relaxed font-medium">
-                              The courier is at your doorstep or campus pickup point. Please share your <strong>Delivery PIN</strong> with the rider to verify package handover:
-                            </p>
-                            <div className="p-3.5 bg-white dark:bg-slate-900 rounded-xl border border-orange-200 dark:border-orange-900/50 flex items-center justify-between">
-                              <div>
-                                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Your 6-Digit Delivery PIN</p>
-                                <p className="text-2xl font-black font-mono tracking-widest text-emerald-600 select-all">
-                                  {deliveryPin}
+                          ) : (
+                            <div className="space-y-3">
+                              <div className="p-5 bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-950/30 dark:to-amber-950/30 border-2 border-orange-300 dark:border-orange-800/80 rounded-2xl space-y-2.5">
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <MapPin className="w-5 h-5 text-orange-600" />
+                                    <span className="text-xs font-black text-orange-900 dark:text-orange-200 uppercase tracking-wide">
+                                      Rider Out for Doorstep Delivery
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] font-bold px-2.5 py-0.5 bg-orange-200 dark:bg-orange-800 text-orange-900 dark:text-orange-100 rounded-full">
+                                    Step 5: Awaiting PIN Dispatch
+                                  </span>
+                                </div>
+                                <p className="text-xs text-orange-800 dark:text-orange-300 leading-relaxed font-medium">
+                                  Your delivery rider is heading to your drop-off location. Once the delivery service presses <strong>Send Delivery PIN</strong>, the PIN entry box will appear here and the PIN will also be emailed to you.
                                 </p>
                               </div>
                               <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(deliveryPin);
-                                  alert(`Delivery PIN ${deliveryPin} copied to clipboard!`);
-                                }}
-                                className="px-3.5 py-2 bg-orange-100 hover:bg-orange-200 text-orange-800 dark:bg-orange-900/60 dark:text-orange-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                                disabled={true}
+                                className="w-full py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed border border-slate-200/70 dark:border-slate-700"
                               >
-                                <Copy className="w-3.5 h-3.5" /> Copy PIN
+                                <Clock className="w-4 h-4 text-orange-500" />
+                                Waiting for Delivery Service to Send Delivery PIN...
                               </button>
                             </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
-                              The rider will enter this 6-digit PIN on their courier app to mark "Order Delivered". Once verified, you will inspect your items and confirm receipt below to release escrow.
-                            </p>
-                          </div>
-                          <div className="pt-1">
-                            <button
-                              disabled={true}
-                              className="w-full py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed border border-slate-200/50 dark:border-slate-800"
-                            >
-                              <Clock className="w-4 h-4 text-orange-500" />
-                              Awaiting Courier to Verify Delivery PIN...
-                            </button>
-                          </div>
+                          )}
                         </div>
                       ) : effectiveStatus === "ready_for_pickup" ? (
                         <div className="space-y-3 animate-in fade-in">
@@ -3221,7 +3326,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                               </span>
                             </div>
                             <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed font-medium">
-                              Your package is ready for collection at {order.pickupStationName || order.location || "the store/station"}. Present your Pickup PIN: <strong className="font-mono text-emerald-700 dark:text-emerald-300">{deliveryPin}</strong>
+                              Your package is ready for collection at {order.pickupStationName || order.location || "the store/station"}. Inspect your item and confirm collection below.
                             </p>
                           </div>
                           <button

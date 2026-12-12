@@ -47,6 +47,10 @@ export interface DeliveryJob {
   deliveryTimeUnit?: "hours" | "days" | "weeks";
   deliveryOtp?: string;
   deliveryPin?: string;
+  deliveryPinSent?: boolean;
+  deliveryPinSentAt?: string;
+  deliveryPinVerified?: boolean;
+  deliveryPinVerifiedAt?: string;
   sellerHandoverPin?: string;
   sellerHandoverOtp?: string;
   createdAt: string;

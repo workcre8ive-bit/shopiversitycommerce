@@ -23,7 +23,12 @@ import SalesAnalytics from "./SalesAnalytics";
 import DashboardSlideshow from "./DashboardSlideshow";
 import { deduplicateLogisticsCompanies, filterActiveLogisticsCompanies } from "../utils/logisticsDeduplication";
 import { calculateVendorProfileProgress } from "../utils/vendorVerification";
-import { notifySellerOrderUpdate, notifyLogisticsBooked, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import {
+  notifySellerOrderUpdate,
+  notifyLogisticsBooked,
+  triggerTemplatedEmail,
+  notifyProductLifecycleChange
+} from "../utils/orderEmailNotifications";
 import {
   checkCanDeleteProduct,
   checkCanDeleteSellerAccount,
@@ -867,10 +872,25 @@ export default function SellerDashboard({
         );
       }
 
+      const deletedProd = products.find((p) => p.id === productToDelete);
       // Soft delete: move to history
       await updateDoc(doc(db, "products", productToDelete), {
         isDeleted: true,
         deletedAt: new Date().toISOString()
+      });
+      void notifyProductLifecycleChange({
+        productId: productToDelete,
+        productName: deletedProd?.name || "Product Listing",
+        sellerId: sellerUid,
+        sellerEmail: currentUser?.email || auth.currentUser?.email,
+        sellerName: currentUser?.displayName || auth.currentUser?.displayName || "Campus Seller",
+        storeName: currentUser?.businessName || currentUser?.displayName || "Your Store",
+        price: Number(deletedProd?.price || 0),
+        previousStock: deletedProd?.stock,
+        stock: deletedProd?.stock,
+        previousIsDeleted: false,
+        isDeleted: true,
+        eventType: "seller_unavailable"
       });
       setProductToDelete(null);
     } catch (error: any) {
@@ -885,9 +905,26 @@ export default function SellerDashboard({
   const handleRestoreProduct = async (productId: string) => {
     setRestoringProduct(productId);
     try {
+      const targetProd = products.find((p) => p.id === productId);
       await updateDoc(doc(db, "products", productId), {
         isDeleted: false,
         deletedAt: null
+      });
+      void notifyProductLifecycleChange({
+        productId,
+        productName: targetProd?.name || "Product Listing",
+        sellerId: auth.currentUser?.uid || currentUser?.uid,
+        sellerEmail: currentUser?.email || auth.currentUser?.email,
+        sellerName: currentUser?.displayName || auth.currentUser?.displayName || "Campus Seller",
+        storeName: currentUser?.businessName || currentUser?.displayName || "Your Store",
+        price: Number(targetProd?.price || 0),
+        previousStock: 0,
+        stock: targetProd?.stock,
+        previousIsDeleted: true,
+        isDeleted: false,
+        status: (targetProd?.stock === undefined || targetProd.stock > 0) ? "active" : "inactive",
+        eventType: "seller_edit",
+        updatedFieldsSummary: "Product listing restored to marketplace"
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `products/${productId}`);
@@ -986,6 +1023,20 @@ export default function SellerDashboard({
           idempotencyKey: `product_deleted_${deletedId}`
         });
       }
+      void notifyProductLifecycleChange({
+        productId: deletedId,
+        productName: prodName || "Product Listing",
+        sellerId: sellerUid,
+        sellerEmail,
+        sellerName: currentUser?.displayName || auth.currentUser?.displayName || "Seller",
+        storeName: currentUser?.businessName || currentUser?.displayName || "Your Store",
+        price: Number(deletedProdPayload?.price || 0),
+        previousStock: deletedProdPayload?.stock,
+        stock: deletedProdPayload?.stock,
+        previousIsDeleted: false,
+        isDeleted: true,
+        eventType: "seller_unavailable"
+      });
 
       setProductToDelete(null);
       setShowPermanentDeleteConfirm(false);
@@ -2837,7 +2888,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
         handleFirestoreError(orderErr, OperationType.UPDATE, `orders/${order.id}`);
       }
 
-      const existingDeliveryPin = order.deliveryPin || order.deliveryOtp;
+      const existingDeliveryPin = order.deliveryPinSent ? (order.deliveryPin || order.deliveryOtp) : undefined;
       const existingSellerPin = order.sellerHandoverPin || order.sellerHandoverOtp;
 
       const deliveryPayload: Record<string, any> = {
@@ -2863,7 +2914,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
         estimatedDeliveryTimeline: logisticsTimeline,
         ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
         ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
-        ...(existingDeliveryPin ? { deliveryOtp: String(existingDeliveryPin), deliveryPin: String(existingDeliveryPin) } : {}),
+        ...(existingDeliveryPin ? { deliveryOtp: String(existingDeliveryPin), deliveryPin: String(existingDeliveryPin), deliveryPinSent: true } : {}),
         ...(existingSellerPin ? { sellerHandoverPin: String(existingSellerPin), sellerHandoverOtp: String(existingSellerPin) } : {}),
         createdAt: nowIso,
         updatedAt: nowIso
@@ -3375,20 +3426,12 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
               {order.measureType && ` • ${order.measureAmount} ${order.measureType} per unit`}
               {order.sellerEarnings && ` (You get: ₦${order.sellerEarnings.toLocaleString()})`}
             </p>
-            {(sanitizeContactPhone(order.buyerPhone) || order.deliveryAddress?.trim()) && (
+            {order.deliveryAddress?.trim() && (
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                {sanitizeContactPhone(order.buyerPhone) && (
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                    Buyer Phone: {sanitizeContactPhone(order.buyerPhone)}
-                  </span>
-                )}
-                {order.deliveryAddress?.trim() && (
-                  <span className="inline-flex items-center gap-1 font-medium break-words">
-                    <MapPin className="w-3 h-3 text-orange-500 shrink-0" />
-                    Dropoff: {order.deliveryAddress}
-                  </span>
-                )}
+                <span className="inline-flex items-center gap-1 font-medium break-words">
+                  <MapPin className="w-3 h-3 text-orange-500 shrink-0" />
+                  Dropoff: {order.deliveryAddress}
+                </span>
               </div>
             )}
             {order.menuItemName && (
@@ -3883,7 +3926,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                         ) : effectiveStatus === "out_for_delivery" ? (
                           <p className="flex items-center gap-1.5 font-bold">
                             <MapPin className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-                            Out for Delivery: Courier has arrived at the buyer's doorstep. Courier will verify the delivery PIN upon physical handover.
+                            Out for Delivery: Courier is arriving at the buyer&apos;s location and will send the Delivery PIN for buyer verification.
                           </p>
                         ) : effectiveStatus === "transit" ? (
                           <p className="flex items-center gap-1.5 font-bold">
@@ -6453,10 +6496,11 @@ function AddProductForm({
       }
       setAddedToOneDollarSuccess(publishedToOneDollar);
 
+      const sellerEmailAddr = currentUser?.email || auth.currentUser?.email || "";
       if (!isEditingPublished) {
         void triggerTemplatedEmail({
           templateId: "seller_product_published",
-          recipientEmail: currentUser?.email || auth.currentUser?.email,
+          recipientEmail: sellerEmailAddr,
           recipientUserId: auth.currentUser?.uid,
           recipientRole: "seller",
           variables: {
@@ -6467,6 +6511,58 @@ function AddProductForm({
             stock_remaining: `${productData.stock} units`
           },
           idempotencyKey: `product_published_${productId}`
+        });
+        void notifyProductLifecycleChange({
+          productId,
+          productName: productData.name,
+          sellerId: sellerUid,
+          sellerEmail: sellerEmailAddr,
+          sellerName: currentUser?.displayName || "Campus Merchant",
+          storeName: productData.businessName || currentUser?.businessName || "Your Store",
+          price: Number(productData.price || 0),
+          stock: Number(productData.stock || 0),
+          initialStock: Number(productData.initialStock || productData.stock || 0),
+          status: productData.status || "active",
+          isHibernated: false,
+          isDeleted: false,
+          isNewPublish: true,
+          eventType: "seller_edit"
+        });
+      } else {
+        const changedFields: string[] = [];
+        if ((editingProduct?.name || "") !== (productData.name || "")) changedFields.push("title");
+        if (Number(editingProduct?.price || 0) !== Number(productData.price || 0)) {
+          changedFields.push(`price (NGN ${Number(productData.price || 0).toLocaleString()})`);
+        }
+        if (Number(editingProduct?.stock ?? 0) !== Number(productData.stock ?? 0)) {
+          changedFields.push(`stock (${productData.stock} units)`);
+        }
+        if ((editingProduct?.description || "") !== (productData.description || "")) changedFields.push("description");
+        if ((editingProduct?.location || "") !== (productData.location || "")) changedFields.push("location");
+
+        void notifyProductLifecycleChange({
+          productId,
+          productName: productData.name,
+          sellerId: sellerUid,
+          sellerEmail: sellerEmailAddr,
+          sellerName: currentUser?.displayName || "Campus Merchant",
+          storeName: productData.businessName || currentUser?.businessName || "Your Store",
+          previousPrice: editingProduct?.price !== undefined ? Number(editingProduct.price) : undefined,
+          price: Number(productData.price || 0),
+          previousStock: editingProduct?.stock !== undefined ? Number(editingProduct.stock) : undefined,
+          stock: Number(productData.stock || 0),
+          initialStock: Number(productData.initialStock || productData.stock || 0),
+          previousStatus: editingProduct?.status || "active",
+          status: productData.status || "active",
+          previousIsHibernated: Boolean(editingProduct?.isHibernated),
+          isHibernated: false,
+          isDeleted: false,
+          isNewPublish: false,
+          eventType: "seller_edit",
+          updatedFieldsSummary:
+            changedFields.length > 0
+              ? `Updated ${changedFields.join(", ")}`
+              : "Product details updated by seller"
         });
       }
       setLastCreatedProduct(productData);

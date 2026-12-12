@@ -1234,5 +1234,64 @@ export const SELLER_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     requiredVariables: ["seller_name", "store_name", "product_name", "deleted_products_count", "event_timestamp", "dashboard_url", "support_email"],
     sendingConditions: "Send when single product or bulk products are permanently deleted and zero accepted/in-process orders exist.",
     recommendedSchedule: "Immediate (Real-time)"
+  },
+  {
+    id: "seller_product_back_in_stock",
+    code: "S-43",
+    name: "Product Restocked & Back Live (Seller)",
+    recipientCategory: "seller",
+    section: "Store Management",
+    classification: "transactional",
+    subjectTemplate: "Back in Stock & Live: {{product_name}} Reactivated in {{store_name}}",
+    previewTextTemplate: "{{product_name}} now has {{stock_count}} available and is live for buyers again.",
+    badgeLabel: "BACK ON STOCK",
+    badgeColor: "#10b981",
+    heroTitleTemplate: "Listing Restocked & Back Online",
+    greetingTemplate: "Hello {{seller_name}},",
+    bodyParagraphs: [
+      "Your product \"{{product_name}}\" under {{store_name}} is back in stock and active on the Shopiversity marketplace.",
+      "Current available inventory: {{stock_count}}. Interested shoppers can now resume placing orders."
+    ],
+    detailRows: [
+      { label: "Product Name", valueTemplate: "{{product_name}}" },
+      { label: "Available Stock", valueTemplate: "{{stock_count}}" },
+      { label: "Listing Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" }
+    ],
+    ctaLabel: "View Live Listing",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "product.back_in_stock",
+    requiredVariables: ["seller_name", "store_name", "product_name", "stock_count", "order_total", "dashboard_url", "support_email"],
+    sendingConditions: "Send when seller refills an out-of-stock or paused product back above 0 stock.",
+    recommendedSchedule: "Immediate upon restock"
+  },
+  {
+    id: "seller_product_updated",
+    code: "S-44",
+    name: "Product Listing Updated Confirmation (Seller)",
+    recipientCategory: "seller",
+    section: "Store Management",
+    classification: "transactional",
+    subjectTemplate: "Listing Updated: Changes Saved for {{product_name}}",
+    previewTextTemplate: "Your updates to {{product_name}} are now live on Shopiversity.",
+    badgeLabel: "LISTING UPDATED",
+    badgeColor: "#4f46e5",
+    heroTitleTemplate: "Your Product Listing Was Updated",
+    greetingTemplate: "Hello {{seller_name}},",
+    bodyParagraphs: [
+      "Your edits to \"{{product_name}}\" in {{store_name}} have been saved and published live to Shopiversity.",
+      "Changes applied: {{update_summary}}"
+    ],
+    detailRows: [
+      { label: "Product Name", valueTemplate: "{{product_name}}" },
+      { label: "Changes Applied", valueTemplate: "{{update_summary}}" },
+      { label: "Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Stock", valueTemplate: "{{stock_count}}", hideIfEmptyVar: "stock_count" }
+    ],
+    ctaLabel: "Manage My Products",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "product.updated",
+    requiredVariables: ["seller_name", "store_name", "product_name", "update_summary", "order_total", "stock_count", "dashboard_url", "support_email"],
+    sendingConditions: "Send when seller updates details, price, or stock on a published listing.",
+    recommendedSchedule: "Immediate upon edit"
   }
 ];

@@ -7,7 +7,8 @@ import {
   RefreshCw,
   Search,
   Inbox,
-  UserCheck
+  UserCheck,
+  ChevronDown
 } from "lucide-react";
 import { doc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
@@ -218,27 +219,19 @@ export default function AdminMailInboxTab({
 
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {[
-            { id: "all", label: `All (${mergedMessages.length})` },
-            { id: "support", label: "Support" },
-            { id: "feedback", label: "Feedback" },
-            { id: "email_dispatch", label: "Desk Alerts" }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilterSource(tab.id as any)}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-semibold border whitespace-nowrap cursor-pointer transition-colors",
-                filterSource === tab.id
-                  ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white"
-                  : "bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400"
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="relative w-full sm:w-56">
+          <select
+            aria-label="Filter inbox by message source"
+            value={filterSource}
+            onChange={(e) => setFilterSource(e.target.value as any)}
+            className="w-full appearance-none pl-3.5 pr-9 py-2 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 cursor-pointer"
+          >
+            <option value="all">All Messages ({mergedMessages.length})</option>
+            <option value="support">Support Tickets</option>
+            <option value="feedback">User Feedback</option>
+            <option value="email_dispatch">Desk Alerts</option>
+          </select>
+          <ChevronDown className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         </div>
 
         <div className="relative w-full sm:w-72">

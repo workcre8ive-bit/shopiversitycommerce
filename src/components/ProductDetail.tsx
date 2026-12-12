@@ -15,7 +15,13 @@ import ReviewSuccessModal from "./ReviewSuccessModal";
 import { AlertTriangle } from "lucide-react";
 import { handleFirestoreError, handleListenerError, OperationType } from "../lib/firebase-errors";
 import VendorVerificationBadge from "./VendorVerificationBadge";
-import { notifyOrderPlaced, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import {
+  notifyOrderPlaced,
+  triggerTemplatedEmail,
+  syncUnpaidOrdersForReminders,
+  trackAbandonedProductEvent,
+  notifyProductLifecycleChange
+} from "../utils/orderEmailNotifications";
 import { checkCanDeleteProduct, cancelUnacceptedPendingOrdersBeforeDelete } from "../utils/deletionGuards";
 import { trackUserInteraction } from "../utils/interactionTracker";
 
@@ -266,6 +272,19 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                 isDeleted: true,
                 deletedAt: new Date().toISOString()
               });
+              void notifyProductLifecycleChange({
+                productId: product.id,
+                productName: product.name,
+                sellerId: product.sellerId,
+                sellerEmail: currentUser?.email || auth.currentUser?.email,
+                sellerName: product.sellerName || currentUser?.displayName,
+                price: Number(product.price || 0),
+                previousStock: product.stock,
+                stock: product.stock,
+                previousIsDeleted: false,
+                isDeleted: true,
+                eventType: "seller_unavailable"
+              });
               alert("Product listing moved to trash successfully.");
               onClose();
             } catch (err) {
@@ -315,14 +334,11 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
       const totalPayablePrice = selectedServicePackage ? (selectedServicePackage.price || product.price || 0) : (product.price || 0);
       const commissionAmount = totalPayablePrice * 0.045; // 4.5% commission
       const sellerEarnings = totalPayablePrice - commissionAmount;
-      const deliveryOtp = generateSixDigitPin();
       const sellerHandoverPin = generateSixDigitPin();
 
       const orderData = {
         uniqueOrderId,
         uniqueProductId,
-        deliveryOtp,
-        deliveryPin: deliveryOtp,
         sellerHandoverPin,
         sellerHandoverOtp: sellerHandoverPin,
         buyerId: auth.currentUser.uid,
@@ -364,6 +380,34 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
         order: { ...orderData, campus: currentUser?.campus || "Campus" },
         buyerEmail: orderData.buyerEmail,
         sellerEmail: dbSellerEmail
+      });
+
+      void syncUnpaidOrdersForReminders(
+        [{ ...orderData, orderId: orderRef.id }],
+        orderData.buyerEmail,
+        orderData.buyerName
+      );
+      void trackAbandonedProductEvent({
+        action: "convert",
+        userId: auth.currentUser.uid,
+        buyerEmail: orderData.buyerEmail,
+        buyerName: orderData.buyerName,
+        items: [{ productId: product.id }]
+      });
+      void trackUserInteraction({
+        action: "order_placed",
+        productId: product.id,
+        productName: product.name,
+        productPrice: Number(totalPayablePrice || 0),
+        productImageUrl: product.imageUrl,
+        category: product.category,
+        sellerId: product.sellerId,
+        sellerName: dbSellerName,
+        quantity: 1,
+        amountPaid: Number(totalPayablePrice || 0),
+        orderId: orderRef.id,
+        notes: selectedServicePackage ? `Service booking · ${selectedServicePackage.name}` : "Direct service booking",
+        user: currentUser || { uid: auth.currentUser.uid }
       });
 
       alert("Success! Your service request has been placed. Redirecting to your service tracking dashboard...");
@@ -417,14 +461,11 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
 
     const commissionAmount = totalPayablePrice * 0.02; // 2% for events
     const sellerEarnings = totalPayablePrice - commissionAmount;
-    const deliveryOtp = generateSixDigitPin();
     const sellerHandoverPin = generateSixDigitPin();
     const nowIso = new Date().toISOString();
     const orderData: any = {
       uniqueOrderId,
       uniqueProductId,
-      deliveryOtp,
-      deliveryPin: deliveryOtp,
       sellerHandoverPin,
       sellerHandoverOtp: sellerHandoverPin,
       buyerId: auth.currentUser.uid,
@@ -485,8 +526,45 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
         const currentStock = Number(prodData.stock);
         const newStock = Math.max(0, currentStock - 1);
         await updateDoc(productRef, { stock: newStock });
+        void notifyProductLifecycleChange({
+          productId: product.id,
+          productName: product.name,
+          sellerId: product.sellerId,
+          sellerEmail: dbSellerEmail,
+          sellerName: dbSellerName,
+          price: Number(prodData.price ?? product.price ?? 0),
+          previousStock: currentStock,
+          stock: newStock,
+          initialStock: Number(prodData.initialStock || currentStock || 0),
+          previousStatus: prodData.status || "active",
+          status: newStock <= 0 ? "inactive" : (prodData.status || "active"),
+          eventType: "checkout_stock"
+        });
       }
     }
+
+    void trackAbandonedProductEvent({
+      action: "convert",
+      userId: auth.currentUser.uid,
+      buyerEmail: orderData.buyerEmail,
+      buyerName: orderData.buyerName,
+      items: [{ productId: product.id }]
+    });
+    void trackUserInteraction({
+      action: "order_placed",
+      productId: product.id,
+      productName: product.name,
+      productPrice: Number(totalPayablePrice || 0),
+      productImageUrl: product.imageUrl,
+      category: product.category,
+      sellerId: product.sellerId,
+      sellerName: dbSellerName,
+      quantity: 1,
+      amountPaid: Number(totalPayablePrice || 0),
+      orderId: orderRef.id,
+      notes: tier ? `Event ticket · ${tier.name}` : "Event registration",
+      user: currentUser || { uid: auth.currentUser.uid }
+    });
 
     await addDoc(collection(db, "analytics"), {
       productId: product.id,
@@ -1822,6 +1900,20 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                                   idempotencyKey: `product_deleted_${product.id}`
                                 });
                               }
+                              void notifyProductLifecycleChange({
+                                productId: product.id,
+                                productName: product.name,
+                                sellerId: product.sellerId,
+                                sellerEmail,
+                                sellerName,
+                                storeName,
+                                price: Number(product.price || 0),
+                                previousStock: product.stock,
+                                stock: product.stock,
+                                previousIsDeleted: false,
+                                isDeleted: true,
+                                eventType: "seller_unavailable"
+                              });
 
                               alert("Event has been successfully deleted.");
                               onClose();

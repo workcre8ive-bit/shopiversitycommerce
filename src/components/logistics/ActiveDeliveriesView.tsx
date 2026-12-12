@@ -15,7 +15,8 @@ import {
   Package,
   AlertCircle,
   KeyRound,
-  Send
+  Send,
+  Copy
 } from "lucide-react";
 import { cn, sanitizeContactPhone, formatSellerDeliverySchedule } from "../../lib/utils";
 import { formatEntityTag } from "../../utils/userTags";
@@ -37,11 +38,13 @@ interface ActiveDeliveriesViewProps {
   stagePickedUpCount: number;
   stageInTransitCount: number;
   handleUpdateStatus: (jobId: string, currentStatus: DeliveryJob["status"]) => Promise<void>;
-  openOtpModal: (job: DeliveryJob, type: "seller" | "buyer") => void;
+  openOtpModal: (job: DeliveryJob, type: "seller") => void;
   setOtpModalJob?: (job: DeliveryJob) => void;
   setOtpInput: (val: string) => void;
   setOtpError: (val: string | null) => void;
   onSharePhoneToSeller?: (job: DeliveryJob, phone: string) => Promise<boolean>;
+  onSendDeliveryPinToBuyer?: (job: DeliveryJob) => Promise<void>;
+  sendingPinJobId?: string | null;
   loading: boolean;
   formatJobTime: (timestamp?: string) => string;
 }
@@ -67,6 +70,8 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
   setOtpInput,
   setOtpError,
   onSharePhoneToSeller,
+  onSendDeliveryPinToBuyer,
+  sendingPinJobId,
   loading,
   formatJobTime,
 }) => {
@@ -74,6 +79,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
   const [openPhoneEditorJobId, setOpenPhoneEditorJobId] = React.useState<string | null>(null);
   const [sendingPhoneJobId, setSendingPhoneJobId] = React.useState<string | null>(null);
   const [phoneSentNoticeJobId, setPhoneSentNoticeJobId] = React.useState<string | null>(null);
+  const [copiedPinJobId, setCopiedPinJobId] = React.useState<string | null>(null);
 
   const renderCourierPhoneShareBox = (job: DeliveryJob) => {
     const sharedPhone = sanitizeContactPhone(job.logisticsPhone);
@@ -173,16 +179,69 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
     }
 
     if (job.status === "in_transit") {
+      const sentPin = job.deliveryPin || job.deliveryOtp || "";
+      const pinWasSent = Boolean(job.deliveryPinSent && sentPin);
+      const isSendingPin = sendingPinJobId === job.id;
+
+      if (!pinWasSent) {
+        return (
+          <button
+            type="button"
+            disabled={loading || isSendingPin}
+            onClick={() => onSendDeliveryPinToBuyer?.(job)}
+            className="w-full min-h-[44px] h-auto py-2.5 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 text-center leading-snug shadow-md shadow-emerald-600/20 cursor-pointer border-none active:scale-95 disabled:opacity-50"
+          >
+            <Send className="w-4 h-4 shrink-0" />
+            <span>{isSendingPin ? "Sending Delivery PIN..." : "Send Delivery PIN to Buyer"}</span>
+          </button>
+        );
+      }
+
       return (
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => openOtpModal(job, "buyer")}
-          className="w-full min-h-[44px] h-auto py-2.5 px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 text-center leading-snug shadow-md shadow-emerald-600/20 cursor-pointer border-none active:scale-95"
-        >
-          <ShieldCheck className="w-4 h-4 shrink-0" />
-          <span>Verify Buyer Delivery PIN &amp; Complete Delivery</span>
-        </button>
+        <div className="space-y-2 w-full">
+          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                Delivery PIN Sent to Buyer
+              </span>
+              <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 px-2 py-0.5 rounded-md">
+                Awaiting Buyer Entry
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800/60 rounded-lg px-3 py-2">
+              <span className="font-mono text-lg font-black tracking-[0.22em] text-emerald-700 dark:text-emerald-300 tabular-nums">
+                {sentPin}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(sentPin);
+                  setCopiedPinJobId(job.id);
+                  setTimeout(() => {
+                    setCopiedPinJobId((curr) => (curr === job.id ? null : curr));
+                  }, 2000);
+                }}
+                className="px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer border border-emerald-200 dark:border-emerald-800"
+              >
+                <Copy className="w-3 h-3" />
+                {copiedPinJobId === job.id ? "Copied" : "Copy PIN"}
+              </button>
+            </div>
+            <p className="text-[10px] font-medium text-slate-600 dark:text-zinc-300 leading-snug">
+              Share this PIN with {job.buyerName} upon handover. Once the buyer enters it in Order Tracking or email, delivery completes automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={loading || isSendingPin}
+            onClick={() => onSendDeliveryPinToBuyer?.(job)}
+            className="w-full min-h-[38px] py-2 px-3 bg-slate-900 dark:bg-zinc-800 hover:bg-slate-800 dark:hover:bg-zinc-700 text-white rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 cursor-pointer border-none disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5 shrink-0" />
+            <span>{isSendingPin ? "Resending PIN..." : "Resend Delivery PIN to Buyer"}</span>
+          </button>
+        </div>
       );
     }
 
@@ -201,7 +260,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
             </span>
           </h3>
           <p className="text-xs text-slate-700 dark:text-zinc-200 mt-0.5">
-            Seller Handover PIN → In Transit → Out for Delivery → Buyer PIN Verification
+            Seller Handover PIN → In Transit → Out for Delivery → Send Delivery PIN to Buyer
           </p>
         </div>
 
@@ -412,7 +471,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
               key: "in_transit" as const,
               num: 3,
               title: "Out for Delivery",
-              subtitle: "At doorstep • Buyer PIN required",
+              subtitle: "At doorstep • Send Delivery PIN to buyer",
               count: stageInTransitCount,
               borderAccent: "border-orange-200 dark:border-orange-900/40",
               badgeCls: "bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300",

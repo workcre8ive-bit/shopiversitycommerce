@@ -337,7 +337,7 @@ export default function AdminAiAssistantPanel({
       </div>
 
       {/* Quick Prompts */}
-      <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200 dark:border-zinc-800 flex items-center gap-2 overflow-x-auto no-scrollbar">
+      <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center gap-2">
         <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
         {SUGGESTED_PROMPTS.map((chip) => (
           <button
@@ -345,7 +345,7 @@ export default function AdminAiAssistantPanel({
             type="button"
             onClick={() => submitQuery(chip)}
             disabled={loading}
-            className="shrink-0 px-2.5 py-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800/80 hover:border-orange-500 text-[11px] font-medium text-slate-700 dark:text-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
+            className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800/80 hover:border-orange-500 text-[11px] font-medium text-slate-700 dark:text-zinc-200 transition-colors cursor-pointer"
           >
             {chip}
           </button>

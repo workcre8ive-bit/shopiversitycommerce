@@ -37,13 +37,20 @@ import {
 import { handleFirestoreError, OperationType } from "../lib/firebase-errors";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
-import { notifyOrderPlaced, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import {
+  notifyOrderPlaced,
+  triggerTemplatedEmail,
+  syncUnpaidOrdersForReminders,
+  trackAbandonedProductEvent,
+  notifyProductLifecycleChange
+} from "../utils/orderEmailNotifications";
 import { clampOneDollarUsd, formatUsd } from "../lib/oneDollarRate";
 import {
   formatCartReservationRemaining,
   pruneExpiredCartItems,
   resolveAvailableStockForCartItem,
 } from "../lib/cartStock";
+import { trackUserInteraction } from "../utils/interactionTracker";
 
 interface CartPageProps {
   cart: CartItem[];
@@ -284,7 +291,6 @@ export default function CartPage({
         }
         const uniqueOrderId = sellerOrderIdMap[item.sellerId];
         const uniqueProductId = `PRD-${randPrd}`;
-        const deliveryOtp = generateSixDigitPin();
         const sellerHandoverPin = generateSixDigitPin();
 
         const resolvedRate = validatedOneDollar?.exchangeRateUsdToNgn || item.exchangeRateUsdToNgn;
@@ -295,8 +301,6 @@ export default function CartPage({
         const orderData: any = {
           uniqueOrderId,
           uniqueProductId,
-          deliveryOtp,
-          deliveryPin: deliveryOtp,
           sellerHandoverPin,
           sellerHandoverOtp: sellerHandoverPin,
           buyerId: auth.currentUser!.uid,
@@ -394,6 +398,22 @@ export default function CartPage({
             sellerId: item.sellerId,
             productName: item.name,
             commissionRate
+          });
+          void trackUserInteraction({
+            action: "order_placed",
+            productId: item.productId,
+            productName: item.name,
+            productPrice: Number(orderData.itemSubtotal || itemTotal || 0),
+            productImageUrl: item.imageUrl,
+            category: prodData?.category,
+            sellerId: item.sellerId,
+            sellerName: orderData.sellerName,
+            quantity: Number(item.quantity || 1),
+            amountPaid: Number(itemTotal || 0),
+            orderId,
+            isOneDollar: Boolean(isOneDollarItem),
+            notes: `Checkout (${orderData.paymentMethod || "online"} · ${orderData.deliveryType || "delivery"})`,
+            user: currentUser || { uid: auth.currentUser?.uid }
           });
         } catch (error) {
           handleFirestoreError(error, OperationType.CREATE, "orders");
@@ -496,8 +516,6 @@ export default function CartPage({
                 estimatedDeliveryTimeline: sellerSchedule,
                 deliveryTime: prodData.deliveryTime || 1,
                 deliveryTimeUnit: prodData.deliveryTimeUnit || "days",
-                deliveryOtp,
-                deliveryPin: deliveryOtp,
                 sellerHandoverPin,
                 sellerHandoverOtp: sellerHandoverPin,
                 createdAt: new Date().toISOString(),
@@ -574,7 +592,21 @@ export default function CartPage({
           logisticsPartner: bookedLogisticsPartner
         });
 
-        // 5. Stock alert notifications (in-app + S-36/S-37 Brevo emails)
+        if (!isPaid && orderId) {
+          void syncUnpaidOrdersForReminders([{ ...orderData, orderId }], buyerEmail, orderData.buyerName);
+        }
+        if (orderId) {
+          void trackAbandonedProductEvent({
+            action: "convert",
+            userId: auth.currentUser?.uid,
+            buyerEmail,
+            buyerName: orderData.buyerName,
+            items: [{ productId: item.productId }]
+          });
+        }
+
+        // 5. Stock alert notifications (in-app + S-36/S-37 Brevo emails) + notify interested buyers
+        const resolvedInitialStock = Number(prodData?.initialStock || item.maxStock || item.quantity || 0);
         if (newStock <= 0) {
           try {
             await addDoc(collection(db, "notifications"), {
@@ -600,7 +632,22 @@ export default function CartPage({
             },
             idempotencyKey: `out_of_stock_${item.productId}_${orderId}`
           });
-        } else if (newStock <= 5) {
+          void notifyProductLifecycleChange({
+            productId: item.productId,
+            productName: item.name,
+            sellerId: item.sellerId,
+            sellerEmail: dbSellerEmail,
+            sellerName: dbSellerName,
+            price: unitPriceNgn,
+            previousStock: prodData?.stock !== undefined ? Number(prodData.stock) : (newStock + item.quantity),
+            stock: 0,
+            initialStock: resolvedInitialStock,
+            previousStatus: prodData?.status || "active",
+            status: "inactive",
+            eventType: "checkout_stock",
+            skipSellerStockEmail: true
+          });
+        } else if (newStock <= 5 || (resolvedInitialStock > 0 && newStock <= 0.2 * resolvedInitialStock)) {
           void triggerTemplatedEmail({
             templateId: "seller_product_low_stock",
             recipientEmail: dbSellerEmail,
@@ -612,6 +659,21 @@ export default function CartPage({
               stock_remaining: `${newStock} unit${newStock === 1 ? "" : "s"}`
             },
             idempotencyKey: `low_stock_${item.productId}_${newStock}_${orderId}`
+          });
+          void notifyProductLifecycleChange({
+            productId: item.productId,
+            productName: item.name,
+            sellerId: item.sellerId,
+            sellerEmail: dbSellerEmail,
+            sellerName: dbSellerName,
+            price: unitPriceNgn,
+            previousStock: prodData?.stock !== undefined ? Number(prodData.stock) : (newStock + item.quantity),
+            stock: newStock,
+            initialStock: resolvedInitialStock,
+            previousStatus: prodData?.status || "active",
+            status: prodData?.status || "active",
+            eventType: "checkout_stock",
+            skipSellerStockEmail: true
           });
         }
       });

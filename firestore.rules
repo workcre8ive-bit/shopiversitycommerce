@@ -462,7 +462,8 @@ service cloud.firestore {
             'logisticsAssignedAt', 'logisticsAcceptedAt', 'logisticsTimeline', 'deliveryTime', 'deliveryTimeUnit',
             'deliveryPrice', 'deliveryFee', 'totalPrice', 'itemSubtotal', 'handoverVerified', 'handoverVerifiedAt',
             'buyerDeliveryConfirmed', 'buyerDeliveryConfirmedAt', 'deliveryOtp', 'pickupOtp', 'handoverCode',
-            'deliveryPin', 'sellerHandoverPin', 'sellerHandoverOtp', 'sellerHandoverVerified', 'sellerHandoverVerifiedAt',
+            'deliveryPin', 'deliveryPinSent', 'deliveryPinSentAt', 'deliveryPinVerified', 'deliveryPinVerifiedAt',
+            'sellerHandoverPin', 'sellerHandoverOtp', 'sellerHandoverVerified', 'sellerHandoverVerifiedAt',
             'payoutStatus', 'deliveryAttemptStatus', 'deliveredWorkFileUrl', 'logisticsEmail', 'sellerAddress', 'pickupAddress'
           ]) &&
           request.resource.data.buyerId == resource.data.buyerId &&

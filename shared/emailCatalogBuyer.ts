@@ -927,5 +927,244 @@ export const BUYER_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     requiredVariables: ["buyer_name", "recipient_email", "event_timestamp", "dashboard_url", "support_email"],
     sendingConditions: "Send once immediately when buyer account purge succeeds.",
     recommendedSchedule: "Immediate (Real-time)"
+  },
+  {
+    id: "buyer_order_unpaid_12h_reminder",
+    code: "B-32",
+    name: "Unpaid Order 12-Hour Payment Reminder",
+    recipientCategory: "buyer",
+    section: "Shopping and Orders",
+    classification: "transactional",
+    subjectTemplate: "Payment Reminder (12 Hours Pending): Complete Order {{order_id}} - {{product_name}}",
+    previewTextTemplate: "Your order {{order_id}} has not been paid for yet after 12 hours. Complete payment on Shopiversity.",
+    badgeLabel: "12-HOUR PAYMENT REMINDER",
+    badgeColor: "#f59e0b",
+    heroTitleTemplate: "Your Order Is Still Awaiting Payment",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "This is a friendly reminder that you placed order {{order_id}} for {{product_name}} from {{seller_name}} over 12 hours ago, and payment has not been completed yet.",
+      "Complete your payment inside your Orders page so your seller can prioritize fulfillment under full Shopiversity Escrow protection before stock holds expire."
+    ],
+    detailRows: [
+      { label: "Order Reference", valueTemplate: "{{order_id}}" },
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Amount Due", valueTemplate: "{{order_total}}" },
+      { label: "Pending Duration", valueTemplate: "12+ Hours Unpaid" }
+    ],
+    ctaLabel: "Complete Payment Now",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "order.unpaid_12h_reminder",
+    requiredVariables: ["buyer_name", "order_id", "product_name", "seller_name", "order_total", "dashboard_url", "support_email"],
+    sendingConditions: "Send automatically once when an active order remains unpaid (`paymentStatus !== 'paid'`) 12 hours after creation.",
+    recommendedSchedule: "12 hours after order creation if unpaid"
+  },
+  {
+    id: "buyer_abandoned_product_2d",
+    code: "B-33",
+    name: "Abandoned Product Reminder (2 Days)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "2-Day Reminder: Still thinking about {{product_name}}?",
+    previewTextTemplate: "You left {{product_name}} behind 2 days ago. Complete your order before campus stock runs out.",
+    badgeLabel: "2-DAY REMINDER",
+    badgeColor: "#ff6b00",
+    heroTitleTemplate: "{{product_name}} Is Still Waiting for You",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "Two days ago you showed interest in {{product_name}} from {{seller_name}} on Shopiversity, and it is still available.",
+      "Campus vendor inventory moves quickly. Check back now to complete your purchase securely with Shopiversity Escrow protection."
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Merchant", valueTemplate: "{{seller_name}}", hideIfEmptyVar: "seller_name" },
+      { label: "Reminder Window", valueTemplate: "2 Days" }
+    ],
+    ctaLabel: "View Product on Shopiversity",
+    ctaUrlTemplate: "{{product_url}}",
+    triggerEvent: "product.abandoned_2d",
+    requiredVariables: ["buyer_name", "product_name", "order_total", "seller_name", "product_url", "dashboard_url", "support_email"],
+    sendingConditions: "Send 2 days (48 hours) after cart/product abandonment if not yet purchased and product remains in stock.",
+    recommendedSchedule: "2 days after abandonment"
+  },
+  {
+    id: "buyer_abandoned_product_7d",
+    code: "B-34",
+    name: "Abandoned Product Reminder (1 Week)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "1-Week Check-In: {{product_name}} is still available on Shopiversity",
+    previewTextTemplate: "It has been 1 week since you saved or carted {{product_name}}. Grab yours while it is still available.",
+    badgeLabel: "1-WEEK REMINDER",
+    badgeColor: "#ea580c",
+    heroTitleTemplate: "Don't Miss Out on {{product_name}}",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "It has been 1 week since you added {{product_name}} by {{seller_name}} without completing checkout.",
+      "Popular student items sell out fast across campus. Revisit the listing now to lock in yours with verified campus fulfillment."
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Current Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Merchant", valueTemplate: "{{seller_name}}", hideIfEmptyVar: "seller_name" },
+      { label: "Reminder Window", valueTemplate: "1 Week" }
+    ],
+    ctaLabel: "Complete Your Order",
+    ctaUrlTemplate: "{{product_url}}",
+    triggerEvent: "product.abandoned_7d",
+    requiredVariables: ["buyer_name", "product_name", "order_total", "seller_name", "product_url", "dashboard_url", "support_email"],
+    sendingConditions: "Send 7 days (1 week) after abandonment if still unpurchased and available.",
+    recommendedSchedule: "7 days after abandonment"
+  },
+  {
+    id: "buyer_abandoned_product_30d",
+    code: "B-35",
+    name: "Abandoned Product Reminder (1 Month)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "1-Month Reminder: Are you still looking for {{product_name}}?",
+    previewTextTemplate: "Your saved item {{product_name}} is still listed on Shopiversity — check live availability today.",
+    badgeLabel: "1-MONTH REMINDER",
+    badgeColor: "#9333ea",
+    heroTitleTemplate: "Still Searching for {{product_name}}?",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "About a month ago you explored {{product_name}} from {{seller_name}} on Shopiversity.",
+      "If you still need it on campus, tap below to check live stock, updated details, or similar deals from verified student vendors."
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Listed Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Merchant", valueTemplate: "{{seller_name}}", hideIfEmptyVar: "seller_name" },
+      { label: "Reminder Window", valueTemplate: "1 Month" }
+    ],
+    ctaLabel: "Check Live Listing",
+    ctaUrlTemplate: "{{product_url}}",
+    triggerEvent: "product.abandoned_30d",
+    requiredVariables: ["buyer_name", "product_name", "order_total", "seller_name", "product_url", "dashboard_url", "support_email"],
+    sendingConditions: "Send 30 days (1 month) after abandonment if still unpurchased and available.",
+    recommendedSchedule: "30 days after abandonment"
+  },
+  {
+    id: "buyer_product_low_stock",
+    code: "B-36",
+    name: "Product Low on Stock Alert (Buyer)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "Hurry! Only {{stock_count}} left of {{product_name}} on Shopiversity",
+    previewTextTemplate: "An item in your wishlist or cart ({{product_name}}) is almost sold out.",
+    badgeLabel: "LOW STOCK ALERT",
+    badgeColor: "#f59e0b",
+    heroTitleTemplate: "Almost Gone: Low Stock on {{product_name}}",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "\"{{product_name}}\" from {{seller_name}} is running low on stock, with only {{stock_count}} left.",
+      "Since you saved or added this item earlier, we wanted to give you an early heads-up before it sells out."
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Remaining Stock", valueTemplate: "{{stock_count}}" },
+      { label: "Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Merchant", valueTemplate: "{{seller_name}}", hideIfEmptyVar: "seller_name" }
+    ],
+    ctaLabel: "Grab It Before It Sells Out",
+    ctaUrlTemplate: "{{product_url}}",
+    triggerEvent: "product.buyer_low_stock",
+    requiredVariables: ["buyer_name", "product_name", "stock_count", "order_total", "seller_name", "product_url", "dashboard_url", "support_email"],
+    sendingConditions: "Send to wishlist/cart watchers when product stock drops to low-stock threshold (`1 <= stock <= 5`).",
+    recommendedSchedule: "Immediate upon low stock transition"
+  },
+  {
+    id: "buyer_product_unavailable",
+    code: "B-37",
+    name: "Product Currently Not Available Alert (Buyer)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "Availability Update: {{product_name}} Is Currently Not Available",
+    previewTextTemplate: "{{product_name}} is temporarily unavailable or sold out on Shopiversity.",
+    badgeLabel: "NOT AVAILABLE",
+    badgeColor: "#dc2626",
+    heroTitleTemplate: "{{product_name}} Is Currently Unavailable",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "We wanted to let you know that \"{{product_name}}\" from {{seller_name}} is currently not available ({{availability_status}}).",
+      "We will automatically notify you if the vendor restocks or reactivates this item, or you can browse similar listings on the Shopiversity marketplace."
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Availability", valueTemplate: "{{availability_status}}" },
+      { label: "Merchant", valueTemplate: "{{seller_name}}", hideIfEmptyVar: "seller_name" }
+    ],
+    ctaLabel: "Browse Similar Items",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "product.buyer_unavailable",
+    requiredVariables: ["buyer_name", "product_name", "availability_status", "seller_name", "dashboard_url", "support_email"],
+    sendingConditions: "Send to interested buyers when stock reaches 0 or product is deactivated/hibernated/removed.",
+    recommendedSchedule: "Immediate upon unavailability"
+  },
+  {
+    id: "buyer_product_back_in_stock",
+    code: "B-38",
+    name: "Product Back in Stock Alert (Buyer)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "Back in Stock: {{product_name}} Is Available Again!",
+    previewTextTemplate: "Good news — {{product_name}} has just been restocked on Shopiversity.",
+    badgeLabel: "BACK ON STOCK",
+    badgeColor: "#10b981",
+    heroTitleTemplate: "Good News! {{product_name}} Is Back in Stock",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "\"{{product_name}}\" from {{seller_name}} is back in stock with {{stock_count}} ready for campus delivery or pickup.",
+      "Order now before this restock sells out again."
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Available Stock", valueTemplate: "{{stock_count}}" },
+      { label: "Current Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Merchant", valueTemplate: "{{seller_name}}", hideIfEmptyVar: "seller_name" }
+    ],
+    ctaLabel: "Order Back-in-Stock Item",
+    ctaUrlTemplate: "{{product_url}}",
+    triggerEvent: "product.buyer_back_in_stock",
+    requiredVariables: ["buyer_name", "product_name", "stock_count", "order_total", "seller_name", "product_url", "dashboard_url", "support_email"],
+    sendingConditions: "Send to cart/abandoned/interested buyers when a previously out-of-stock or inactive product becomes available again.",
+    recommendedSchedule: "Immediate upon restock"
+  },
+  {
+    id: "buyer_product_updated",
+    code: "B-39",
+    name: "Product Details Updated Notification (Buyer)",
+    recipientCategory: "buyer",
+    section: "Customer Engagement",
+    classification: "marketing",
+    subjectTemplate: "Listing Updated: {{product_name}} by {{seller_name}}",
+    previewTextTemplate: "A product you saved or carted ({{product_name}}) was recently updated by the seller.",
+    badgeLabel: "PRODUCT UPDATED",
+    badgeColor: "#3b82f6",
+    heroTitleTemplate: "{{product_name}} Was Updated",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "{{seller_name}} recently updated details for \"{{product_name}}\", an item you saved or viewed on Shopiversity.",
+      "Summary of updates: {{update_summary}}"
+    ],
+    detailRows: [
+      { label: "Product", valueTemplate: "{{product_name}}" },
+      { label: "Updates", valueTemplate: "{{update_summary}}" },
+      { label: "Current Price", valueTemplate: "{{order_total}}", hideIfEmptyVar: "order_total" },
+      { label: "Available Stock", valueTemplate: "{{stock_count}}", hideIfEmptyVar: "stock_count" }
+    ],
+    ctaLabel: "Inspect Updated Listing",
+    ctaUrlTemplate: "{{product_url}}",
+    triggerEvent: "product.buyer_updated",
+    requiredVariables: ["buyer_name", "product_name", "update_summary", "order_total", "stock_count", "seller_name", "product_url", "dashboard_url", "support_email"],
+    sendingConditions: "Send to wishlist/cart watchers when the seller edits an existing published product.",
+    recommendedSchedule: "Immediate upon listing edit"
   }
 ];

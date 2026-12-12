@@ -66,6 +66,12 @@ import ChatView from "./components/Chat/ChatView";
 import TermsAndConditions from "./components/TermsAndConditions";
 import { trackUserInteraction } from "./utils/interactionTracker";
 import { ensurePrimaryAdminUnbanned } from "./utils/adminUnban";
+import {
+  syncUnpaidOrdersForReminders,
+  trackAbandonedProductEvent,
+  syncProductInterestWatcher,
+  triggerScheduledReminderSweep
+} from "./utils/orderEmailNotifications";
 import PrivacyPolicy from "./components/PrivacyPolicy";
 import CookiesPolicy from "./components/CookiesPolicy";
 import RefundPolicy from "./components/RefundPolicy";
@@ -126,7 +132,7 @@ import {
   Truck,
   ShieldAlert,
   UserPlus,
-  DollarSign
+  Heart
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -602,6 +608,132 @@ export default function App() {
       cleanupExpiredCart();
     }
   }, [activeTab, cleanupExpiredCart]);
+
+  const syncedEmailReminderUidRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!currentUser?.uid || !auth.currentUser) {
+      syncedEmailReminderUidRef.current = null;
+      return;
+    }
+    const cleanEmail = (currentUser.email || auth.currentUser.email || "").trim().toLowerCase();
+    if (!cleanEmail || syncedEmailReminderUidRef.current === currentUser.uid) return;
+    syncedEmailReminderUidRef.current = currentUser.uid;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const ordersSnap = await getDocs(
+          query(collection(db, "orders"), where("buyerId", "==", currentUser.uid), limit(40))
+        );
+        if (cancelled) return;
+        const userOrders = ordersSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+        if (userOrders.length > 0) {
+          await syncUnpaidOrdersForReminders(userOrders, cleanEmail, currentUser.displayName);
+        }
+
+        const now = Date.now();
+        const activeCart = pruneExpiredCartItems(cart, now);
+        if (activeCart.length > 0) {
+          await trackAbandonedProductEvent({
+            action: "sync",
+            userId: currentUser.uid,
+            buyerEmail: cleanEmail,
+            buyerName: currentUser.displayName,
+            items: activeCart.map((c) => {
+              const matchedProd = products.find((p) => p.id === c.productId);
+              return {
+                productId: c.productId,
+                productName: c.name,
+                productPrice: c.price,
+                productImageUrl: c.imageUrl,
+                sellerId: c.sellerId,
+                sellerName: matchedProd?.sellerName,
+                stock: matchedProd?.stock ?? c.maxStock,
+                isAvailable: matchedProd ? !matchedProd.isDeleted && matchedProd.status !== "inactive" && (matchedProd.stock === undefined || matchedProd.stock > 0) : true,
+                source: "cart" as const,
+                addedAt: parseCartAddedAt(c.addedAt) ?? now
+              };
+            })
+          });
+          await Promise.all(
+            activeCart.map((c) => {
+              const matchedProd = products.find((p) => p.id === c.productId);
+              return syncProductInterestWatcher({
+                action: "add",
+                productId: c.productId,
+                productName: c.name,
+                productPrice: c.price,
+                stock: matchedProd?.stock ?? c.maxStock,
+                sellerId: c.sellerId,
+                sellerName: matchedProd?.sellerName,
+                userId: currentUser.uid,
+                email: cleanEmail,
+                name: currentUser.displayName,
+                interestType: "cart"
+              });
+            })
+          );
+        }
+
+        const wishlistSnap = await getDocs(
+          query(collection(db, "wishlists"), where("userId", "==", currentUser.uid), limit(50))
+        );
+        if (cancelled) return;
+        const wishlistItems = wishlistSnap.docs
+          .map((d) => d.data() as any)
+          .filter((w) => Boolean(w?.productId));
+        if (wishlistItems.length > 0) {
+          await trackAbandonedProductEvent({
+            action: "sync",
+            userId: currentUser.uid,
+            buyerEmail: cleanEmail,
+            buyerName: currentUser.displayName,
+            items: wishlistItems.map((w) => {
+              const matchedProd = products.find((p) => p.id === w.productId);
+              return {
+                productId: w.productId,
+                productName: w.productName || matchedProd?.name,
+                productPrice: Number(w.productPrice ?? matchedProd?.price ?? 0),
+                productImageUrl: w.productImageUrl || matchedProd?.imageUrl,
+                sellerId: w.sellerId || matchedProd?.sellerId,
+                sellerName: w.sellerName || matchedProd?.sellerName,
+                stock: matchedProd?.stock,
+                isAvailable: matchedProd ? !matchedProd.isDeleted && matchedProd.status !== "inactive" && (matchedProd.stock === undefined || matchedProd.stock > 0) : true,
+                source: "wishlist" as const,
+                addedAt: w.createdAt || now
+              };
+            })
+          });
+          await Promise.all(
+            wishlistItems.map((w) => {
+              const matchedProd = products.find((p) => p.id === w.productId);
+              return syncProductInterestWatcher({
+                action: "add",
+                productId: w.productId,
+                productName: w.productName || matchedProd?.name,
+                productPrice: Number(w.productPrice ?? matchedProd?.price ?? 0),
+                stock: matchedProd?.stock,
+                sellerId: w.sellerId || matchedProd?.sellerId,
+                sellerName: w.sellerName || matchedProd?.sellerName,
+                userId: currentUser.uid,
+                email: cleanEmail,
+                name: currentUser.displayName,
+                interestType: "wishlist"
+              });
+            })
+          );
+        }
+
+        await triggerScheduledReminderSweep();
+      } catch (err) {
+        console.warn("[EMAIL ENGINE] Initial session sync notice:", err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.uid, currentUser?.email, currentUser?.displayName, cart, products]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -2096,6 +2228,26 @@ export default function App() {
       quantity: 1,
       user: currentUser
     });
+    void trackAbandonedProductEvent({
+      action: "add",
+      userId: currentUser.uid,
+      buyerEmail: currentUser.email || auth.currentUser?.email,
+      buyerName: currentUser.displayName,
+      items: [
+        {
+          productId: listing.productId,
+          productName: listing.productName,
+          productPrice: itemNgn,
+          productImageUrl: listing.imageUrl,
+          sellerId: listing.sellerId,
+          sellerName: listing.sellerName,
+          stock: listing.stock,
+          isAvailable: listing.stock > 0,
+          source: "cart",
+          addedAt: now
+        }
+      ]
+    });
   };
 
   const handleAddToCart = async (product: Product, menuItem?: any, ticketTier?: any, formResponses?: Record<string, string>) => {
@@ -2201,6 +2353,43 @@ export default function App() {
         sellerName: product.sellerName,
         quantity: itemQuantity,
         user: currentUser
+      });
+      const cartEmail = currentUser.email || auth.currentUser?.email;
+      const cartItemName = menuItem ? `${product.name} - ${menuItem.name}` : (ticketTier ? `${product.name} (${ticketTier.name})` : product.name);
+      const cartItemPrice = Number(menuItem ? menuItem.price : (ticketTier ? ticketTier.price : product.price)) || 0;
+      const cartItemImg = menuItem?.imageUrl || ticketTier?.imageUrl || product.imageUrl;
+      void trackAbandonedProductEvent({
+        action: "add",
+        userId: currentUser.uid,
+        buyerEmail: cartEmail,
+        buyerName: currentUser.displayName,
+        items: [
+          {
+            productId: product.id,
+            productName: cartItemName,
+            productPrice: cartItemPrice,
+            productImageUrl: cartItemImg,
+            sellerId: product.sellerId,
+            sellerName: product.sellerName,
+            stock: maxStock,
+            isAvailable: maxStock === undefined || maxStock > 0,
+            source: "cart",
+            addedAt: now
+          }
+        ]
+      });
+      void syncProductInterestWatcher({
+        action: "add",
+        productId: product.id,
+        productName: product.name,
+        productPrice: Number(product.price || 0),
+        stock: maxStock,
+        sellerId: product.sellerId,
+        sellerName: product.sellerName,
+        userId: currentUser.uid,
+        email: cartEmail,
+        name: currentUser.displayName,
+        interestType: "cart"
       });
       try {
         await addDoc(collection(db, "analytics"), {
@@ -2615,69 +2804,66 @@ export default function App() {
         {activeTab === "one-dollar" && (
           <span className="hidden sm:inline-block text-xs font-bold text-[#ff6b00] font-sans">One Dollar ($1)</span>
         )}
+        {activeTab === "wishlist" && (
+          <span className="hidden sm:inline-block text-xs font-bold text-rose-600 dark:text-rose-400 font-sans">My Wishlist</span>
+        )}
         {activeTab === "admin" && (
           <span className="hidden sm:inline-block text-xs font-bold text-indigo-600 dark:text-indigo-400 font-sans">Admin Operations</span>
         )}
 
-        {/* Right actions: One Dollar, Theme toggle, Cart / Sign Up, and Sign Out */}
+        {/* Right actions: Wishlist, Theme toggle, Cart / Sign Up, and Sign Out */}
         <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-          {currentUser?.state !== "Logistics Partner" && currentUser?.role !== "logistics" && (
+          {currentUser?.state !== "Logistics Partner" &&
+            currentUser?.role !== "logistics" &&
+            currentUser?.activeRole !== ("logistics" as any) &&
+            activeTab !== "logistics" &&
+            !(
+              currentUser &&
+              auth.currentUser &&
+              (activeRole === "seller" ||
+                currentUser?.role === "seller" ||
+                currentUser?.activeRole === "seller")
+            ) && (
             <button
-              id="header-one-dollar-btn"
+              id="header-wishlist-btn"
               type="button"
               onClick={() => {
                 setPendingOneDollarListing(null);
                 setViewingProduct(null);
                 setViewingSellerId(null);
-                setActiveTab("one-dollar");
+                setActiveTab("wishlist");
               }}
               className={cn(
-                "min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-black transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 border",
-                activeTab === "one-dollar"
-                  ? "bg-[#ff6b00] text-white border-[#ff6b00] shadow-sm shadow-orange-500/20"
-                  : "bg-orange-50/90 hover:bg-orange-100 dark:bg-orange-950/30 dark:hover:bg-orange-950/50 text-[#ff6b00] border-orange-200/80 dark:border-orange-800/50"
+                "relative min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 border",
+                activeTab === "wishlist"
+                  ? "bg-rose-500 text-white border-rose-500 shadow-sm shadow-rose-500/20"
+                  : "bg-rose-50/90 hover:bg-rose-100 dark:bg-rose-950/30 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 border-rose-200/80 dark:border-rose-800/50"
               )}
-              title="Browse One Dollar ($1) Marketplace"
+              aria-label="Open Wishlist"
+              title="My Wishlist"
             >
-              <DollarSign className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden min-[380px]:inline">One Dollar</span>
-              <span className="min-[380px]:hidden">$1</span>
+              <Heart
+                className={cn(
+                  "w-4 h-4 shrink-0",
+                  activeTab === "wishlist"
+                    ? "fill-white"
+                    : ((currentUser?.wishlistProductIds?.length || 0) > 0 ? "fill-rose-500/20" : "")
+                )}
+              />
+              {(currentUser?.wishlistProductIds?.length || 0) > 0 && (
+                <span
+                  className={cn(
+                    "px-1.5 py-0.5 rounded-full text-[9px] font-black leading-none",
+                    activeTab === "wishlist" ? "bg-white text-rose-600" : "bg-rose-500 text-white"
+                  )}
+                >
+                  {currentUser?.wishlistProductIds?.length}
+                </span>
+              )}
             </button>
           )}
           {(!currentUser || !auth.currentUser) ? (
             <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-              <button 
-                id="header-signin-btn"
-                type="button"
-                onClick={async () => {
-                  if (typeof window !== "undefined") {
-                    sessionStorage.removeItem("shopiversity_verifying_email");
-                    sessionStorage.removeItem("shopiversity_in_signup");
-                    sessionStorage.removeItem("shopiversity_google_pending");
-                    sessionStorage.setItem("shopiversity_auth_mode", "login");
-                  }
-                  if (auth.currentUser && !currentUser?.isVerified) {
-                    await signOut(auth).catch(() => {});
-                    setCurrentUser(null);
-                  }
-                  isVerifyingNewSignupRef.current = false;
-                  setIsVerifyingNewSignup(false);
-                  setPendingVerificationEmail("");
-                  setViewingProduct(null);
-                  setViewingSellerId(null);
-                  setAuthMode("login");
-                  setActiveTab("auth");
-                }}
-                className={cn(
-                  "min-h-[32px] sm:min-h-[38px] px-2 sm:px-3.5 py-1 sm:py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 touch-manipulation select-none active:scale-95 flex items-center justify-center border",
-                  (activeTab === "auth" || (isTabRestricted && authMode === "login"))
-                    ? "bg-slate-900 dark:bg-white text-white dark:text-zinc-900 border-slate-900 dark:border-white shadow-sm"
-                    : "bg-slate-100/90 hover:bg-slate-200/80 dark:bg-zinc-800/90 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 border-slate-200/80 dark:border-zinc-700/80"
-                )}
-                title="Log In / Sign In"
-              >
-                <span>Sign In</span>
-              </button>
               <button 
                 id="header-signup-btn"
                 type="button"
@@ -3649,7 +3835,70 @@ export default function App() {
                   })()}
                 </div>
               </motion.div>
-            ) : (activeTab === "dashboard" || activeTab === "wishlist") && activeRole === "buyer" && currentUser?.role !== "seller" && currentUser?.activeRole !== "seller" && currentUser?.state !== "Logistics Partner" && currentUser?.role !== "logistics" ? (
+            ) : activeTab === "wishlist" ? (
+              currentUser ? (
+                <motion.div
+                  key="wishlist-view"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                >
+                  <BuyerDashboard 
+                    user={currentUser} 
+                    setActiveTab={setActiveTab} 
+                    onBack={handleGoBack} 
+                    initialSection="wishlist"
+                  />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="wishlist-guest"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
+                  className="max-w-lg mx-auto my-12 px-6 py-10 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm text-center space-y-5"
+                >
+                  <div className="w-16 h-16 mx-auto rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-500 flex items-center justify-center">
+                    <Heart className="w-8 h-8 fill-rose-500/20" />
+                  </div>
+                  <div className="space-y-2">
+                    <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Your Campus Wishlist</h2>
+                    <p className="text-sm text-slate-600 dark:text-zinc-400">
+                      Save favorite products and receive instant email alerts when stock drops low, items are updated, or sold-out listings come back in stock.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("signup");
+                        setActiveTab("signup");
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-[#ff6b00] hover:bg-[#ea6200] text-white text-sm font-bold shadow-sm shadow-orange-500/20 transition-all cursor-pointer border-none"
+                    >
+                      Sign Up Free
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode("login");
+                        setActiveTab("auth");
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 text-sm font-bold transition-all cursor-pointer border-none"
+                    >
+                      Log In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("market")}
+                      className="px-4 py-2.5 rounded-xl text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-white text-sm font-semibold transition-all cursor-pointer border-none bg-transparent"
+                    >
+                      Browse Market
+                    </button>
+                  </div>
+                </motion.div>
+              )
+            ) : activeTab === "dashboard" && activeRole === "buyer" && currentUser?.role !== "seller" && currentUser?.activeRole !== "seller" && currentUser?.state !== "Logistics Partner" && currentUser?.role !== "logistics" ? (
               <motion.div
                 key="buyer-dashboard"
                 initial={{ opacity: 0, y: 10 }}
@@ -3660,7 +3909,6 @@ export default function App() {
                   user={currentUser} 
                   setActiveTab={setActiveTab} 
                   onBack={handleGoBack} 
-                  initialSection={activeTab === "wishlist" ? "wishlist" : undefined}
                 />
               </motion.div>
             ) : (activeTab === "dashboard" || activeTab === "overview" || activeTab === "analytics" || activeTab === "add-product" || activeTab === "my-products" || activeTab === "seller-one-dollar" || (activeTab === "orders" && (activeRole === "seller" || currentUser?.role === "seller")) || activeTab === "storefront" || activeTab === "payouts") && (activeRole === "seller" || currentUser?.role === "seller" || currentUser?.activeRole === "seller") ? (
@@ -3809,7 +4057,7 @@ export default function App() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="p-6"
+                className="bg-white text-black min-h-screen"
               >
                 <TermsAndConditions 
                   onBack={handleGoBack} 
@@ -3824,7 +4072,7 @@ export default function App() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="p-6"
+                className="bg-white text-black min-h-screen"
               >
                 <PrivacyPolicy 
                   onBack={handleGoBack} 
@@ -3838,7 +4086,7 @@ export default function App() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="p-6"
+                className="bg-white text-black min-h-screen"
               >
                 <CookiesPolicy 
                   onBack={handleGoBack} 
@@ -3851,7 +4099,7 @@ export default function App() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="p-6"
+                className="bg-white text-black min-h-screen"
               >
                 <RefundPolicy 
                   onBack={handleGoBack} 

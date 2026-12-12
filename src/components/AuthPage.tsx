@@ -51,7 +51,8 @@ import {
   Truck,
   Camera,
   Scan,
-  ShieldCheck
+  ShieldCheck,
+  Download
 } from "lucide-react";
 import Logo from "./Logo";
 import { cn } from "../lib/utils";
@@ -73,8 +74,9 @@ import { compressImage } from "../lib/imageUtils";
 import AuthErrorModal, { AuthErrorModalProps } from "./AuthErrorModal";
 import { SCHOOL_TYPES, NIGERIAN_SCHOOLS } from "../constants/schools";
 import { NIGERIAN_STATES, STATE_CITIES } from "../constants/locations";
-import TermsAndConditions from "./TermsAndConditions";
+import TermsAndConditions, { TERMS_PDF_DATA } from "./TermsAndConditions";
 import PrivacyPolicy from "./PrivacyPolicy";
+import { exportPolicyAsReadOnlyPdf } from "../utils/documentExport";
 import Footer from "./Footer";
 import campusMarketTrading from "../assets/images/campus_market_trading_1788161927669.jpg";
 import campusDeliveryRider from "../assets/images/campus_delivery_rider_1788161947290.jpg";
@@ -3042,7 +3044,7 @@ export default function AuthPage({
 
   if (showTermsPage) {
     return (
-      <div className="min-h-screen bg-white dark:bg-zinc-950 p-6 overflow-y-auto">
+      <div className="min-h-screen bg-white text-black overflow-y-auto">
         <TermsAndConditions 
           onBack={() => setShowTermsPage(false)} 
           onNavigatePrivacy={() => {
@@ -3056,8 +3058,14 @@ export default function AuthPage({
 
   if (showPrivacyPage) {
     return (
-      <div className="min-h-screen bg-white dark:bg-zinc-950 p-6 overflow-y-auto">
-        <PrivacyPolicy onBack={() => setShowPrivacyPage(false)} />
+      <div className="min-h-screen bg-white text-black overflow-y-auto">
+        <PrivacyPolicy
+          onBack={() => setShowPrivacyPage(false)}
+          onNavigateTerms={() => {
+            setShowPrivacyPage(false);
+            setShowTermsPage(true);
+          }}
+        />
       </div>
     );
   }
@@ -4059,6 +4067,11 @@ export default function AuthPage({
                           . <span className="text-red-500 font-bold">*</span>
                         </span>
                       </label>
+                      {!isLogin && !agreedToTerms && (
+                        <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 mt-1.5 pl-6">
+                          Please check the Terms &amp; Conditions box above to activate Sign Up.
+                        </p>
+                      )}
                       {fieldErrors.terms && (
                         <p className="text-[10px] font-bold text-red-500 mt-1 pl-6.5">{fieldErrors.terms}</p>
                       )}
@@ -4068,8 +4081,13 @@ export default function AuthPage({
                   <div className="pt-2">
                     <button 
                       type="submit"
-                      disabled={loading || isVerifyingId}
-                      className="w-full min-h-[44px] sm:min-h-[42px] py-2.5 px-4 bg-gradient-to-b from-[#ffd814] to-[#f7ca00] hover:brightness-95 active:scale-[0.98] text-zinc-950 font-bold rounded-xl border border-[#a88734] transition-all text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 cursor-pointer touch-manipulation select-none whitespace-nowrap disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-[#ff6b00] outline-none"
+                      disabled={loading || isVerifyingId || (!isLogin && !agreedToTerms)}
+                      className={cn(
+                        "w-full min-h-[44px] sm:min-h-[42px] py-2.5 px-4 font-bold rounded-xl border transition-all text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 touch-manipulation select-none whitespace-nowrap focus-visible:ring-2 focus-visible:ring-[#ff6b00] outline-none",
+                        !isLogin && !agreedToTerms
+                          ? "bg-slate-200 dark:bg-zinc-800 text-slate-400 dark:text-zinc-500 border-slate-300 dark:border-zinc-700 cursor-not-allowed opacity-60"
+                          : "bg-gradient-to-b from-[#ffd814] to-[#f7ca00] hover:brightness-95 active:scale-[0.98] text-zinc-950 border-[#a88734] cursor-pointer disabled:opacity-50"
+                      )}
                     >
                       {loading ? (
                         <div className="w-4 h-4 border-2 border-zinc-950 border-t-transparent rounded-full animate-spin" />
@@ -4110,8 +4128,13 @@ export default function AuthPage({
                   <button
                     type="button"
                     onClick={handleGoogleSignIn}
-                    disabled={loading}
-                    className="w-full min-h-[44px] sm:min-h-[42px] py-2.5 px-4 bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-100 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 hover:bg-slate-50 dark:hover:bg-zinc-750 active:scale-[0.98] transition-all shadow-sm cursor-pointer touch-manipulation select-none whitespace-nowrap disabled:opacity-50"
+                    disabled={loading || (!isLogin && !agreedToTerms)}
+                    className={cn(
+                      "w-full min-h-[44px] sm:min-h-[42px] py-2.5 px-4 border rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition-all shadow-sm touch-manipulation select-none whitespace-nowrap",
+                      !isLogin && !agreedToTerms
+                        ? "bg-slate-100 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 text-slate-400 dark:text-zinc-500 cursor-not-allowed opacity-60"
+                        : "bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-100 hover:bg-slate-50 dark:hover:bg-zinc-750 active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                    )}
                   >
                     <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-4 h-4 shrink-0" alt="Google logo" />
                     <span>Continue with Google</span>
@@ -4341,62 +4364,86 @@ export default function AuthPage({
             )}
           </AnimatePresence>
 
-          {/* Terms & Conditions Modal */}
+          {/* Terms & Conditions Modal (Typed Black-on-White Paper) */}
           <AnimatePresence>
             {showTerms && (
-              <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+              <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
                 <motion.div 
-                  initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                  initial={{ opacity: 0, scale: 0.94, y: 16 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                  className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-8 max-w-lg w-full shadow-2xl border border-slate-100 dark:border-slate-800 max-h-[80vh] flex flex-col"
+                  exit={{ opacity: 0, scale: 0.94, y: 16 }}
+                  className="bg-white text-black p-6 sm:p-8 max-w-2xl w-full shadow-2xl border border-black max-h-[85vh] flex flex-col font-serif"
                 >
-                  <div className="flex items-center justify-between mb-6">
-                    <h3 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Terms & Conditions</h3>
+                  <div className="flex items-start justify-between gap-3 border-b-2 border-black pb-4 mb-5">
+                    <div>
+                      <p className="text-[10px] font-sans font-bold uppercase tracking-widest text-black">
+                        SHOPIVERSITY TECHNOLOGIES LTD.
+                      </p>
+                      <h3 className="text-xl sm:text-2xl font-bold text-black tracking-tight">
+                        Terms &amp; Conditions
+                      </h3>
+                    </div>
                     <button 
+                      type="button"
                       onClick={() => setShowTerms(false)}
-                      className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
+                      className="p-1.5 text-black hover:bg-neutral-100 border border-black cursor-pointer"
+                      aria-label="Close Terms"
                     >
-                      <XCircle className="w-6 h-6" />
+                      <XCircle className="w-5 h-5" />
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto pr-2 space-y-4 text-sm text-slate-600 dark:text-slate-400 font-medium leading-relaxed custom-scrollbar text-left">
-                    <p className="text-[10px] italic bg-slate-50 dark:bg-slate-800 p-3 rounded-xl border-l-2 border-purple-500">
-                      By buying or selling on SHOPIVERSITY, you agree to these terms.
+                  <div className="flex-1 overflow-y-auto pr-2 space-y-4 text-xs sm:text-sm text-black leading-relaxed text-left">
+                    <p className="text-xs italic bg-white p-3 border border-black/40 text-black">
+                      By registering, buying, selling, or delivering on SHOPIVERSITY, you agree to these terms.
                     </p>
                     <section>
-                      <h4 className="text-slate-900 dark:text-white font-bold mb-1">1. Escrow & Payment</h4>
+                      <h4 className="text-black font-bold mb-1">1. Escrow &amp; Payment</h4>
                       <p>SHOPIVERSITY holds your money in escrow. Sellers receive payment after you confirm delivery, minus a 5% commission.</p>
                     </section>
                     <section>
-                      <h4 className="text-slate-900 dark:text-white font-bold mb-1">2. 72-Hour Protection</h4>
+                      <h4 className="text-black font-bold mb-1">2. 72-Hour Protection</h4>
                       <p>You have 72 hours from delivery to inspect your order. After 72 hours without a dispute, all sales are final and escrow is paid to the seller.</p>
                     </section>
                     <section>
-                      <h4 className="text-slate-900 dark:text-white font-bold mb-1">3. Dispute Resolution</h4>
+                      <h4 className="text-black font-bold mb-1">3. Dispute Resolution</h4>
                       <p>Raise disputes within 72 hours. Sellers must provide proof of delivery within 24 to 48 hours of the complaint.</p>
                     </section>
                     <section>
-                      <h4 className="text-slate-900 dark:text-white font-bold mb-1">4. Payment Security & Off-App Policy</h4>
-                      <p>Always pay through the SHOPIVERSITY app. If 3 days pass after delivery time and payment was not made through SHOPIVERSITY, the seller receives a <strong>warning strike</strong> message. On the 2nd offense, the seller's account is <strong>suspended</strong>, and repeated offenses result in a <strong>permanent ban</strong>.</p>
+                      <h4 className="text-black font-bold mb-1">4. Payment Security &amp; Off-App Policy</h4>
+                      <p>Always pay through the SHOPIVERSITY app. If 3 days pass after delivery time and payment was not made through SHOPIVERSITY, the seller receives a <strong>warning strike</strong> message. On the 2nd offense, the seller&apos;s account is <strong>suspended</strong>, and repeated offenses result in a <strong>permanent ban</strong>.</p>
                     </section>
                     <section>
-                      <h4 className="text-slate-900 dark:text-white font-bold mb-1">5. Mandatory Logistics Registration</h4>
-                      <p>All courier companies, student riders, or outsourced delivery services MUST register as an official Logistics Partner on SHOPIVERSITY according to our Terms & Conditions before taking custody of dispatches.</p>
+                      <h4 className="text-black font-bold mb-1">5. Mandatory Logistics Registration</h4>
+                      <p>All courier companies, student riders, or outsourced delivery services MUST register as an official Logistics Partner on SHOPIVERSITY according to our Terms &amp; Conditions before taking custody of dispatches.</p>
                     </section>
                     <section>
-                      <h4 className="text-slate-900 dark:text-white font-bold mb-1">6. Profile & ID Verification</h4>
+                      <h4 className="text-black font-bold mb-1">6. Profile &amp; ID Verification</h4>
                       <p>All users must verify their Student ID and account details to ensure traceability and community safety.</p>
+                    </section>
+                    <section>
+                      <h4 className="text-black font-bold mb-1">7. Security Retention &amp; Law Enforcement Disclosure</h4>
+                      <p>Even if a user deletes their account, their submitted registration details, product views, wishlist items, cart interactions, order/delivery histories, and moderation records remain preserved inside SHOPIVERSITY&apos;s Administrative Compliance Archive to guard against criminal activity. To avoid aiding harm against any user or requester, this information is strictly withheld from private requesters and will only be disclosed upon official legal authorization from recognized authorities such as the Nigeria Police Force, EFCC, or a court order.</p>
                     </section>
                   </div>
 
-                  <button 
-                    onClick={() => setShowTerms(false)}
-                    className="mt-8 w-full py-4 bg-slate-900 dark:bg-slate-800 text-white rounded-2xl font-bold text-sm hover:bg-slate-800 dark:hover:bg-slate-700 transition-all"
-                  >
-                    I Understand
-                  </button>
+                  <div className="mt-6 pt-4 border-t border-black flex flex-wrap items-center justify-between gap-2.5 font-sans">
+                    <button
+                      type="button"
+                      onClick={() => exportPolicyAsReadOnlyPdf(TERMS_PDF_DATA)}
+                      className="px-4 py-2.5 bg-white hover:bg-neutral-100 text-black border border-black font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download PDF (Read-Only)
+                    </button>
+                    <button 
+                      type="button"
+                      onClick={() => setShowTerms(false)}
+                      className="px-6 py-2.5 bg-black text-white font-bold text-xs hover:bg-neutral-800 cursor-pointer"
+                    >
+                      I Understand
+                    </button>
+                  </div>
                 </motion.div>
               </div>
             )}

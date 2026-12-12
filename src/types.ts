@@ -350,6 +350,10 @@ export interface Order {
   deliveryOtp?: string;
   pickupOtp?: string;
   deliveryPin?: string;
+  deliveryPinSent?: boolean;
+  deliveryPinSentAt?: string;
+  deliveryPinVerified?: boolean;
+  deliveryPinVerifiedAt?: string;
   sellerHandoverPin?: string;
   sellerHandoverOtp?: string;
   sellerHandoverVerified?: boolean;
@@ -530,6 +534,10 @@ export interface DeliveryJob {
   payoutStatus?: "pending" | "released" | "paid";
   deliveryOtp?: string;
   deliveryPin?: string;
+  deliveryPinSent?: boolean;
+  deliveryPinSentAt?: string;
+  deliveryPinVerified?: boolean;
+  deliveryPinVerifiedAt?: string;
   sellerHandoverPin?: string;
   sellerHandoverOtp?: string;
   sellerHandoverVerified?: boolean;
@@ -722,6 +730,16 @@ export interface DeletedUserArchive {
   deliveredOrders: any[];
   ordersSnapshot: any[];
   productsSnapshot: any[];
+  logisticsCompany?: any;
+  logisticsDeliveries?: any[];
+  reviewsSnapshot?: any[];
+  reportsSnapshot?: any[];
+  disputesSnapshot?: any[];
+  payoutsSnapshot?: any[];
+  supportTicketsSnapshot?: any[];
+  chatsSnapshot?: any[];
+  moderationLogsSnapshot?: any[];
+  allInteractions?: any[];
 }
 
 export interface AdminInboxMessage {

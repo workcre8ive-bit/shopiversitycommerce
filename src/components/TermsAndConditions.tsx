@@ -1,18 +1,6 @@
 import React from "react";
-import { 
-  FileText, 
-  ChevronLeft, 
-  Shield, 
-  Scale, 
-  Lock, 
-  Info, 
-  Printer, 
-  AlertTriangle, 
-  CheckCircle2, 
-  BadgeAlert,
-  Building,
-  Copyright
-} from "lucide-react";
+import { ChevronLeft, Download, Lock } from "lucide-react";
+import { exportPolicyAsReadOnlyPdf, PolicyPdfPayload } from "../utils/documentExport";
 
 interface TermsAndConditionsProps {
   onBack: () => void;
@@ -21,216 +9,252 @@ interface TermsAndConditionsProps {
   onNavigateCookies?: () => void;
 }
 
-export default function TermsAndConditions({ 
-  onBack, 
-  onNavigatePrivacy, 
+export const TERMS_PDF_DATA: PolicyPdfPayload = {
+  filename: "SHOPIVERSITY_Terms_and_Conditions.pdf",
+  title: "Terms & Conditions of Service",
+  subtitle: "FCCPA 2018 & Nigerian E-Commerce Legal Framework",
+  updatedLabel: "Updated: December 2026",
+  intro:
+    "Please read these Terms of Service carefully before accessing or using SHOPIVERSITY. By creating an account, browsing listings, or initiating a transaction, you agree to be bound by these rules.",
+  entityLines: [
+    "Operating Entity: Shopiversity Technologies Ltd.",
+    "Jurisdiction: Federal Republic of Nigeria | Customer Care & Legal Inquiries: mailinfo@shopiversity.shop",
+    "Compliance: Federal Competition and Consumer Protection Act (FCCPA 2018), Nigeria Data Protection Act (NDPA 2023)."
+  ],
+  pillars: [
+    {
+      title: "Platform Role & Intermediary Status",
+      body: "SHOPIVERSITY operates as a peer-to-peer student marketplace and non-custodial escrow platform. We do not manufacture, stock, or directly retail physical merchant goods. Sellers are independent student merchants."
+    },
+    {
+      title: "72-Hour Escrow Protection",
+      body: "Buyer payments are securely held in escrow via Paystack until the buyer confirms satisfactory physical inspection, or until the 72-hour protection inspection countdown expires."
+    },
+    {
+      title: "Authentic Listings & Verified Reviews",
+      body: "Fabricated product reviews, fake testimonials, and misleading marketing claims are strictly banned. Only students with completed escrow purchases may submit star ratings and reviews."
+    },
+    {
+      title: "Copyright & Image Rights",
+      body: "Sellers warrant that all uploaded listing photos belong to them or are properly licensed. Copyright infringement and unauthorized image theft will result in immediate listing takedown."
+    }
+  ],
+  sections: [
+    {
+      heading: "1. Escrow Mechanism & Payment Before Delivery",
+      paragraphs: [
+        "1.1. When an order is paid for, funds are locked in escrow via PCI-DSS certified gateway tokens. The merchant does not receive payout until delivery handover is verified and the buyer confirms delivery or the 72-hour inspection window elapses.",
+        "1.2. Upon verified delivery clearance, funds minus platform maintenance commission (5%) are disbursed to the merchant's linked Nigerian bank account.",
+        "1.3. Order-Scoped Communication & Verified Handover PINs: In-app chats and dispatch contact details are strictly scoped to active transactions to prevent phishing and off-platform scams. Pickup and delivery confirmations use dual verification PINs emailed directly to the participating seller, courier, and buyer.",
+        "1.4. Prohibition of Off-Platform Payments: Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests result in account strikes and merchant suspension.",
+        "1.5. Campus Logistics, Seller Schedules & Handover Verification: Sellers determine expected delivery timeframes when listing products and assign verified Campus Logistics couriers for dispatch orders. Couriers must confirm seller pickup using the Seller Handover PIN before transit, then send a 6-digit Delivery PIN to the buyer upon arrival so the buyer can enter it on Order Tracking or email to confirm physical receipt."
+      ]
+    },
+    {
+      heading: "2. 72-Hour Buyer Protection & Inspection Window",
+      paragraphs: [
+        "2.1. The buyer holds 72 continuous hours from the recorded handover time to test product functionality, verify clothing size/authenticity, or check device health.",
+        "2.2. If the item is defective or missing, the buyer must tap 'Raise Dispute / Request Refund'. This immediately freezes escrow disbursement pending investigation.",
+        "2.3. If no action is taken within 72 hours, the escrow automatically clears and releases payout to the merchant. All sales become final after 72 hours."
+      ]
+    },
+    {
+      heading: "3. Disputes, Evidence & Resolution Timeline",
+      paragraphs: [
+        "3.1. When a dispute is filed, the merchant is notified and granted 24 to 48 hours to submit proof of dispatch, handover verification codes, or photographic evidence.",
+        "3.2. If the merchant fails to provide valid proof or acknowledge the buyer within 48 hours, full escrow funds are returned to the buyer.",
+        "3.3. SHOPIVERSITY compliance officers serve as neutral mediators in line with the FCCPA 2018 consumer standards."
+      ]
+    },
+    {
+      heading: "4. Prohibited Items & Marketplace Conduct",
+      paragraphs: [
+        "The following items and activities are strictly prohibited on SHOPIVERSITY:",
+        "Violation results in immediate listing removal, account termination, and referral to university disciplinary committees or law enforcement where appropriate."
+      ],
+      bullets: [
+        "Academic malpractice materials (leaked examination questions, forged transcripts, unoriginal thesis ghostwriting).",
+        "Weapons, fireworks, hazardous chemicals, and illicit or prescription substances.",
+        "Stolen goods, pirated intellectual property, or counterfeit electronics.",
+        "Incentivized, automated, or fake product reviews."
+      ]
+    },
+    {
+      heading: "5. Intellectual Property & Copyright Takedown (DMCA / IP Notice)",
+      paragraphs: [
+        "5.1. Sellers are solely responsible for ensuring that product photographs, graphic assets, and brand names used in their listings do not infringe on any third party's copyrights or registered trademarks.",
+        "5.2. If you are a copyright or trademark owner and believe content on SHOPIVERSITY infringes your rights, please submit a notice to mailinfo@shopiversity.shop with the listing URL, description of the work, and proof of rights. We investigate and remove infringing content within 24-48 hours."
+      ]
+    },
+    {
+      heading: "6. Limitation of Liability & Disclaimer",
+      paragraphs: [
+        "6.1. SHOPIVERSITY provides a software marketplace venue and escrow facilitation service. We make no express warranties regarding merchant merchandise quality beyond enforcing our 72-hour escrow inspection and dispute resolution rules.",
+        "6.2. Under no circumstances will SHOPIVERSITY Technologies Ltd. be liable for indirect, incidental, or consequential damages resulting from off-platform agreements between campus users.",
+        "6.3. These terms are governed exclusively by the laws of the Federal Republic of Nigeria."
+      ]
+    },
+    {
+      heading: "7. Security Retention, Deleted Account Archives & Law Enforcement Disclosure",
+      paragraphs: [
+        "7.1. Retention After Account Deletion for Criminal & Fraud Prevention: When a buyer, seller, or logistics partner deletes their SHOPIVERSITY account, their public storefront and active marketplace access are removed. However, for community safety, fraud prevention, financial auditing, and investigation of potential criminal or harmful conduct, SHOPIVERSITY securely preserves the account's registration details, submitted verification records, product views, wishlist items, cart interactions, order/delivery/sales histories, and moderation logs inside our restricted Administrative Compliance Archive.",
+        "7.2. Strict Non-Disclosure & Prevention of Harm: Archived and active user dossiers are strictly confidential. SHOPIVERSITY will never release any user's personal details, contact information, financial history, or activity records to any private individual, third party, or unauthorized requester, so we do not enable, facilitate, or aid any harm against any user or any requesting party.",
+        "7.3. Authorized Law Enforcement Exception Only: Protected user information and archived dossiers will only be disclosed upon receipt and verification of formal legal authorization from recognized law enforcement or statutory anti-corruption authorities—specifically the Nigeria Police Force, the Economic and Financial Crimes Commission (EFCC), or an enforceable warrant/subpoena issued by a Nigerian court of competent jurisdiction."
+      ]
+    }
+  ],
+  footerAck:
+    "By registering, buying, selling, or delivering on SHOPIVERSITY, you signify your full agreement to these Terms & Conditions, including our Security Archive & Law Enforcement Disclosure Policy."
+};
+
+export default function TermsAndConditions({
+  onBack,
+  onNavigatePrivacy,
   onNavigateRefund,
-  onNavigateCookies 
+  onNavigateCookies
 }: TermsAndConditionsProps) {
-  const handlePrint = () => {
-    window.print();
+  const handleDownloadPdf = () => {
+    exportPolicyAsReadOnlyPdf(TERMS_PDF_DATA);
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-24 font-sans text-slate-800 dark:text-slate-200">
-      {/* Header Controls */}
-      <div className="flex items-center justify-between">
-        <button 
-          onClick={onBack}
-          aria-label="Go back to previous screen"
-          className="flex items-center gap-2 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors font-bold text-sm bg-white dark:bg-slate-900 px-4 py-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs cursor-pointer active:scale-95 focus-visible:ring-2 focus-visible:ring-[#ff6b00] outline-none"
-        >
-          <ChevronLeft className="w-4 h-4" />
-          Back
-        </button>
-        <div className="flex items-center gap-2">
-          {onNavigatePrivacy && (
-            <button
-              onClick={onNavigatePrivacy}
-              className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-[#ff6b00] outline-none"
-            >
-              Privacy Policy
-            </button>
-          )}
-          {onNavigateRefund && (
-            <button
-              onClick={onNavigateRefund}
-              className="px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-[#ff6b00] outline-none"
-            >
-              Refund Policy
-            </button>
-          )}
+    <div className="min-h-screen bg-white text-black py-6 px-3 sm:px-6 font-serif">
+      <div className="max-w-4xl mx-auto space-y-6 pb-20">
+        {/* Top Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/20 pb-4 font-sans">
           <button
-            onClick={handlePrint}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-[#ff6b00] outline-none"
-            title="Print or Save PDF"
-            aria-label="Print or save terms as PDF"
+            type="button"
+            onClick={onBack}
+            aria-label="Go back to previous screen"
+            className="flex items-center gap-2 text-black bg-white hover:bg-neutral-100 font-bold text-xs px-4 py-2 border border-black cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5" />
-            Print
+            <ChevronLeft className="w-4 h-4" />
+            Back
           </button>
-          <div className="flex items-center gap-2 px-3.5 py-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-2xl border border-slate-200 dark:border-slate-700/60">
-            <FileText className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-widest">Updated: December 2026</span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onNavigatePrivacy && (
+              <button
+                type="button"
+                onClick={onNavigatePrivacy}
+                className="px-3 py-1.5 bg-white hover:bg-neutral-100 text-black border border-black/40 text-xs font-bold cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+            )}
+            {onNavigateRefund && (
+              <button
+                type="button"
+                onClick={onNavigateRefund}
+                className="px-3 py-1.5 bg-white hover:bg-neutral-100 text-black border border-black/40 text-xs font-bold cursor-pointer"
+              >
+                Refund Policy
+              </button>
+            )}
+            {onNavigateCookies && (
+              <button
+                type="button"
+                onClick={onNavigateCookies}
+                className="px-3 py-1.5 bg-white hover:bg-neutral-100 text-black border border-black/40 text-xs font-bold cursor-pointer"
+              >
+                Cookie Policy
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="flex items-center gap-1.5 px-4 py-2 bg-black hover:bg-neutral-800 text-white text-xs font-bold cursor-pointer"
+              title="Download read-only PDF (cannot be edited)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download PDF (Read-Only)
+            </button>
           </div>
         </div>
-      </div>
 
-      {/* Main Title */}
-      <div className="text-center space-y-4">
-        <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-orange-50 dark:bg-orange-950/40 text-[#ff6b00] rounded-full text-xs font-bold tracking-wide border border-orange-200/70 dark:border-orange-800/60">
-          <Scale className="w-4 h-4 text-[#ff6b00]" />
-          <span>FCCPA 2018 & Nigerian E-Commerce Legal Framework</span>
-        </div>
-        <h1 className="text-3xl sm:text-4xl font-black text-slate-900 dark:text-white font-display tracking-tight">Terms & Conditions</h1>
-        <p className="text-slate-600 dark:text-slate-400 max-w-2xl mx-auto font-medium text-sm sm:text-base leading-relaxed">
-          Please read these Terms of Service carefully before accessing or using SHOPIVERSITY. By creating an account, browsing listings, or initiating a transaction, you agree to be bound by these rules.
-        </p>
-      </div>
+        {/* Typed White Paper Legal Sheet */}
+        <article className="bg-white text-black border border-black p-6 sm:p-12 space-y-8 leading-relaxed">
+          {/* Masthead */}
+          <header className="border-b-2 border-black pb-5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs uppercase tracking-widest">
+              <span className="font-bold">SHOPIVERSITY TECHNOLOGIES LTD.</span>
+              <span>Updated: December 2026</span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-bold uppercase tracking-tight text-black">
+              Terms &amp; Conditions of Service
+            </h1>
+            <p className="text-xs italic text-black flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              FCCPA 2018 &amp; Nigerian E-Commerce Legal Framework — Read-Only PDF Download Available
+            </p>
+            <p className="text-sm text-black pt-1">
+              {TERMS_PDF_DATA.intro}
+            </p>
+          </header>
 
-      {/* 4 Pillars */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-slate-900 p-7 rounded-[2rem] border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
-          <div className="w-10 h-10 bg-orange-50 dark:bg-orange-950/30 rounded-2xl flex items-center justify-center text-[#ff6b00]">
-            <Shield className="w-5 h-5" />
+          {/* Entity Details */}
+          <div className="border border-black p-4 text-xs sm:text-sm space-y-1 bg-white text-black">
+            <p>
+              <strong>Operating Entity:</strong> Shopiversity Technologies Ltd.
+            </p>
+            <p>
+              <strong>Jurisdiction:</strong> Federal Republic of Nigeria • Customer Care &amp; Legal Inquiries:{" "}
+              <a href="mailto:mailinfo@shopiversity.shop" className="underline font-bold text-black">
+                mailinfo@shopiversity.shop
+              </a>
+            </p>
+            <p>
+              <strong>Compliance:</strong> Federal Competition and Consumer Protection Act (FCCPA 2018), Nigeria Data Protection Act (NDPA 2023).
+            </p>
           </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Platform Role & Intermediary Status</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            SHOPIVERSITY operates as a peer-to-peer student marketplace and non-custodial escrow platform. We do not manufacture, stock, or directly retail physical merchant goods. Sellers are independent student merchants.
-          </p>
-        </div>
 
-        <div className="bg-white dark:bg-slate-900 p-7 rounded-[2rem] border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
-          <div className="w-10 h-10 bg-orange-50 dark:bg-orange-950/30 rounded-2xl flex items-center justify-center text-[#ff6b00]">
-            <Lock className="w-5 h-5" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">72-Hour Escrow Protection</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            Buyer payments are securely held in escrow via Paystack until the buyer confirms satisfactory physical inspection, or until the 72-hour protection inspection countdown expires.
-          </p>
-        </div>
+          {/* Core Pillars */}
+          <section className="space-y-3">
+            <h2 className="text-base font-bold uppercase border-b border-black/30 pb-1">
+              Core Marketplace Principles
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {TERMS_PDF_DATA.pillars?.map((pillar, idx) => (
+                <div key={idx} className="border border-black/40 p-4 space-y-1.5 bg-white text-black">
+                  <h3 className="text-sm font-bold text-black">
+                    {idx + 1}. {pillar.title}
+                  </h3>
+                  <p className="text-xs text-black leading-relaxed">{pillar.body}</p>
+                </div>
+              ))}
+            </div>
+          </section>
 
-        <div className="bg-white dark:bg-slate-900 p-7 rounded-[2rem] border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
-          <div className="w-10 h-10 bg-orange-50 dark:bg-orange-950/30 rounded-2xl flex items-center justify-center text-[#ff6b00]">
-            <Scale className="w-5 h-5" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Authentic Listings & Verified Reviews</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            Fabricated product reviews, fake testimonials, and misleading marketing claims are strictly banned. Only students with completed escrow purchases may submit star ratings and reviews.
-          </p>
-        </div>
+          {/* Sections 1 - 7 */}
+          {TERMS_PDF_DATA.sections.map((section, sIdx) => (
+            <section key={sIdx} className="space-y-2.5">
+              <h2 className="text-base sm:text-lg font-bold text-black border-b border-black/25 pb-1">
+                {section.heading}
+              </h2>
+              <div className="space-y-2 text-xs sm:text-sm text-black pl-2 sm:pl-4">
+                {section.paragraphs?.map((para, pIdx) => (
+                  <p key={pIdx} className="text-black leading-relaxed">
+                    {para}
+                  </p>
+                ))}
+                {section.bullets && (
+                  <ul className="list-disc pl-6 space-y-1 text-black">
+                    {section.bullets.map((b, bIdx) => (
+                      <li key={bIdx}>{b}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          ))}
 
-        <div className="bg-white dark:bg-slate-900 p-7 rounded-[2rem] border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3">
-          <div className="w-10 h-10 bg-orange-50 dark:bg-orange-950/30 rounded-2xl flex items-center justify-center text-[#ff6b00]">
-            <Copyright className="w-5 h-5" />
-          </div>
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Copyright & Image Rights</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            Sellers warrant that all uploaded listing photos belong to them or are properly licensed. Copyright infringement and unauthorized image theft will result in immediate listing takedown.
-          </p>
-        </div>
-      </div>
-
-      {/* Detailed Escrow, Delivery & Dispute Terms Container */}
-      <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] p-6 sm:p-10 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-8 text-left">
-        
-        {/* Entity Info Box */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/70 dark:border-slate-800 text-xs space-y-1">
-          <p><strong>Operating Entity:</strong> Shopiversity Technologies Ltd.</p>
-          <p><strong>Jurisdiction:</strong> Federal Republic of Nigeria • Customer Care &amp; Legal Inquiries: <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] underline">mailinfo@shopiversity.shop</a></p>
-          <p><strong>Compliance:</strong> Federal Competition and Consumer Protection Act (FCCPA 2018), Nigeria Data Protection Act (NDPA 2023).</p>
-        </div>
-
-        {/* Section 1 */}
-        <section className="space-y-3">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-6 h-6 bg-[#ff6b00] text-white text-xs font-black flex items-center justify-center rounded-xl shrink-0">1</span>
-            Escrow Mechanism & Payment Before Delivery
-          </h3>
-          <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>1.1. When an order is paid for, funds are locked in escrow via PCI-DSS certified gateway tokens. The merchant does not receive payout until delivery handover is verified and the buyer confirms delivery or the 72-hour inspection window elapses.</p>
-            <p>1.2. Upon verified delivery clearance, funds minus platform maintenance commission (5%) are disbursed to the merchant's linked Nigerian bank account.</p>
-            <p>1.3. <strong>Order-Scoped Communication &amp; Verified Handover PINs:</strong> In-app chats and dispatch contact details are strictly scoped to active transactions to prevent phishing and off-platform scams. Pickup and delivery confirmations use dual verification PINs emailed directly to the participating seller, courier, and buyer.</p>
-            <p>1.4. <strong>Prohibition of Off-Platform Payments:</strong> Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests result in account strikes and merchant suspension.</p>
-            <p>1.5. <strong>Campus Logistics, Seller Schedules &amp; Handover Verification:</strong> Sellers determine expected delivery timeframes when listing products and assign verified Campus Logistics couriers for dispatch orders. Couriers must confirm seller pickup using the Seller Handover PIN before transit and must confirm final drop-off using the buyer's 6-digit Delivery PIN. Buyers must never disclose their Delivery PIN prior to physical inspection.</p>
-          </div>
-        </section>
-
-        {/* Section 2 */}
-        <section className="space-y-3">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-6 h-6 bg-[#ff6b00] text-white text-xs font-black flex items-center justify-center rounded-xl shrink-0">2</span>
-            72-Hour Buyer Protection & Inspection Window
-          </h3>
-          <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>2.1. The buyer holds <strong>72 continuous hours</strong> from the recorded handover time to test product functionality, verify clothing size/authenticity, or check device health.</p>
-            <p>2.2. If the item is defective or missing, the buyer must tap "Raise Dispute / Request Refund". This immediately freezes escrow disbursement pending investigation.</p>
-            <p>2.3. If no action is taken within 72 hours, the escrow automatically clears and releases payout to the merchant. All sales become final after 72 hours.</p>
-          </div>
-        </section>
-
-        {/* Section 3 */}
-        <section className="space-y-3">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-6 h-6 bg-[#ff6b00] text-white text-xs font-black flex items-center justify-center rounded-xl shrink-0">3</span>
-            Disputes, Evidence & Resolution Timeline
-          </h3>
-          <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>3.1. When a dispute is filed, the merchant is notified and granted <strong>24 to 48 hours</strong> to submit proof of dispatch, handover verification codes, or photographic evidence.</p>
-            <p>3.2. If the merchant fails to provide valid proof or acknowledge the buyer within 48 hours, full escrow funds are returned to the buyer.</p>
-            <p>3.3. SHOPIVERSITY compliance officers serve as neutral mediators in line with the FCCPA 2018 consumer standards.</p>
-          </div>
-        </section>
-
-        {/* Section 4 */}
-        <section className="space-y-3">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-6 h-6 bg-[#ff6b00] text-white text-xs font-black flex items-center justify-center rounded-xl shrink-0">4</span>
-            Prohibited Items & Marketplace Conduct
-          </h3>
-          <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>The following items and activities are strictly prohibited on SHOPIVERSITY:</p>
-            <ul className="list-disc pl-5 space-y-1">
-              <li>Academic malpractice materials (leaked examination questions, forged transcripts, unoriginal thesis ghostwriting).</li>
-              <li>Weapons, fireworks, hazardous chemicals, and illicit or prescription substances.</li>
-              <li>Stolen goods, pirated intellectual property, or counterfeit electronics.</li>
-              <li>Incentivized, automated, or fake product reviews.</li>
-            </ul>
-            <p>Violation results in immediate listing removal, account termination, and referral to university disciplinary committees or law enforcement where appropriate.</p>
-          </div>
-        </section>
-
-        {/* Section 5 */}
-        <section className="space-y-3">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-6 h-6 bg-[#ff6b00] text-white text-xs font-black flex items-center justify-center rounded-xl shrink-0">5</span>
-            Intellectual Property & Copyright Takedown (DMCA / IP Notice)
-          </h3>
-          <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>5.1. Sellers are solely responsible for ensuring that product photographs, graphic assets, and brand names used in their listings do not infringe on any third party's copyrights or registered trademarks.</p>
-            <p>5.2. If you are a copyright or trademark owner and believe content on SHOPIVERSITY infringes your rights, please submit a notice to <a href="mailto:mailinfo@shopiversity.shop" className="font-bold text-[#ff6b00] underline">mailinfo@shopiversity.shop</a> with the listing URL, description of the work, and proof of rights. We investigate and remove infringing content within 24–48 hours.</p>
-          </div>
-        </section>
-
-        {/* Section 6 */}
-        <section className="space-y-3">
-          <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <span className="w-6 h-6 bg-[#ff6b00] text-white text-xs font-black flex items-center justify-center rounded-xl shrink-0">6</span>
-            Limitation of Liability & Disclaimer
-          </h3>
-          <div className="space-y-2 pl-8 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
-            <p>6.1. SHOPIVERSITY provides a software marketplace venue and escrow facilitation service. We make no express warranties regarding merchant merchandise quality beyond enforcing our 72-hour escrow inspection and dispute resolution rules.</p>
-            <p>6.2. Under no circumstances will SHOPIVERSITY Technologies Ltd. be liable for indirect, incidental, or consequential damages resulting from off-platform agreements between campus users.</p>
-            <p>6.3. These terms are governed exclusively by the laws of the Federal Republic of Nigeria.</p>
-          </div>
-        </section>
-
-        {/* Bottom Acknowledgment */}
-        <div className="pt-6 border-t border-slate-100 dark:border-slate-800 text-center">
-          <p className="text-xs text-slate-500 italic">
-            By registering, buying, or selling on SHOPIVERSITY, you signify your full agreement to these Terms & Conditions.
-          </p>
-        </div>
+          {/* Bottom Acknowledgment */}
+          <footer className="pt-5 border-t-2 border-black text-center">
+            <p className="text-xs italic text-black">
+              {TERMS_PDF_DATA.footerAck}
+            </p>
+          </footer>
+        </article>
       </div>
     </div>
   );

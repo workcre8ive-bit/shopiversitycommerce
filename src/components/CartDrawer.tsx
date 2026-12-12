@@ -16,7 +16,13 @@ import {
 import { handleFirestoreError, OperationType } from "../lib/firebase-errors";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
-import { notifyOrderPlaced, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import {
+  notifyOrderPlaced,
+  triggerTemplatedEmail,
+  syncUnpaidOrdersForReminders,
+  trackAbandonedProductEvent,
+  notifyProductLifecycleChange
+} from "../utils/orderEmailNotifications";
 import {
   formatCartReservationRemaining,
   pruneExpiredCartItems,
@@ -230,14 +236,11 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         }
         const uniqueOrderId = sellerOrderIdMap[item.sellerId];
         const uniqueProductId = `PRD-${randPrd}`;
-        const deliveryOtp = generateSixDigitPin();
         const sellerHandoverPin = generateSixDigitPin();
 
         const orderData: any = {
           uniqueOrderId,
           uniqueProductId,
-          deliveryOtp,
-          deliveryPin: deliveryOtp,
           sellerHandoverPin,
           sellerHandoverOtp: sellerHandoverPin,
           buyerId: auth.currentUser!.uid,
@@ -422,8 +425,6 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                 estimatedDeliveryTimeline: sellerSchedule,
                 deliveryTime: prodData.deliveryTime || 1,
                 deliveryTimeUnit: prodData.deliveryTimeUnit || "days",
-                deliveryOtp,
-                deliveryPin: deliveryOtp,
                 sellerHandoverPin,
                 sellerHandoverOtp: sellerHandoverPin,
                 createdAt: new Date().toISOString(),
@@ -502,7 +503,21 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           logisticsPartner: bookedLogisticsPartner
         });
 
-        // 4. Notify seller if stock is low or finished (in-app + S-36/S-37 Brevo emails)
+        // Dispatch unpaid order tracking (12h reminder) & mark cart item converted from abandonment
+        if (!isPaid && orderId) {
+          void syncUnpaidOrdersForReminders([{ ...orderData, orderId }], buyerEmail, orderData.buyerName);
+        }
+        if (orderId) {
+          void trackAbandonedProductEvent({
+            action: "convert",
+            userId: auth.currentUser?.uid,
+            buyerEmail,
+            buyerName: orderData.buyerName,
+            items: [{ productId: item.productId }]
+          });
+        }
+
+        // 4. Notify seller if stock is low or finished (in-app + S-36/S-37 Brevo emails) + notify interested buyers
         if (newStock <= 0) {
           try {
             await addDoc(collection(db, "notifications"), {
@@ -527,6 +542,21 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
               stock_remaining: "0 units"
             },
             idempotencyKey: `out_of_stock_${item.productId}_${orderId}`
+          });
+          void notifyProductLifecycleChange({
+            productId: item.productId,
+            productName: item.name,
+            sellerId: item.sellerId,
+            sellerEmail: dbSellerEmail,
+            sellerName: dbSellerName,
+            price: item.price,
+            previousStock: currentStock,
+            stock: 0,
+            initialStock,
+            previousStatus: prodData?.status || "active",
+            status: "inactive",
+            eventType: "checkout_stock",
+            skipSellerStockEmail: true
           });
         } else {
           // If the stock level drops to 20% or less of the initial stock, alert the seller to refill!
@@ -570,6 +600,21 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                 stock_remaining: `${newStock} unit${newStock === 1 ? "" : "s"}`
               },
               idempotencyKey: `low_stock_${item.productId}_${newStock}_${orderId}`
+            });
+            void notifyProductLifecycleChange({
+              productId: item.productId,
+              productName: item.name,
+              sellerId: item.sellerId,
+              sellerEmail: dbSellerEmail,
+              sellerName: dbSellerName,
+              price: item.price,
+              previousStock: currentStock,
+              stock: newStock,
+              initialStock,
+              previousStatus: prodData?.status || "active",
+              status: prodData?.status || "active",
+              eventType: "checkout_stock",
+              skipSellerStockEmail: true
             });
           }
         }

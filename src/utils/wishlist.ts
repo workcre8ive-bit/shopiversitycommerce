@@ -15,6 +15,7 @@ import {
 } from "firebase/firestore";
 import { Product, WishlistItem, UserProfile } from "../types";
 import { trackUserInteraction } from "./interactionTracker";
+import { syncProductInterestWatcher, trackAbandonedProductEvent } from "./orderEmailNotifications";
 
 export const WISHLIST_UPDATED_EVENT = "shopiversity-wishlist-updated";
 
@@ -59,6 +60,15 @@ export async function toggleWishlist(
         console.warn("Notice updating user wishlistProductIds on remove:", uErr);
       }
 
+      void syncProductInterestWatcher({
+        action: "remove",
+        productId: product.id,
+        userId,
+        email: user.email || auth.currentUser?.email,
+        name: user.displayName || auth.currentUser?.displayName || undefined,
+        interestType: "wishlist"
+      });
+
       window.dispatchEvent(new CustomEvent(WISHLIST_UPDATED_EVENT, {
         detail: { productId: product.id, added: false, userId }
       }));
@@ -101,6 +111,40 @@ export async function toggleWishlist(
         console.warn("Notice updating user wishlistProductIds on add:", uErr);
       }
 
+      const resolvedEmail = user.email || auth.currentUser?.email || "";
+      const resolvedName = user.displayName || auth.currentUser?.displayName || "Shopper";
+      void syncProductInterestWatcher({
+        action: "add",
+        productId: product.id,
+        productName: product.name || "Product",
+        productPrice: wishlistItem.productPrice,
+        stock: product.stock,
+        sellerId: product.sellerId,
+        sellerName: product.sellerName,
+        userId,
+        email: resolvedEmail,
+        name: resolvedName,
+        interestType: "wishlist"
+      });
+      void trackAbandonedProductEvent({
+        action: "add",
+        userId,
+        buyerEmail: resolvedEmail,
+        buyerName: resolvedName,
+        items: [{
+          productId: product.id,
+          productName: product.name || "Product",
+          productPrice: wishlistItem.productPrice,
+          productImageUrl: wishlistItem.productImageUrl,
+          sellerId: product.sellerId,
+          sellerName: product.sellerName,
+          stock: product.stock,
+          isAvailable: product.stock === undefined || product.stock > 0,
+          source: "wishlist",
+          addedAt: wishlistItem.createdAt
+        }]
+      });
+
       window.dispatchEvent(new CustomEvent(WISHLIST_UPDATED_EVENT, {
         detail: { productId: product.id, added: true, userId, item: wishlistItem }
       }));
@@ -131,6 +175,15 @@ export async function removeFromWishlist(productId: string, userId: string): Pro
   } catch (e) {
     console.warn("Notice updating user wishlist on removeFromWishlist:", e);
   }
+
+  void syncProductInterestWatcher({
+    action: "remove",
+    productId,
+    userId,
+    email: auth.currentUser?.email,
+    name: auth.currentUser?.displayName || undefined,
+    interestType: "wishlist"
+  });
 
   window.dispatchEvent(new CustomEvent(WISHLIST_UPDATED_EVENT, {
     detail: { productId, added: false, userId }

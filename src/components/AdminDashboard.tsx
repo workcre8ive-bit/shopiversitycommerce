@@ -26,7 +26,9 @@ import {
   CreditCard,
   Inbox,
   Trash2,
-  ChevronRight
+  ChevronRight,
+  ChevronDown,
+  Filter
 } from "lucide-react";
 import {
   collection,
@@ -348,6 +350,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     if (!uid) return;
     setSelectedUserDetailId(uid);
     setIsDetailModalOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   // Filtered and Alphabetically Sorted Users (active + deleted archives)
@@ -779,8 +782,31 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         </div>
       )}
 
-      {/* Main Executive Header */}
-      <div className="bg-slate-900 dark:bg-zinc-950 border border-slate-800 rounded-2xl p-4 sm:p-8 text-white shadow-xl">
+      {/* Full-Page User Dossier View OR Main Admin Workspace */}
+      {isDetailModalOpen && selectedUserForDetail ? (
+        <AdminUserDetailModal
+          isOpen={isDetailModalOpen}
+          onClose={() => {
+            setIsDetailModalOpen(false);
+            setSelectedUserDetailId(null);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          user={selectedUserForDetail}
+          deletedArchive={selectedUserDeletedArchive}
+          orders={orders}
+          products={allProducts}
+          userInteractions={userInteractions}
+          onOpenSuspendModal={(u) => {
+            setSelectedUserForSuspend(u);
+            setIsSuspendModalOpen(true);
+          }}
+          onToggleVerification={handleToggleVerification}
+          onModerationSuccess={showToastSuccess}
+        />
+      ) : (
+        <>
+          {/* Main Executive Header */}
+          <div className="bg-slate-900 dark:bg-zinc-950 border border-slate-800 rounded-2xl p-4 sm:p-8 text-white shadow-xl">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2.5">
@@ -869,40 +895,42 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         </div>
       </div>
 
-      {/* Scrollable Navigation Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-        {[
-          { id: "analytics", label: "Analytics", icon: BarChart2 },
-          { id: "users", label: `Users (${users.length + archivedAsUserProfiles.length})`, icon: Users },
-          { id: "ai-assistant", label: "AI Intelligence", icon: Sparkles },
-          { id: "inbox", label: `Inbox (${openInboxCount})`, icon: Inbox },
-          { id: "products", label: `Products (${allProducts.length})`, icon: Package },
-          { id: "one-dollar", label: "One Dollar ($1)", icon: DollarSign },
-          { id: "payouts", label: `Payouts (${payouts.filter((p) => p.status === "pending").length})`, icon: Wallet },
-          { id: "reports", label: `Reports (${reports.filter((r) => r.status !== "dismissed").length})`, icon: AlertTriangle },
-          { id: "moderation", label: `Contact Logs (${moderationLogs.length})`, icon: ShieldAlert },
-          { id: "escrowpay", label: "EscrowPay", icon: CreditCard },
-          { id: "email", label: "Brevo Gateway", icon: Mail }
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id as AdminTabId)}
-              className={cn(
-                "px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-colors shrink-0 cursor-pointer border whitespace-nowrap",
-                active
-                  ? "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white"
-                  : "bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:border-slate-400"
-              )}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
+      {/* Dashboard Section Selector Dropdown */}
+      <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center shrink-0">
+            <Filter className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+              Admin Workspace View
+            </p>
+            <p className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+              Choose a module below to inspect metrics, users, AI search, or escrow
+            </p>
+          </div>
+        </div>
+        <div className="relative w-full sm:w-80">
+          <select
+            aria-label="Admin Dashboard Section"
+            value={activeTab}
+            onChange={(e) => setActiveTab(e.target.value as AdminTabId)}
+            className="w-full appearance-none pl-4 pr-10 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 cursor-pointer"
+          >
+            <option value="analytics">Analytics &amp; Revenue Overview</option>
+            <option value="users">User Directory ({users.length + archivedAsUserProfiles.length})</option>
+            <option value="ai-assistant">AI Intelligence Assistant</option>
+            <option value="inbox">Mail Desk Inbox ({openInboxCount})</option>
+            <option value="products">Products Catalog ({allProducts.length})</option>
+            <option value="one-dollar">One Dollar ($1) Listings</option>
+            <option value="payouts">Payout Requests ({payouts.filter((p) => p.status === "pending").length})</option>
+            <option value="reports">User Reports ({reports.filter((r) => r.status !== "dismissed").length})</option>
+            <option value="moderation">Contact Moderation Logs ({moderationLogs.length})</option>
+            <option value="escrowpay">EscrowPay Ledger</option>
+            <option value="email">Brevo Email Gateway</option>
+          </select>
+          <ChevronDown className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        </div>
       </div>
 
       {/* TAB: ANALYTICS */}
@@ -936,29 +964,21 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         <div className="space-y-4">
           <div className="bg-white dark:bg-zinc-900 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-zinc-800 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                {[
-                  { id: "all", label: `All (${users.length + archivedAsUserProfiles.length})` },
-                  { id: "buyer", label: `Buyers (${buyerCount})` },
-                  { id: "seller", label: `Sellers (${sellerCount})` },
-                  { id: "logistics", label: `Logistics (${logisticsCount})` },
-                  { id: "deleted", label: `Deleted (${archivedAsUserProfiles.length + users.filter((u) => u.isDeleted).length})` },
-                  { id: "admin", label: `Admins (${users.filter((u) => u.role === "admin" || isAdminEmailAddress(u.email)).length})` }
-                ].map((pill) => (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => setUserCategoryFilter(pill.id as any)}
-                    className={cn(
-                      "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer shrink-0 border",
-                      userCategoryFilter === pill.id
-                        ? "bg-orange-600 text-white border-orange-600"
-                        : "bg-slate-50 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700"
-                    )}
-                  >
-                    {pill.label}
-                  </button>
-                ))}
+              <div className="relative w-full sm:w-72">
+                <select
+                  aria-label="Filter users by account category"
+                  value={userCategoryFilter}
+                  onChange={(e) => setUserCategoryFilter(e.target.value as any)}
+                  className="w-full appearance-none pl-3.5 pr-9 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 cursor-pointer"
+                >
+                  <option value="all">All Users ({users.length + archivedAsUserProfiles.length})</option>
+                  <option value="buyer">Buyers ({buyerCount})</option>
+                  <option value="seller">Sellers ({sellerCount})</option>
+                  <option value="logistics">Logistics ({logisticsCount})</option>
+                  <option value="deleted">Deleted Accounts ({archivedAsUserProfiles.length + users.filter((u) => u.isDeleted).length})</option>
+                  <option value="admin">Admins ({users.filter((u) => u.role === "admin" || isAdminEmailAddress(u.email)).length})</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-500 dark:text-zinc-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1966,6 +1986,8 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       {activeTab === "escrowpay" && (
         <AdminEscrowPayTab orders={orders} onActionSuccess={showToastSuccess} />
       )}
+        </>
+      )}
 
       {/* MODAL: BAN / SUSPEND */}
       <AdminSuspendModal
@@ -1977,26 +1999,6 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         user={selectedUserForSuspend}
         currentUser={currentUser}
         onSuccess={() => showToastSuccess("User moderation status updated and emailed.")}
-      />
-
-      {/* MODAL: LIVE REACTIVE USER DOSSIER */}
-      <AdminUserDetailModal
-        isOpen={isDetailModalOpen}
-        onClose={() => {
-          setIsDetailModalOpen(false);
-          setSelectedUserDetailId(null);
-        }}
-        user={selectedUserForDetail}
-        deletedArchive={selectedUserDeletedArchive}
-        orders={orders}
-        products={allProducts}
-        userInteractions={userInteractions}
-        onOpenSuspendModal={(u) => {
-          setSelectedUserForSuspend(u);
-          setIsSuspendModalOpen(true);
-        }}
-        onToggleVerification={handleToggleVerification}
-        onModerationSuccess={showToastSuccess}
       />
 
       {/* MODAL: ADMIN CREDENTIALS RENEWAL */}

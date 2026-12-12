@@ -1,10 +1,10 @@
 import React from "react";
 import { auth, db, googleProvider } from "../firebase";
 import { handleFirestoreError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType, getFirestoreErrorMessage } from "../lib/firebase-errors";
-import { cn, getOrderDeliveryPin, getOrderSellerHandoverPin, cleanPinInput, formatProductPickupAddress, sanitizeContactPhone, formatSellerDeliverySchedule } from "../lib/utils";
+import { cn, generateSixDigitPin, getOrderSellerHandoverPin, cleanPinInput, formatProductPickupAddress, sanitizeContactPhone, formatSellerDeliverySchedule } from "../lib/utils";
 import Logo from "./Logo";
 import AuthErrorModal, { AuthErrorModalProps } from "./AuthErrorModal";
-import { notifyLogisticsAccepted, notifyLogisticsProgress, notifySellerCourierPhoneShared, notifyCourierPinRequestedEmail, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import { notifyLogisticsAccepted, notifyLogisticsProgress, notifySellerCourierPhoneShared, notifyCourierPinRequestedEmail, notifyDeliveryPinSentToBuyer, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword, 
@@ -522,12 +522,13 @@ export default function LogisticsHub({
     }
   };
 
-  // Courier PIN verification states (supports both seller handover & buyer delivery PINs)
+  // Seller Handover PIN verification states
   const [otpModalJob, setOtpModalJob] = React.useState<DeliveryJob | null>(null);
-  const [otpModalType, setOtpModalType] = React.useState<"seller" | "buyer">("buyer");
+  const [otpModalType, setOtpModalType] = React.useState<"seller">("seller");
   const [otpInput, setOtpInput] = React.useState("");
   const [otpError, setOtpError] = React.useState<string | null>(null);
   const [verifyingOtp, setVerifyingOtp] = React.useState(false);
+  const [sendingPinJobId, setSendingPinJobId] = React.useState<string | null>(null);
   const [otpEmailStatus, setOtpEmailStatus] = React.useState<{
     state: "idle" | "sending" | "sent" | "error";
     text?: string;
@@ -535,11 +536,11 @@ export default function LogisticsHub({
 
   const handleOpenOtpModal = async (
     job: DeliveryJob,
-    type: "seller" | "buyer" = "buyer",
+    _type: "seller" = "seller",
     options?: { skipPinEmail?: boolean }
   ) => {
     setOtpModalJob(job);
-    setOtpModalType(type);
+    setOtpModalType("seller");
     setOtpInput("");
     setOtpError(null);
 
@@ -550,7 +551,7 @@ export default function LogisticsHub({
 
     setOtpEmailStatus({
       state: "sending",
-      text: `Sending matching ${type === "seller" ? "Handover" : "Delivery"} PIN to your courier email...`
+      text: "Sending matching Handover PIN to your courier email..."
     });
 
     try {
@@ -575,22 +576,12 @@ export default function LogisticsHub({
         id: orderSnap?.id || actualOrderId
       };
 
-      const matchingPin =
-        type === "seller"
-          ? getOrderSellerHandoverPin(mergedOrder)
-          : getOrderDeliveryPin(mergedOrder);
+      const matchingPin = getOrderSellerHandoverPin(mergedOrder);
 
-      // Ensure order and delivery documents stay synchronized with the exact matching PIN
-      const pinSyncFields =
-        type === "seller"
-          ? { sellerHandoverPin: matchingPin, sellerHandoverOtp: matchingPin }
-          : { deliveryOtp: matchingPin, deliveryPin: matchingPin };
+      const pinSyncFields = { sellerHandoverPin: matchingPin, sellerHandoverOtp: matchingPin };
 
       if (orderSnap && orderSnap.exists()) {
-        const needsOrderPinSync =
-          type === "seller"
-            ? !orderData?.sellerHandoverPin || !orderData?.sellerHandoverOtp
-            : !orderData?.deliveryOtp || !orderData?.deliveryPin;
+        const needsOrderPinSync = !orderData?.sellerHandoverPin || !orderData?.sellerHandoverOtp;
         if (needsOrderPinSync) {
           void updateDoc(orderRef, pinSyncFields).catch(() => {});
         }
@@ -601,7 +592,7 @@ export default function LogisticsHub({
       const emailRes = await notifyCourierPinRequestedEmail({
         orderId: actualOrderId,
         order: mergedOrder,
-        pinType: type,
+        pinType: "seller",
         pinCode: matchingPin,
         logisticsCompany: {
           id: companyProfile.id,
@@ -614,7 +605,7 @@ export default function LogisticsHub({
       if (emailRes.sent) {
         setOtpEmailStatus({
           state: "sent",
-          text: `${type === "seller" ? "Handover" : "Delivery"} confirmation PIN emailed to ${emailRes.email || resolvedCourierEmail || "your courier inbox"}.`
+          text: `Handover confirmation PIN emailed to ${emailRes.email || resolvedCourierEmail || "your courier inbox"}.`
         });
       } else {
         setOtpEmailStatus({
@@ -671,8 +662,6 @@ export default function LogisticsHub({
 
     if (initialPinModal === "seller" && matched.status === "accepted") {
       void handleOpenOtpModal(matched, "seller", { skipPinEmail: true });
-    } else if (initialPinModal === "buyer" && matched.status === "in_transit") {
-      void handleOpenOtpModal(matched, "buyer", { skipPinEmail: true });
     }
     onDeepLinkHandled?.();
   }, [initialOrderId, initialPinModal, companyProfile, allDeliveries]);
@@ -881,6 +870,11 @@ export default function LogisticsHub({
             deliveryTimeUnit: ord.deliveryTimeUnit,
             estimatedDeliveryTimeline: formatSellerDeliverySchedule(ord),
             deliveryPrice: Number(ord.deliveryFee || ord.logisticsDeliveryPrice || ord.deliveryPrice || companyProfile.baseDeliveryPrice || 0),
+            deliveryPin: ord.deliveryPin || ord.deliveryOtp,
+            deliveryOtp: ord.deliveryOtp || ord.deliveryPin,
+            deliveryPinSent: Boolean(ord.deliveryPinSent),
+            deliveryPinSentAt: ord.deliveryPinSentAt,
+            deliveryPinVerified: Boolean(ord.deliveryPinVerified),
             createdAt: ord.createdAt || new Date().toISOString(),
             updatedAt: ord.updatedAt || new Date().toISOString()
           });
@@ -904,6 +898,17 @@ export default function LogisticsHub({
           }
           if (ord.logisticsEmail) {
             existing.logisticsEmail = ord.logisticsEmail;
+          }
+          if (ord.deliveryPin || ord.deliveryOtp) {
+            existing.deliveryPin = ord.deliveryPin || ord.deliveryOtp;
+            existing.deliveryOtp = ord.deliveryOtp || ord.deliveryPin;
+          }
+          if (ord.deliveryPinSent !== undefined) {
+            existing.deliveryPinSent = Boolean(ord.deliveryPinSent);
+          }
+          if (ord.deliveryPinSentAt) existing.deliveryPinSentAt = ord.deliveryPinSentAt;
+          if (ord.deliveryPinVerified !== undefined) {
+            existing.deliveryPinVerified = Boolean(ord.deliveryPinVerified);
           }
           if (ord.deliveryTime) existing.deliveryTime = ord.deliveryTime;
           if (ord.deliveryTimeUnit) existing.deliveryTimeUnit = ord.deliveryTimeUnit;
@@ -2136,7 +2141,6 @@ export default function LogisticsHub({
         "Within 1 Day (Set by Seller)"
       );
 
-      const deliveryPin = orderData.deliveryPin || orderData.deliveryOtp || getOrderDeliveryPin({ id: actualOrderId, ...orderData });
       const sellerPin = orderData.sellerHandoverPin || orderData.sellerHandoverOtp || getOrderSellerHandoverPin({ id: actualOrderId, ...orderData });
       const fullPickup =
         formatProductPickupAddress(orderData) ||
@@ -2181,8 +2185,6 @@ export default function LogisticsHub({
         pickupAddress: fullPickup,
         sellerId: jobItem?.sellerId || orderData.sellerId || "",
         campus: jobItem?.campus || orderData.pickupSchool || orderData.campus || "Campus",
-        deliveryOtp: deliveryPin,
-        deliveryPin: deliveryPin,
         sellerHandoverPin: sellerPin,
         sellerHandoverOtp: sellerPin,
         updatedAt: new Date().toISOString()
@@ -2212,8 +2214,6 @@ export default function LogisticsHub({
           deliveryPrice: finalDeliveryPrice,
           itemSubtotal: itemSubtotal,
           totalPrice: newTotalPrice,
-          deliveryOtp: deliveryPin,
-          deliveryPin: deliveryPin,
           sellerHandoverPin: sellerPin,
           sellerHandoverOtp: sellerPin,
           logisticsEstimatedDeliveryTimeline: timeline,
@@ -2268,8 +2268,24 @@ export default function LogisticsHub({
           },
           timeline,
           deliveryFee: finalDeliveryPrice,
-          sellerPin,
-          deliveryPin
+          sellerPin
+        });
+
+        void trackUserInteraction({
+          userId: auth.currentUser?.uid || companyProfile.id,
+          userCode: getUserTagCode({ uid: auth.currentUser?.uid || companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode }),
+          userName: companyProfile.companyName,
+          userEmail: resolvedCourierEmail,
+          action: "delivery",
+          productId: String(orderData.productId || actualOrderId),
+          productName: orderData.productName || jobItem?.productName || "Campus Delivery",
+          productImageUrl: orderData.productImageUrl || "",
+          sellerId: orderData.sellerId,
+          sellerName: orderData.sellerName,
+          orderId: actualOrderId,
+          amount: Number(finalDeliveryPrice || 0),
+          quantity: Number(orderData.quantity || 1),
+          notes: `Courier Accepted Dispatch (${timeline})`
         });
       }
 
@@ -2432,6 +2448,19 @@ export default function LogisticsHub({
           },
           idempotencyKey: `logistics_declined_${actualOrderId}_${companyProfile.id}`
         });
+        void trackUserInteraction({
+          userId: auth.currentUser?.uid || companyProfile.id,
+          userCode: getUserTagCode({ uid: auth.currentUser?.uid || companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode }),
+          userName: companyProfile.companyName,
+          userEmail: companyProfile.email || auth.currentUser?.email || "",
+          action: "delivery",
+          productId: String(orderData.productId || actualOrderId),
+          productName: orderData.productName || jobItem?.productName || "Campus Delivery",
+          sellerId: orderData.sellerId,
+          sellerName: orderData.sellerName,
+          orderId: actualOrderId,
+          notes: "Courier Declined Dispatch Offer"
+        });
       }
       setSuccessMsg("Delivery offer declined.");
       setTimeout(() => setSuccessMsg(""), 4000);
@@ -2467,7 +2496,7 @@ export default function LogisticsHub({
       nextStatus = "in_transit";
       orderStatusLabel = "Out For Delivery";
       notifTitle = "Rider Out For Delivery 🚀";
-      notifMsg = `${companyProfile.companyName} is heading to your delivery location. Please have your 6-digit delivery PIN ready!`;
+      notifMsg = `${companyProfile.companyName} is heading to your delivery location. They will send your 6-digit Delivery PIN when arriving so you can enter it to confirm delivery.`;
     } else if (currentStatus === "in_transit") {
       nextStatus = "delivered";
       orderStatusLabel = "Order Delivered";
@@ -2593,23 +2622,27 @@ export default function LogisticsHub({
           }
         });
 
-        if (nextStatus === "delivered") {
-          void trackUserInteraction({
-            userId: companyProfile.id,
-            userCode: getUserTagCode({ uid: companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode }),
-            userName: companyProfile.companyName,
-            userEmail: companyProfile.email || auth.currentUser?.email || "",
-            action: "delivery",
-            productId: orderData.productId || actualOrderId,
-            productName: orderData.productName || jobItem?.productName || "Campus Delivery",
-            productImageUrl: orderData.productImageUrl || "",
-            sellerId: orderData.sellerId,
-            sellerName: orderData.sellerName,
-            orderId: actualOrderId,
-            amount: Number(orderData.deliveryFee || jobItem?.deliveryPrice || 0),
-            quantity: Number(orderData.quantity || 1),
-          });
-        }
+        void trackUserInteraction({
+          userId: auth.currentUser?.uid || companyProfile.id,
+          userCode: getUserTagCode({ uid: auth.currentUser?.uid || companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode }),
+          userName: companyProfile.companyName,
+          userEmail: companyProfile.email || auth.currentUser?.email || "",
+          action: "delivery",
+          productId: String(orderData.productId || actualOrderId),
+          productName: orderData.productName || jobItem?.productName || "Campus Delivery",
+          productImageUrl: orderData.productImageUrl || "",
+          sellerId: orderData.sellerId,
+          sellerName: orderData.sellerName,
+          orderId: actualOrderId,
+          amount: Number(orderData.deliveryFee || jobItem?.deliveryPrice || 0),
+          quantity: Number(orderData.quantity || 1),
+          notes:
+            nextStatus === "delivered"
+              ? "Courier Delivered Package"
+              : nextStatus === "in_transit"
+              ? "Courier Out For Delivery"
+              : "Courier Picked Up From Merchant"
+        });
       }
       setSuccessMsg(`Status updated to: ${nextStatus.replace("_", " ").toUpperCase()}`);
       setTimeout(() => setSuccessMsg(""), 4000);
@@ -2621,8 +2654,133 @@ export default function LogisticsHub({
     }
   };
 
-  // Courier OTP / PIN Verification (Supports Seller Handover PIN & Buyer Delivery PIN)
-  const handleVerifyCourierOtp = async (bypass: boolean = false) => {
+  // Send 6-digit Delivery PIN to Buyer (when delivery service presses Send)
+  const handleSendDeliveryPinToBuyer = async (job: DeliveryJob) => {
+    if (!companyProfile) return;
+    setSendingPinJobId(job.id);
+    setError("");
+    try {
+      const actualOrderId = job.orderId || job.id.replace("DLV_", "");
+      const deliveryDocId = job.id.startsWith("DLV_") ? job.id : `DLV_${actualOrderId}`;
+      const nowIso = new Date().toISOString();
+
+      let orderRef = doc(db, "orders", actualOrderId);
+      let orderSnap = await getDoc(orderRef).catch(() => null);
+      if (!orderSnap || !orderSnap.exists()) {
+        const qUnique = query(collection(db, "orders"), where("uniqueOrderId", "==", actualOrderId), limit(1));
+        const snapUnique = await getDocs(qUnique).catch(() => null);
+        if (snapUnique && !snapUnique.empty) {
+          orderRef = snapUnique.docs[0].ref;
+          orderSnap = snapUnique.docs[0];
+        }
+      }
+
+      const orderData = orderSnap && orderSnap.exists() ? orderSnap.data() : (job as any);
+      const alreadySent = Boolean(job.deliveryPinSent || orderData?.deliveryPinSent);
+      const existingPin = String(orderData?.deliveryPin || orderData?.deliveryOtp || job.deliveryPin || job.deliveryOtp || "").trim();
+      const pinCode = alreadySent && existingPin.length >= 4 ? existingPin : generateSixDigitPin();
+
+      await setDoc(
+        doc(db, "logistics_deliveries", deliveryDocId),
+        {
+          deliveryPin: pinCode,
+          deliveryOtp: pinCode,
+          deliveryPinSent: true,
+          deliveryPinSentAt: orderData?.deliveryPinSentAt || job.deliveryPinSentAt || nowIso,
+          status: "in_transit",
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      if (orderSnap && orderSnap.exists()) {
+        await updateDoc(orderRef, {
+          deliveryPin: pinCode,
+          deliveryOtp: pinCode,
+          deliveryPinSent: true,
+          deliveryPinSentAt: orderData?.deliveryPinSentAt || nowIso,
+          status: "Out For Delivery",
+          deliveryStatus: "out_for_delivery",
+          logisticsStatus: "out_for_delivery",
+          outForDeliveryAt: orderData?.outForDeliveryAt || nowIso,
+          updatedAt: nowIso
+        });
+      }
+
+      setAllDeliveries((prev) =>
+        prev.map((d) =>
+          d.id === job.id || d.id === deliveryDocId || d.orderId === actualOrderId
+            ? {
+                ...d,
+                deliveryPin: pinCode,
+                deliveryOtp: pinCode,
+                deliveryPinSent: true,
+                deliveryPinSentAt: d.deliveryPinSentAt || nowIso,
+                updatedAt: nowIso
+              }
+            : d
+        )
+      );
+
+      if (orderData?.buyerId) {
+        try {
+          await addDoc(collection(db, "notifications"), {
+            userId: orderData.buyerId,
+            title: "Delivery PIN Sent From Courier 🔐",
+            message: `${companyProfile.companyName} sent your 6-digit Delivery PIN (${pinCode}) for "${orderData.productName || job.productName}". Enter this PIN on Order Tracking after receiving your item.`,
+            type: "order",
+            isRead: false,
+            createdAt: nowIso
+          });
+        } catch (notifErr) {
+          console.warn("Could not send buyer Delivery PIN notification:", notifErr);
+        }
+      }
+
+      const emailRes = await notifyDeliveryPinSentToBuyer({
+        orderId: orderSnap?.id || actualOrderId,
+        order: { ...job, ...orderData },
+        pinCode,
+        logisticsCompany: {
+          id: companyProfile.id,
+          companyName: companyProfile.companyName,
+          email: companyProfile.email || auth.currentUser?.email || "",
+          phoneNumber: companyProfile.phoneNumber
+        }
+      });
+
+      void trackUserInteraction({
+        userId: auth.currentUser?.uid || companyProfile.id,
+        userCode: getUserTagCode({ uid: auth.currentUser?.uid || companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode }),
+        userName: companyProfile.companyName,
+        userEmail: companyProfile.email || auth.currentUser?.email || "",
+        action: "delivery",
+        productId: String(orderData?.productId || actualOrderId),
+        productName: orderData?.productName || job.productName || "Campus Delivery",
+        productImageUrl: orderData?.productImageUrl || "",
+        sellerId: orderData?.sellerId || job.sellerId,
+        sellerName: orderData?.sellerName || job.sellerName,
+        orderId: actualOrderId,
+        amount: Number(orderData?.deliveryFee || job.deliveryPrice || 0),
+        notes: "Courier Sent 6-Digit Delivery PIN to Buyer"
+      });
+
+      setSuccessMsg(
+        emailRes.sent
+          ? `Delivery PIN (${pinCode}) sent to buyer (${emailRes.email || "email & Order Tracking"}).`
+          : `Delivery PIN (${pinCode}) saved and notified to buyer in Order Tracking.`
+      );
+      setTimeout(() => setSuccessMsg(""), 6000);
+    } catch (err: any) {
+      console.error("Failed sending Delivery PIN to buyer:", err);
+      setError(err?.message || "Failed to send Delivery PIN to buyer.");
+    } finally {
+      setSendingPinJobId(null);
+    }
+  };
+
+  // Seller Handover PIN Verification (Courier confirms pickup from merchant)
+  const handleVerifyCourierOtp = async () => {
     if (!otpModalJob || !companyProfile) return;
     setVerifyingOtp(true);
     setOtpError(null);
@@ -2631,7 +2789,7 @@ export default function LogisticsHub({
       const actualOrderId = otpModalJob.orderId || otpModalJob.id.replace("DLV_", "");
       let orderRef = doc(db, "orders", actualOrderId);
       let orderSnap = await getDoc(orderRef);
-      
+
       if (!orderSnap.exists()) {
         const qUnique = query(collection(db, "orders"), where("uniqueOrderId", "==", actualOrderId));
         const snapUnique = await getDocs(qUnique);
@@ -2642,116 +2800,58 @@ export default function LogisticsHub({
       }
 
       const orderData = orderSnap.exists() ? orderSnap.data() : (otpModalJob as any);
-      const isSeller = otpModalType === "seller";
-
-      if (!bypass) {
-        const enteredClean = cleanPinInput(otpInput);
-        if (!enteredClean) {
-          setOtpError(isSeller ? "Please enter the 6-digit Seller Handover PIN." : "Please enter the 6-digit Delivery PIN.");
-          setVerifyingOtp(false);
-          return;
-        }
-
-        const validPins = new Set<string>();
-
-        if (isSeller) {
-          // Seller Handover PIN sources
-          if (orderData?.sellerHandoverPin) validPins.add(cleanPinInput(orderData.sellerHandoverPin));
-          if (orderData?.sellerHandoverOtp) validPins.add(cleanPinInput(orderData.sellerHandoverOtp));
-          if (otpModalJob?.sellerHandoverPin) validPins.add(cleanPinInput(otpModalJob.sellerHandoverPin));
-          if (otpModalJob?.sellerHandoverOtp) validPins.add(cleanPinInput(otpModalJob.sellerHandoverOtp));
-
-          // Deterministic Seller PIN calculation fallback
-          validPins.add(cleanPinInput(getOrderSellerHandoverPin(orderData)));
-          validPins.add(cleanPinInput(getOrderSellerHandoverPin(otpModalJob)));
-          validPins.add(cleanPinInput(getOrderSellerHandoverPin({ id: actualOrderId, ...orderData })));
-          if (orderData?.uniqueOrderId) {
-            validPins.add(cleanPinInput(getOrderSellerHandoverPin({ id: orderData.uniqueOrderId, ...orderData })));
-          }
-          if (orderSnap.exists()) {
-            validPins.add(cleanPinInput(getOrderSellerHandoverPin({ id: orderSnap.id, ...orderData })));
-          }
-          if (actualOrderId.length >= 6) {
-            validPins.add(cleanPinInput(actualOrderId.slice(-6)));
-          }
-        } else {
-          // Buyer Delivery PIN sources
-          if (orderData?.deliveryOtp) validPins.add(cleanPinInput(orderData.deliveryOtp));
-          if (orderData?.deliveryPin) validPins.add(cleanPinInput(orderData.deliveryPin));
-          if (orderData?.pickupOtp) validPins.add(cleanPinInput(orderData.pickupOtp));
-          if (orderData?.handoverCode) validPins.add(cleanPinInput(orderData.handoverCode));
-          if (otpModalJob?.deliveryOtp) validPins.add(cleanPinInput(otpModalJob.deliveryOtp));
-          if (otpModalJob?.deliveryPin) validPins.add(cleanPinInput(otpModalJob.deliveryPin));
-
-          // Deterministic Buyer Delivery PIN calculation fallback
-          validPins.add(cleanPinInput(getOrderDeliveryPin(orderData)));
-          validPins.add(cleanPinInput(getOrderDeliveryPin(otpModalJob)));
-          validPins.add(cleanPinInput(getOrderDeliveryPin({ id: actualOrderId, ...orderData })));
-          if (orderData?.uniqueOrderId) {
-            validPins.add(cleanPinInput(getOrderDeliveryPin({ id: orderData.uniqueOrderId, ...orderData })));
-          }
-          if (orderSnap.exists()) {
-            validPins.add(cleanPinInput(getOrderDeliveryPin({ id: orderSnap.id, ...orderData })));
-          }
-          if (actualOrderId.length >= 6) {
-            validPins.add(cleanPinInput(actualOrderId.slice(-6)));
-          }
-        }
-
-        if (!validPins.has(enteredClean)) {
-          if (isSeller) {
-            setOtpError("Invalid Seller Handover PIN. Ask the merchant to check the 6-digit Handover PIN displayed on their Seller Dashboard for this order.");
-          } else {
-            setOtpError("Invalid Delivery PIN. Ask the buyer to check the 6-digit Delivery PIN displayed on their Order Tracking screen.");
-          }
-          setVerifyingOtp(false);
-          return;
-        }
+      const enteredClean = cleanPinInput(otpInput);
+      if (!enteredClean) {
+        setOtpError("Please enter the 6-digit Seller Handover PIN.");
+        setVerifyingOtp(false);
+        return;
       }
 
-      // Progress status based on verified stage atomically
+      const validPins = new Set<string>();
+      if (orderData?.sellerHandoverPin) validPins.add(cleanPinInput(orderData.sellerHandoverPin));
+      if (orderData?.sellerHandoverOtp) validPins.add(cleanPinInput(orderData.sellerHandoverOtp));
+      if (otpModalJob?.sellerHandoverPin) validPins.add(cleanPinInput(otpModalJob.sellerHandoverPin));
+      if (otpModalJob?.sellerHandoverOtp) validPins.add(cleanPinInput(otpModalJob.sellerHandoverOtp));
+
+      validPins.add(cleanPinInput(getOrderSellerHandoverPin(orderData)));
+      validPins.add(cleanPinInput(getOrderSellerHandoverPin(otpModalJob)));
+      validPins.add(cleanPinInput(getOrderSellerHandoverPin({ id: actualOrderId, ...orderData })));
+      if (orderData?.uniqueOrderId) {
+        validPins.add(cleanPinInput(getOrderSellerHandoverPin({ id: orderData.uniqueOrderId, ...orderData })));
+      }
+      if (orderSnap.exists()) {
+        validPins.add(cleanPinInput(getOrderSellerHandoverPin({ id: orderSnap.id, ...orderData })));
+      }
+      if (actualOrderId.length >= 6) {
+        validPins.add(cleanPinInput(actualOrderId.slice(-6)));
+      }
+
+      if (!validPins.has(enteredClean)) {
+        setOtpError("Invalid Seller Handover PIN. Ask the merchant to check the 6-digit Handover PIN displayed on their Seller Dashboard for this order.");
+        setVerifyingOtp(false);
+        return;
+      }
+
       const now = new Date().toISOString();
-      if (isSeller) {
-        await handleUpdateStatus(otpModalJob.id, "accepted", {
-          order: {
-            sellerHandoverVerified: true,
-            sellerHandoverVerifiedAt: now,
-            productHandedOver: true,
-            productHandedOverAt: now,
-            handedOverBySellerAt: now,
-            pickedUpAt: now,
-            status: "In Transit",
-            deliveryStatus: "transit",
-            logisticsStatus: "transit",
-          },
-          delivery: {
-            sellerHandoverVerified: true,
-            sellerHandoverVerifiedAt: now,
-            productHandedOver: true,
-          }
-        });
-        setSuccessMsg("Seller Handover PIN verified! Order is now picked up and In Transit.");
-      } else {
-        await handleUpdateStatus(otpModalJob.id, "in_transit", {
-          order: {
-            courierHandedOver: true,
-            courierHandedOverAt: now,
-            handoverVerified: true,
-            handoverVerifiedAt: now,
-            deliveredAt: now,
-            handedOverAt: now,
-            status: "Order Delivered",
-            deliveryStatus: "delivered",
-            logisticsStatus: "delivered",
-          },
-          delivery: {
-            courierHandedOver: true,
-            courierHandedOverAt: now,
-            handoverVerified: true,
-          }
-        });
-        setSuccessMsg("Buyer Delivery PIN verified! Package marked as Delivered — awaiting buyer receipt confirmation.");
-      }
+      await handleUpdateStatus(otpModalJob.id, "accepted", {
+        order: {
+          sellerHandoverVerified: true,
+          sellerHandoverVerifiedAt: now,
+          productHandedOver: true,
+          productHandedOverAt: now,
+          handedOverBySellerAt: now,
+          pickedUpAt: now,
+          status: "In Transit",
+          deliveryStatus: "transit",
+          logisticsStatus: "transit",
+        },
+        delivery: {
+          sellerHandoverVerified: true,
+          sellerHandoverVerifiedAt: now,
+          productHandedOver: true,
+        }
+      });
+      setSuccessMsg("Seller Handover PIN verified! Order is now picked up and In Transit.");
 
       setOtpModalJob(null);
       setOtpInput("");
@@ -3838,6 +3938,8 @@ export default function LogisticsHub({
                   setOtpInput={setOtpInput}
                   setOtpError={setOtpError}
                   onSharePhoneToSeller={handleSharePhoneToSeller}
+                  onSendDeliveryPinToBuyer={handleSendDeliveryPinToBuyer}
+                  sendingPinJobId={sendingPinJobId}
                   loading={loading}
                   formatJobTime={formatJobTime}
                 />
@@ -4498,20 +4600,15 @@ export default function LogisticsHub({
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <div className={cn(
-                      "w-12 h-12 rounded-2xl flex items-center justify-center",
-                      otpModalType === "seller" 
-                        ? "bg-purple-100 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400" 
-                        : "bg-orange-100 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400"
-                    )}>
+                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-purple-100 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400">
                       <KeyRound className="w-6 h-6" />
                     </div>
                     <div>
                       <h3 className="text-base font-black text-slate-900 dark:text-white">
-                        {otpModalType === "seller" ? "Verify Seller Handover PIN" : "Verify Buyer Delivery PIN"}
+                        Verify Seller Handover PIN
                       </h3>
                       <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400">
-                        {otpModalType === "seller" ? "Merchant Package Handover" : "Doorstep Buyer Handover"} • Order #{otpModalJob.orderId?.slice(0, 8) || otpModalJob.id.slice(0, 8)}
+                        Merchant Package Handover • Order #{otpModalJob.orderId?.slice(0, 8) || otpModalJob.id.slice(0, 8)}
                       </p>
                     </div>
                   </div>
@@ -4530,11 +4627,7 @@ export default function LogisticsHub({
                 </div>
 
                 <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed font-medium">
-                  {otpModalType === "seller" ? (
-                    <>Ask the merchant for their <strong>6-digit Handover PIN</strong> shown on their Seller Dashboard for this order, or check your courier email. Entering this PIN confirms you have collected the physical package from the seller.</>
-                  ) : (
-                    <>Ask the buyer for their <strong>6-digit Delivery PIN</strong> shown on their Order Tracking screen, or check your courier email. Entering this PIN confirms package delivery and authorizes escrow disbursement.</>
-                  )}
+                  Ask the merchant for their <strong>6-digit Handover PIN</strong> shown on their Seller Dashboard for this order, or check your courier email. Entering this PIN confirms you have collected the physical package from the seller.
                 </p>
 
                 {otpEmailStatus.state !== "idle" && otpEmailStatus.text && (
@@ -4569,7 +4662,7 @@ export default function LogisticsHub({
 
                 <div className="space-y-1.5">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-300">
-                    {otpModalType === "seller" ? "Enter Seller's 6-Digit Handover PIN" : "Enter Buyer's 6-Digit Delivery PIN"}
+                    Enter Seller&apos;s 6-Digit Handover PIN
                   </label>
                   <input
                     type="text"
@@ -4580,12 +4673,7 @@ export default function LogisticsHub({
                       setOtpError(null);
                     }}
                     placeholder="e.g. 123456"
-                    className={cn(
-                      "w-full h-14 text-center font-mono text-2xl font-black tracking-widest bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl text-slate-900 dark:text-white placeholder:text-slate-600 dark:text-zinc-300 outline-none uppercase transition-all",
-                      otpModalType === "seller"
-                        ? "border-purple-300 dark:border-purple-700 focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20"
-                        : "border-slate-300 dark:border-zinc-700 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20"
-                    )}
+                    className="w-full h-14 text-center font-mono text-2xl font-black tracking-widest bg-slate-50 dark:bg-zinc-950 border-2 rounded-2xl text-slate-900 dark:text-white placeholder:text-slate-600 dark:text-zinc-300 outline-none uppercase transition-all border-purple-300 dark:border-purple-700 focus:border-purple-500 focus:ring-2 focus:ring-purple-500/20"
                   />
                 </div>
 
@@ -4593,30 +4681,11 @@ export default function LogisticsHub({
                   <button
                     type="button"
                     disabled={verifyingOtp || !otpInput.trim()}
-                    onClick={() => handleVerifyCourierOtp(false)}
-                    className={cn(
-                      "w-full h-12 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md",
-                      otpModalType === "seller"
-                        ? "bg-purple-600 hover:bg-purple-700 shadow-purple-600/20"
-                        : "bg-orange-600 hover:bg-orange-700 shadow-orange-500/20"
-                    )}
+                    onClick={() => handleVerifyCourierOtp()}
+                    className="w-full h-12 text-white rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-md bg-purple-600 hover:bg-purple-700 shadow-purple-600/20"
                   >
                     {verifyingOtp ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-                    {otpModalType === "seller" ? "Verify Handover PIN & Collect Product" : "Verify PIN & Complete Delivery"}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={verifyingOtp}
-                    onClick={() => {
-                      const party = otpModalType === "seller" ? "seller" : "buyer";
-                      if (confirm(`Are you sure you want to bypass the PIN? Use this only if the ${party} physically handed over / accepted the package but cannot access their device.`)) {
-                        handleVerifyCourierOtp(true);
-                      }
-                    }}
-                    className="w-full h-10 bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-400 rounded-xl font-semibold text-xs transition-all cursor-pointer"
-                  >
-                    {otpModalType === "seller" ? "Seller Device Unavailable (Bypass & Collect)" : "Buyer Phone Unavailable (Bypass & Deliver)"}
+                    Verify Handover PIN &amp; Collect Product
                   </button>
                 </div>
               </motion.div>
