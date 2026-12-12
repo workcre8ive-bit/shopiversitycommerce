@@ -4374,12 +4374,12 @@ export default function AuthPage({
                   exit={{ opacity: 0, scale: 0.94, y: 16 }}
                   className="bg-white text-black p-6 sm:p-8 max-w-2xl w-full shadow-2xl border border-black max-h-[85vh] flex flex-col font-serif"
                 >
-                  <div className="flex items-start justify-between gap-3 border-b-2 border-black pb-4 mb-5">
+                  <div className="legal-paper-sheet flex items-start justify-between gap-3 border-b-2 border-black pb-4 mb-5">
                     <div>
                       <p className="text-[10px] font-sans font-bold uppercase tracking-widest text-black">
                         SHOPIVERSITY TECHNOLOGIES LTD.
                       </p>
-                      <h3 className="text-xl sm:text-2xl font-bold text-black tracking-tight">
+                      <h3 className="text-xl sm:text-2xl font-bold text-black dark:text-black tracking-tight">
                         Terms &amp; Conditions
                       </h3>
                     </div>
@@ -4393,7 +4393,7 @@ export default function AuthPage({
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto pr-2 space-y-4 text-xs sm:text-sm text-black leading-relaxed text-left">
+                  <div className="legal-paper-sheet flex-1 overflow-y-auto pr-2 space-y-4 text-xs sm:text-sm text-black leading-relaxed text-left">
                     <p className="text-xs italic bg-white p-3 border border-black/40 text-black">
                       By registering, buying, selling, or delivering on SHOPIVERSITY, you agree to these terms.
                     </p>

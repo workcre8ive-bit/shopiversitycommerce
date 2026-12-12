@@ -133,6 +133,11 @@ body {
   select option {
     @apply bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-100 py-2 font-medium;
   }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    @apply tracking-tight font-bold text-primary dark:text-white;
+  }
 }
 
 /* Custom styled dropdown container enhancements */
@@ -152,9 +157,28 @@ body {
   @apply bg-gradient-to-r from-orange-500 to-amber-500 text-white font-bold shadow-sm;
 }
 
-h1, h2, h3, h4, h5, h6 {
-  font-family: var(--font-display);
-  @apply tracking-tight font-bold text-primary dark:text-white;
+.legal-paper-sheet {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  font-family: Georgia, "Times New Roman", Times, serif;
+}
+
+.legal-paper-sheet h1,
+.legal-paper-sheet h2,
+.legal-paper-sheet h3,
+.legal-paper-sheet h4,
+.legal-paper-sheet h5,
+.legal-paper-sheet h6,
+.legal-paper-sheet p,
+.legal-paper-sheet li,
+.legal-paper-sheet th,
+.legal-paper-sheet td,
+.legal-paper-sheet a,
+.legal-paper-sheet strong,
+.legal-paper-sheet em,
+.legal-paper-sheet span {
+  color: #000000 !important;
+  font-family: Georgia, "Times New Roman", Times, serif;
 }
 
 .bg-brand-gradient {

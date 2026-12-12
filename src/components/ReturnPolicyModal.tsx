@@ -78,13 +78,13 @@ export default function ReturnPolicyModal({ isOpen, onClose, onViewOrders }: Ret
             className="relative w-full max-w-2xl max-h-[90vh] bg-white text-black border border-black shadow-2xl overflow-hidden flex flex-col z-10 font-serif"
           >
             {/* Header */}
-            <div className="bg-white text-black border-b-2 border-black p-5 sm:p-6 shrink-0">
+            <div className="legal-paper-sheet bg-white text-black border-b-2 border-black p-5 sm:p-6 shrink-0">
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <p className="text-[11px] uppercase tracking-widest font-sans font-bold text-black">
                     SHOPIVERSITY TECHNOLOGIES LTD. · BUYER SAFEGUARD
                   </p>
-                  <h2 className="text-lg sm:text-2xl font-bold text-black">
+                  <h2 className="text-lg sm:text-2xl font-bold text-black dark:text-black">
                     Worry-Free Return &amp; Refund Policy
                   </h2>
                   <p className="text-xs italic text-black flex items-center gap-1.5">
@@ -105,7 +105,7 @@ export default function ReturnPolicyModal({ isOpen, onClose, onViewOrders }: Ret
             </div>
 
             {/* White Typed Body */}
-            <div className="p-5 sm:p-8 overflow-y-auto space-y-6 bg-white text-black text-xs sm:text-sm leading-relaxed">
+            <div className="legal-paper-sheet p-5 sm:p-8 overflow-y-auto space-y-6 bg-white text-black text-xs sm:text-sm leading-relaxed">
               <div className="border border-black p-4 bg-white text-black space-y-1">
                 <h3 className="font-bold text-black text-sm">
                   100% Escrow Lockbox Guarantee

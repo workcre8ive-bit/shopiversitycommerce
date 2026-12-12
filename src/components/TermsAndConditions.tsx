@@ -173,7 +173,7 @@ export default function TermsAndConditions({
         </div>
 
         {/* Typed White Paper Legal Sheet */}
-        <article className="bg-white text-black border border-black p-6 sm:p-12 space-y-8 leading-relaxed">
+        <article className="legal-paper-sheet bg-white text-black border border-black p-6 sm:p-12 space-y-8 leading-relaxed">
           {/* Masthead */}
           <header className="border-b-2 border-black pb-5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs uppercase tracking-widest">
