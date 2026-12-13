@@ -35,9 +35,13 @@ import {
   onSnapshot,
   query,
   doc,
+  getDoc,
+  getDocs,
+  setDoc,
   updateDoc,
   deleteDoc,
   addDoc,
+  where,
   limit
 } from "firebase/firestore";
 import { db } from "../firebase";
@@ -146,6 +150,10 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [userSearchQuery, setUserSearchQuery] = useState("");
   const [userSortOrder, setUserSortOrder] = useState<"asc" | "desc" | "recent">("asc");
   const [selectedUserDetailId, setSelectedUserDetailId] = useState<string | null>(null);
+  const [fetchedDossierUser, setFetchedDossierUser] = useState<UserProfile | null>(null);
+  const [fetchedDossierArchive, setFetchedDossierArchive] = useState<DeletedUserArchive | null>(null);
+  const [loadingDossierUser, setLoadingDossierUser] = useState(false);
+  const [verifyingUserId, setVerifyingUserId] = useState<string | null>(null);
   const [selectedUserForSuspend, setSelectedUserForSuspend] = useState<UserProfile | null>(null);
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
@@ -333,24 +341,191 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     return map;
   }, [deletedArchives]);
 
-  // Live reactive dossier user & archive derived from selectedUserDetailId
+  // Live reactive dossier user & archive derived from selectedUserDetailId or fallback Firestore fetch
   const selectedUserForDetail = useMemo<UserProfile | null>(() => {
-    if (!selectedUserDetailId) return null;
+    if (!selectedUserDetailId) return fetchedDossierUser;
     const live = users.find((u) => (u.uid || u.id) === selectedUserDetailId);
     if (live) return live;
-    return archivedAsUserProfiles.find((u) => (u.uid || u.id) === selectedUserDetailId) || null;
-  }, [selectedUserDetailId, users, archivedAsUserProfiles]);
+    const archived = archivedAsUserProfiles.find((u) => (u.uid || u.id) === selectedUserDetailId);
+    if (archived) return archived;
+    if (fetchedDossierUser && (fetchedDossierUser.uid || fetchedDossierUser.id) === selectedUserDetailId) {
+      return fetchedDossierUser;
+    }
+    return fetchedDossierUser;
+  }, [selectedUserDetailId, users, archivedAsUserProfiles, fetchedDossierUser]);
 
   const selectedUserDeletedArchive = useMemo<DeletedUserArchive | null>(() => {
-    if (!selectedUserDetailId) return null;
-    return archivesByUid.get(selectedUserDetailId) || null;
-  }, [selectedUserDetailId, archivesByUid]);
+    if (!selectedUserDetailId) return fetchedDossierArchive;
+    return archivesByUid.get(selectedUserDetailId) || fetchedDossierArchive;
+  }, [selectedUserDetailId, archivesByUid, fetchedDossierArchive]);
 
-  const openUserDossier = (uid?: string | null) => {
-    if (!uid) return;
-    setSelectedUserDetailId(uid);
+  const openUserDossier = async (identifier?: string | null) => {
+    const clean = (identifier || "").trim();
+    if (!clean || clean.toLowerCase() === "guest") {
+      showToastError("No registered user account is linked to this entry.");
+      return;
+    }
+
+    const lower = clean.toLowerCase();
+    const upper = clean.toUpperCase();
+
+    const matchUser = (list: UserProfile[]) =>
+      list.find((u) => {
+        const uUid = (u.uid || u.id || "").trim();
+        const uEmail = (u.email || "").trim().toLowerCase();
+        const uCode = getUserTagCode(u).trim().toLowerCase();
+        return uUid === clean || uEmail === lower || uCode === lower;
+      });
+
+    const localMatch = matchUser(users) || matchUser(archivedAsUserProfiles);
+    if (localMatch) {
+      const resolvedUid = localMatch.uid || localMatch.id || clean;
+      setFetchedDossierUser(null);
+      setFetchedDossierArchive(null);
+      setLoadingDossierUser(false);
+      setSelectedUserDetailId(resolvedUid);
+      setIsDetailModalOpen(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    // Remote Firestore resolution for users outside initial 150-record window, deleted archives, emails, or logistics-only partners
     setIsDetailModalOpen(true);
+    setLoadingDossierUser(true);
+    setFetchedDossierUser(null);
+    setFetchedDossierArchive(null);
+    setSelectedUserDetailId(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
+
+    try {
+      let resolvedUser: UserProfile | null = null;
+      let resolvedArchive: DeletedUserArchive | null = null;
+
+      // 1. Direct document ID lookup
+      const [userSnap, archiveSnap, logisticsSnap] = await Promise.allSettled([
+        getDoc(doc(db, "users", clean)),
+        getDoc(doc(db, "deleted_user_archives", clean)),
+        getDoc(doc(db, "logistics_companies", clean))
+      ]);
+
+      if (userSnap.status === "fulfilled" && userSnap.value.exists()) {
+        resolvedUser = {
+          id: userSnap.value.id,
+          uid: userSnap.value.id,
+          ...userSnap.value.data()
+        } as unknown as UserProfile;
+      }
+
+      if (archiveSnap.status === "fulfilled" && archiveSnap.value.exists()) {
+        resolvedArchive = {
+          id: archiveSnap.value.id,
+          uid: archiveSnap.value.id,
+          ...archiveSnap.value.data()
+        } as DeletedUserArchive;
+      }
+
+      // 2. Fallback query by email or userCode if direct doc ID didn't hit
+      if (!resolvedUser && !resolvedArchive) {
+        if (clean.includes("@")) {
+          const [uByEmail, aByEmail, lByEmail] = await Promise.allSettled([
+            getDocs(query(collection(db, "users"), where("email", "==", lower), limit(1))),
+            getDocs(query(collection(db, "deleted_user_archives"), where("email", "==", lower), limit(1))),
+            getDocs(query(collection(db, "logistics_companies"), where("email", "==", lower), limit(1)))
+          ]);
+          if (uByEmail.status === "fulfilled" && !uByEmail.value.empty) {
+            const d = uByEmail.value.docs[0];
+            resolvedUser = { id: d.id, uid: d.id, ...d.data() } as unknown as UserProfile;
+          }
+          if (aByEmail.status === "fulfilled" && !aByEmail.value.empty) {
+            const d = aByEmail.value.docs[0];
+            resolvedArchive = { id: d.id, uid: d.id, ...d.data() } as DeletedUserArchive;
+          }
+          if (!resolvedUser && lByEmail.status === "fulfilled" && !lByEmail.value.empty) {
+            const d = lByEmail.value.docs[0];
+            const lData = d.data() as any;
+            resolvedUser = {
+              id: d.id,
+              uid: d.id,
+              displayName: lData.companyName || lData.contactName || "Logistics Partner",
+              businessName: lData.companyName,
+              email: lData.email || "",
+              phoneNumber: lData.phoneNumber || "",
+              role: "logistics",
+              state: "Logistics Partner",
+              isVerified: Boolean(lData.isVerified),
+              createdAt: lData.createdAt || new Date().toISOString(),
+              bankDetails: lData.bankDetails
+            } as unknown as UserProfile;
+          }
+        } else {
+          const [uByCode, aByCode] = await Promise.allSettled([
+            getDocs(query(collection(db, "users"), where("uniqueCode", "==", upper), limit(1))),
+            getDocs(query(collection(db, "deleted_user_archives"), where("userCode", "==", upper), limit(1)))
+          ]);
+          if (uByCode.status === "fulfilled" && !uByCode.value.empty) {
+            const d = uByCode.value.docs[0];
+            resolvedUser = { id: d.id, uid: d.id, ...d.data() } as unknown as UserProfile;
+          }
+          if (aByCode.status === "fulfilled" && !aByCode.value.empty) {
+            const d = aByCode.value.docs[0];
+            resolvedArchive = { id: d.id, uid: d.id, ...d.data() } as DeletedUserArchive;
+          }
+        }
+      }
+
+      // 3. Fallback synthesis from logistics_companies direct ID or deleted archive
+      if (!resolvedUser && logisticsSnap.status === "fulfilled" && logisticsSnap.value.exists()) {
+        const d = logisticsSnap.value;
+        const lData = d.data() as any;
+        resolvedUser = {
+          id: d.id,
+          uid: d.id,
+          displayName: lData.companyName || lData.contactName || "Logistics Partner",
+          businessName: lData.companyName,
+          email: lData.email || "",
+          phoneNumber: lData.phoneNumber || "",
+          role: "logistics",
+          state: "Logistics Partner",
+          isVerified: Boolean(lData.isVerified),
+          createdAt: lData.createdAt || new Date().toISOString(),
+          bankDetails: lData.bankDetails
+        } as unknown as UserProfile;
+      }
+
+      if (!resolvedUser && resolvedArchive) {
+        resolvedUser = {
+          ...(resolvedArchive.profile || ({} as UserProfile)),
+          uid: resolvedArchive.uid || resolvedArchive.id,
+          id: resolvedArchive.uid || resolvedArchive.id,
+          uniqueCode: resolvedArchive.userCode || getUserTagCode(resolvedArchive.profile || resolvedArchive.uid),
+          userCode: resolvedArchive.userCode,
+          displayName: resolvedArchive.displayName || resolvedArchive.profile?.displayName || "Deleted User",
+          email: resolvedArchive.email || resolvedArchive.profile?.email || "",
+          phoneNumber: resolvedArchive.phoneNumber || resolvedArchive.profile?.phoneNumber || "",
+          role: ((resolvedArchive.role as any) || resolvedArchive.profile?.role || "buyer"),
+          isDeleted: true,
+          deletedAt: resolvedArchive.deletedAt,
+          deletedBy: resolvedArchive.deletedBy
+        } as UserProfile;
+      }
+
+      if (resolvedUser) {
+        const finalUid = resolvedUser.uid || resolvedUser.id || clean;
+        setFetchedDossierArchive(resolvedArchive);
+        setFetchedDossierUser(resolvedUser);
+        setSelectedUserDetailId(finalUid);
+      } else {
+        setIsDetailModalOpen(false);
+        setSelectedUserDetailId(null);
+        showToastError(`No registered Shopiversity account was found for "${clean}".`);
+      }
+    } catch (err: any) {
+      setIsDetailModalOpen(false);
+      setSelectedUserDetailId(null);
+      showToastError(err?.message || "Failed to load user dossier.");
+    } finally {
+      setLoadingDossierUser(false);
+    }
   };
 
   // Filtered and Alphabetically Sorted Users (active + deleted archives)
@@ -432,20 +607,66 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   };
 
   const handleToggleVerification = async (userId: string, currentStatus: boolean) => {
+    if (!userId) return;
+    setVerifyingUserId(userId);
     try {
-      const userRef = doc(db, "users", userId);
+      const nowIso = new Date().toISOString();
       const nextVerified = !currentStatus;
-      await updateDoc(userRef, { isVerified: nextVerified });
+      const targetU =
+        users.find((u: any) => (u.uid || u.id) === userId) ||
+        archivedAsUserProfiles.find((u: any) => (u.uid || u.id) === userId) ||
+        (fetchedDossierUser && (fetchedDossierUser.uid || fetchedDossierUser.id) === userId
+          ? fetchedDossierUser
+          : undefined);
+
+      const userRef = doc(db, "users", userId);
+      await setDoc(
+        userRef,
+        {
+          uid: userId,
+          isVerified: nextVerified,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      // Keep logistics_companies document verification in sync so Seller dispatch shows Verified badge
+      try {
+        const isLogisticsRole =
+          targetU?.role === "logistics" || targetU?.state === "Logistics Partner";
+        const logRef = doc(db, "logistics_companies", userId);
+        const logSnap = await getDoc(logRef);
+        if (isLogisticsRole || logSnap.exists()) {
+          await setDoc(
+            logRef,
+            {
+              isVerified: nextVerified,
+              updatedAt: nowIso
+            },
+            { merge: true }
+          );
+        }
+      } catch (logErr) {
+        console.warn("Logistics verification sync skipped:", logErr);
+      }
+
+      // Update local state immediately for snappy badge/button toggle
+      setUsers((prev) =>
+        prev.map((u) => ((u.uid || u.id) === userId ? { ...u, isVerified: nextVerified } : u))
+      );
+      setFetchedDossierUser((prev) =>
+        prev && (prev.uid || prev.id) === userId ? { ...prev, isVerified: nextVerified } : prev
+      );
+
       if (nextVerified) {
-        const targetU = users.find((u: any) => (u.uid || u.id) === userId);
+        const isCourier = targetU?.role === "logistics" || targetU?.state === "Logistics Partner";
         void triggerTemplatedEmail({
-          templateId:
-            targetU?.role === "logistics"
-              ? "logistics_account_approved"
-              : "seller_application_approved",
+          templateId: isCourier
+            ? "logistics_account_approved"
+            : "seller_application_approved",
           recipientEmail: targetU?.email,
           recipientUserId: userId,
-          recipientRole: targetU?.role === "logistics" ? "logistics" : "seller",
+          recipientRole: isCourier ? "logistics" : "seller",
           variables: {
             seller_name: targetU?.displayName || "Campus Vendor",
             store_name: targetU?.businessName || targetU?.displayName || "Vendor Store",
@@ -456,11 +677,16 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           idempotencyKey: `admin_verify_${userId}_${new Date().toISOString().slice(0, 10)}`
         });
       }
+
       showToastSuccess(
         `User verification status updated to ${nextVerified ? "Verified" : "Unverified"}`
       );
     } catch (err: any) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${userId}`);
+      const msg = err?.message || "Failed to update verification status.";
+      showToastError(msg);
+      throw err;
+    } finally {
+      setVerifyingUserId(null);
     }
   };
 
@@ -783,12 +1009,39 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       )}
 
       {/* Full-Page User Dossier View OR Main Admin Workspace */}
-      {isDetailModalOpen && selectedUserForDetail ? (
+      {isDetailModalOpen && loadingDossierUser ? (
+        <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-12 text-center space-y-4">
+          <Loader2 className="w-8 h-8 animate-spin text-orange-600 mx-auto" />
+          <div className="space-y-1">
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
+              Loading User Compliance Dossier...
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Retrieving full profile, verification media, orders, wishlist, and audit logs.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsDetailModalOpen(false);
+              setLoadingDossierUser(false);
+              setSelectedUserDetailId(null);
+              setFetchedDossierUser(null);
+              setFetchedDossierArchive(null);
+            }}
+            className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
+          >
+            Cancel &amp; Back to Admin Dashboard
+          </button>
+        </div>
+      ) : isDetailModalOpen && selectedUserForDetail ? (
         <AdminUserDetailModal
           isOpen={isDetailModalOpen}
           onClose={() => {
             setIsDetailModalOpen(false);
             setSelectedUserDetailId(null);
+            setFetchedDossierUser(null);
+            setFetchedDossierArchive(null);
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
           user={selectedUserForDetail}
@@ -1142,16 +1395,40 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openUserDossier(uid);
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
-                        >
-                          Open Dossier
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {!isArchived && (
+                            <button
+                              type="button"
+                              disabled={verifyingUserId === uid}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleVerification(uid, Boolean(u.isVerified));
+                              }}
+                              className={cn(
+                                "px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer border disabled:opacity-50",
+                                u.isVerified
+                                  ? "border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200"
+                                  : "border-blue-600 bg-blue-600 text-white"
+                              )}
+                            >
+                              {verifyingUserId === uid
+                                ? "..."
+                                : u.isVerified
+                                ? "Unverify"
+                                : "Verify"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void openUserDossier(uid);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
+                          >
+                            Open Dossier
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1323,9 +1600,30 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                                       Clear Strikes
                                     </button>
                                   )}
+                                {!isArchived && (
+                                  <button
+                                    type="button"
+                                    disabled={verifyingUserId === uid}
+                                    onClick={() =>
+                                      void handleToggleVerification(uid, Boolean(u.isVerified))
+                                    }
+                                    className={cn(
+                                      "px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer disabled:opacity-50",
+                                      u.isVerified
+                                        ? "border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50"
+                                        : "border-blue-600 bg-blue-600 hover:bg-blue-700 text-white"
+                                    )}
+                                  >
+                                    {verifyingUserId === uid
+                                      ? "Updating..."
+                                      : u.isVerified
+                                      ? "Revoke Verify"
+                                      : "Verify"}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => openUserDossier(uid)}
+                                  onClick={() => void openUserDossier(uid)}
                                   className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold cursor-pointer"
                                 >
                                   Dossier &amp; Controls
@@ -1979,6 +2277,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           users={users}
           orders={orders}
           onActionSuccess={showToastSuccess}
+          onInspectUserById={openUserDossier}
         />
       )}
 

@@ -65,13 +65,16 @@ import SecretAdminGatewayModal from "./components/SecretAdminGatewayModal";
 import ChatView from "./components/Chat/ChatView";
 import TermsAndConditions from "./components/TermsAndConditions";
 import { trackUserInteraction } from "./utils/interactionTracker";
+import { WISHLIST_UPDATED_EVENT } from "./utils/wishlist";
 import { ensurePrimaryAdminUnbanned } from "./utils/adminUnban";
 import {
   syncUnpaidOrdersForReminders,
   trackAbandonedProductEvent,
   syncProductInterestWatcher,
-  triggerScheduledReminderSweep
+  triggerScheduledReminderSweep,
+  syncProfileCompletionForReminders
 } from "./utils/orderEmailNotifications";
+import { isUserAccountProfileVerified } from "./utils/vendorVerification";
 import PrivacyPolicy from "./components/PrivacyPolicy";
 import CookiesPolicy from "./components/CookiesPolicy";
 import RefundPolicy from "./components/RefundPolicy";
@@ -682,6 +685,20 @@ export default function App() {
         const wishlistItems = wishlistSnap.docs
           .map((d) => d.data() as any)
           .filter((w) => Boolean(w?.productId));
+        const syncedIds = Array.from(new Set(wishlistItems.map((w) => String(w.productId))));
+        const currentIds = Array.isArray(currentUser.wishlistProductIds) ? currentUser.wishlistProductIds : [];
+        const hasDiff =
+          syncedIds.length !== currentIds.length ||
+          syncedIds.some((id) => !currentIds.includes(id));
+        if (hasDiff) {
+          setCurrentUser((prev) => {
+            if (!prev || prev.uid !== currentUser.uid) return prev;
+            const next = { ...prev, wishlistProductIds: syncedIds };
+            setCachedUserProfile(next);
+            return next;
+          });
+          setDoc(doc(db, "users", currentUser.uid), { wishlistProductIds: syncedIds }, { merge: true }).catch(() => {});
+        }
         if (wishlistItems.length > 0) {
           await trackAbandonedProductEvent({
             action: "sync",
@@ -724,6 +741,26 @@ export default function App() {
           );
         }
 
+        const activeRole =
+          currentUser.state === "Logistics Partner" || currentUser.role === "logistics"
+            ? "logistics"
+            : currentUser.activeRole === "seller" || currentUser.role === "seller"
+              ? "seller"
+              : "buyer";
+        const isCompleted = activeRole === "logistics"
+          ? Boolean(currentUser.profileCompleted)
+          : Boolean(currentUser.profileCompleted || isUserAccountProfileVerified(currentUser, activeRole));
+
+        await syncProfileCompletionForReminders({
+          userId: currentUser.uid,
+          email: cleanEmail,
+          name: currentUser.businessName || currentUser.displayName,
+          role: activeRole,
+          profileCompleted: isCompleted,
+          createdAt: currentUser.createdAt,
+          isDeleted: Boolean(currentUser.isDeleted)
+        });
+
         await triggerScheduledReminderSweep();
       } catch (err) {
         console.warn("[EMAIL ENGINE] Initial session sync notice:", err);
@@ -734,6 +771,26 @@ export default function App() {
       cancelled = true;
     };
   }, [currentUser?.uid, currentUser?.email, currentUser?.displayName, cart, products]);
+
+  React.useEffect(() => {
+    const handleWishlistEvent = (e: any) => {
+      const detail = e?.detail;
+      if (!detail?.productId) return;
+      setCurrentUser((prev) => {
+        if (!prev) return prev;
+        if (detail.userId && prev.uid !== detail.userId) return prev;
+        const existing = Array.isArray(prev.wishlistProductIds) ? prev.wishlistProductIds : [];
+        const updatedIds = detail.added
+          ? (existing.includes(detail.productId) ? existing : [...existing, detail.productId])
+          : existing.filter((id) => id !== detail.productId);
+        const nextUser = { ...prev, wishlistProductIds: updatedIds };
+        setCachedUserProfile(nextUser);
+        return nextUser;
+      });
+    };
+    window.addEventListener(WISHLIST_UPDATED_EVENT, handleWishlistEvent);
+    return () => window.removeEventListener(WISHLIST_UPDATED_EVENT, handleWishlistEvent);
+  }, []);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;

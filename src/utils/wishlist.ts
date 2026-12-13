@@ -34,28 +34,36 @@ export function isProductInWishlist(productId: string, wishlistIds?: string[] | 
  */
 export async function toggleWishlist(
   product: Product, 
-  user: UserProfile | { uid: string; displayName?: string; email?: string } | null
+  user: UserProfile | { uid: string; displayName?: string; email?: string; wishlistProductIds?: string[] } | null
 ): Promise<{ added: boolean; error?: string }> {
-  if (!user || !user.uid) {
+  const activeUid = user?.uid || auth.currentUser?.uid || "";
+  if (!activeUid || !auth.currentUser) {
     return { added: false, error: "Please sign in to save products to your Wishlist." };
   }
 
-  const userId = user.uid;
+  const userId = activeUid;
   const wishlistDocId = `${userId}_${product.id}`;
   const wishlistDocRef = doc(db, "wishlists", wishlistDocId);
   const userDocRef = doc(db, "users", userId);
 
   try {
-    const existingDoc = await getDoc(wishlistDocRef);
+    let existsInWishlist = false;
+    try {
+      const existingDoc = await getDoc(wishlistDocRef);
+      existsInWishlist = existingDoc.exists();
+    } catch {
+      // Fallback: check via user's cached wishlistProductIds if single-doc read fails
+      existsInWishlist = isProductInWishlist(product.id, (user as any)?.wishlistProductIds);
+    }
 
-    if (existingDoc.exists()) {
+    if (existsInWishlist) {
       // Remove from wishlist
       await deleteDoc(wishlistDocRef);
 
       try {
-        await updateDoc(userDocRef, {
+        await setDoc(userDocRef, {
           wishlistProductIds: arrayRemove(product.id)
-        });
+        }, { merge: true });
       } catch (uErr) {
         console.warn("Notice updating user wishlistProductIds on remove:", uErr);
       }
@@ -64,8 +72,8 @@ export async function toggleWishlist(
         action: "remove",
         productId: product.id,
         userId,
-        email: user.email || auth.currentUser?.email,
-        name: user.displayName || auth.currentUser?.displayName || undefined,
+        email: user?.email || auth.currentUser?.email,
+        name: user?.displayName || auth.currentUser?.displayName || undefined,
         interestType: "wishlist"
       });
 
@@ -104,15 +112,15 @@ export async function toggleWishlist(
       });
 
       try {
-        await updateDoc(userDocRef, {
+        await setDoc(userDocRef, {
           wishlistProductIds: arrayUnion(product.id)
-        });
+        }, { merge: true });
       } catch (uErr) {
         console.warn("Notice updating user wishlistProductIds on add:", uErr);
       }
 
-      const resolvedEmail = user.email || auth.currentUser?.email || "";
-      const resolvedName = user.displayName || auth.currentUser?.displayName || "Shopper";
+      const resolvedEmail = user?.email || auth.currentUser?.email || "";
+      const resolvedName = user?.displayName || auth.currentUser?.displayName || "Shopper";
       void syncProductInterestWatcher({
         action: "add",
         productId: product.id,
@@ -169,9 +177,9 @@ export async function removeFromWishlist(productId: string, userId: string): Pro
   await deleteDoc(wishlistDocRef).catch((e) => console.warn(e));
 
   try {
-    await updateDoc(userDocRef, {
+    await setDoc(userDocRef, {
       wishlistProductIds: arrayRemove(productId)
-    });
+    }, { merge: true });
   } catch (e) {
     console.warn("Notice updating user wishlist on removeFromWishlist:", e);
   }

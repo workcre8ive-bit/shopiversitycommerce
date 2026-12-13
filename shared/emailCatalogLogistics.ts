@@ -928,5 +928,34 @@ export const LOGISTICS_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     requiredVariables: ["courier_name", "recipient_email", "event_timestamp", "dashboard_url", "support_email"],
     sendingConditions: "Send only when logistics partner has zero accepted or in-process deliveries and account deletion completes.",
     recommendedSchedule: "Immediate (Real-time)"
+  },
+  {
+    id: "logistics_profile_incomplete_weekly",
+    code: "L-33",
+    name: "Weekly Reminder: Complete Your Fleet Profile (Logistics)",
+    recipientCategory: "logistics",
+    section: "Account and Registration",
+    classification: "marketing",
+    subjectTemplate: "Weekly Reminder: Complete {{courier_name}} Fleet Profile to Appear Verified",
+    previewTextTemplate: "Sellers see your courier as Incomplete Profile until your office, campuses, fleet, fee, and bank details are saved.",
+    badgeLabel: "FLEET PROFILE INCOMPLETE",
+    badgeColor: "#f59e0b",
+    heroTitleTemplate: "Complete Your Logistics Fleet Profile",
+    greetingTemplate: "Hello {{courier_name}},",
+    bodyParagraphs: [
+      "Your logistics account ({{courier_name}}) still has an incomplete Fleet Profile. Merchants currently see \"Incomplete Profile\" beside your company name and cannot dispatch deliveries to you yet.",
+      "Log in to your Logistics Hub to add your dispatch phone number, office address, fleet vehicles, covered campuses, base delivery fee, and bank details so sellers see your company as Verified."
+    ],
+    detailRows: [
+      { label: "Logistics Company", valueTemplate: "{{courier_name}}" },
+      { label: "Missing Details", valueTemplate: "{{missing_fields}}", hideIfEmptyVar: "missing_fields" },
+      { label: "Reminder Frequency", valueTemplate: "Every 1 Week Until Completed" }
+    ],
+    ctaLabel: "Complete Fleet Profile",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "logistics.profile_incomplete_weekly",
+    requiredVariables: ["courier_name", "missing_fields", "dashboard_url", "support_email"],
+    sendingConditions: "Send every 7 days while logistics company profile is incomplete.",
+    recommendedSchedule: "Weekly (Every 7 days)"
   }
 ];

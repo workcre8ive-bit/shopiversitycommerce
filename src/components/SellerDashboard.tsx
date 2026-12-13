@@ -21,7 +21,11 @@ import { NIGERIAN_CAMPUSES } from "../constants/campuses";
 import LiveRiderTrackingModal from "./LiveRiderTrackingModal";
 import SalesAnalytics from "./SalesAnalytics";
 import DashboardSlideshow from "./DashboardSlideshow";
-import { deduplicateLogisticsCompanies, filterActiveLogisticsCompanies } from "../utils/logisticsDeduplication";
+import {
+  deduplicateLogisticsCompanies,
+  filterActiveLogisticsCompanies,
+  isLogisticsCompanyProfileComplete
+} from "../utils/logisticsDeduplication";
 import { calculateVendorProfileProgress } from "../utils/vendorVerification";
 import {
   notifySellerOrderUpdate,
@@ -2789,12 +2793,14 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
       });
       // Deduplicate and filter out deleted/orphaned logistics accounts
       const deduped = await filterActiveLogisticsCompanies(partners);
-      // Filter partners that cover the campus of this order or seller
+      // Keep campus-covering partners prioritized, and keep incomplete profiles visible with clear status badges
       const campusFilter = (order.pickupSchool || currentUser?.campus || "").trim().toLowerCase();
-      const filtered = deduped.filter(p => 
-        !campusFilter || (Array.isArray(p.coveredCampuses) && p.coveredCampuses.some((c: string) => c.trim().toLowerCase() === campusFilter))
-      );
-      setLogisticsPartners(filtered.length > 0 ? filtered : deduped); // fallback to all deduped if none covers specifically
+      const filtered = deduped.filter((p) => {
+        if (!campusFilter) return true;
+        if (!isLogisticsCompanyProfileComplete(p)) return true;
+        return Array.isArray(p.coveredCampuses) && p.coveredCampuses.some((c: string) => c.trim().toLowerCase() === campusFilter);
+      });
+      setLogisticsPartners(filtered.length > 0 ? filtered : deduped);
     } catch (err) {
       console.error("Error fetching logistics partners:", err);
     } finally {
@@ -4415,6 +4421,8 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                       <p className="text-xs text-slate-500 dark:text-slate-200 font-bold uppercase tracking-wider">Available Riders on your Campus</p>
                       <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                         {logisticsPartners.map((partner, pIdx) => {
+                          const partnerComplete = isLogisticsCompanyProfileComplete(partner);
+                          const isPartnerVerified = partnerComplete && partner.isVerified !== false;
                           const isCurrentPartner =
                             hasHiredCourier &&
                             ((order.logisticsId && (partner.id === order.logisticsId || partner.userId === order.logisticsId)) ||
@@ -4433,10 +4441,18 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                           >
                             <div className="space-y-1.5 text-left">
                               <div className="flex flex-wrap items-center gap-2">
-                                <h4 className="font-black text-slate-900 dark:text-white text-sm">{partner.companyName}</h4>
-                                <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-orange-100 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400">
-                                  Verified Partner
-                                </span>
+                                <h4 className="font-black text-slate-900 dark:text-white text-sm">{partner.companyName || "Logistics Partner"}</h4>
+                                {partnerComplete ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+                                    <ShieldCheck className="w-3 h-3" />
+                                    {isPartnerVerified ? "Verified" : "Profile Complete"}
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 inline-flex items-center gap-1">
+                                    <AlertTriangle className="w-3 h-3" />
+                                    Incomplete Profile
+                                  </span>
+                                )}
                                 {isCurrentPartner && (
                                   <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">
                                     Currently Hired
@@ -4448,6 +4464,11 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                   📅 <span className="text-slate-500 font-medium">Delivery Day:</span> {listingDeliverySchedule} (Set on Listing)
                                 </span>
                               </div>
+                              {!partnerComplete && (
+                                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                                  This delivery company has not finished filling out its Fleet Profile (fee, covered campuses, vehicles, and bank details).
+                                </p>
+                              )}
                               <div className="flex flex-wrap gap-1">
                                 {partner.vehicleTypes?.slice(0, 3).map((v: string, idx: number) => (
                                   <span key={`${v}-${idx}`} className="px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-[10px] rounded text-slate-700 dark:text-slate-200 font-bold">
@@ -4455,7 +4476,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                   </span>
                                 ))}
                               </div>
-                              <p className="text-[10px] text-slate-500 dark:text-slate-300 font-semibold">📞 {partner.phoneNumber || "Verified Courier"}</p>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-300 font-semibold">📞 {partner.phoneNumber || "Phone not set yet"}</p>
                             </div>
 
                             <div className="text-right shrink-0 flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-slate-700">
@@ -4467,27 +4488,37 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               </div>
                               <button
                                 type="button"
-                                disabled={isHiring || order.status === "pending" || order.status === "Pending Seller Acceptance"}
+                                disabled={isHiring || !partnerComplete || order.status === "pending" || order.status === "Pending Seller Acceptance"}
                                 onClick={() => handleHireLocalLogistics(partner)}
                                 className={cn(
-                                  "px-4 py-2 text-white text-xs font-bold rounded-xl transition-all cursor-pointer border-none shadow-sm",
-                                  (order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                  "px-4 py-2 text-white text-xs font-bold rounded-xl transition-all border-none shadow-sm",
+                                  (!partnerComplete || order.status === "pending" || order.status === "Pending Seller Acceptance")
                                     ? "bg-slate-300 dark:bg-slate-700 text-slate-500 cursor-not-allowed"
                                     : isCurrentPartner
-                                      ? "bg-blue-600 hover:bg-blue-700 active:scale-95"
-                                      : "bg-orange-600 hover:bg-orange-700 shadow-orange-500/10 active:scale-95"
+                                      ? "bg-blue-600 hover:bg-blue-700 active:scale-95 cursor-pointer"
+                                      : "bg-orange-600 hover:bg-orange-700 shadow-orange-500/10 active:scale-95 cursor-pointer"
                                 )}
-                                title={(order.status === "pending" || order.status === "Pending Seller Acceptance") ? "Accept order first before dispatching" : isCurrentPartner ? "Re-send booking request" : "Assign rider"}
+                                title={
+                                  !partnerComplete
+                                    ? "Courier must complete their Fleet Profile first"
+                                    : (order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                      ? "Accept order first before dispatching"
+                                      : isCurrentPartner
+                                        ? "Re-send booking request"
+                                        : "Assign rider"
+                                }
                               >
                                 {isHiring
                                   ? "Hiring..."
-                                  : (order.status === "pending" || order.status === "Pending Seller Acceptance")
-                                    ? "Accept Order First"
-                                    : isCurrentPartner
-                                      ? "Re-send Request"
-                                      : hasHiredCourier
-                                        ? "Switch Courier"
-                                        : "Assign & Dispatch"}
+                                  : !partnerComplete
+                                    ? "Incomplete Profile"
+                                    : (order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                      ? "Accept Order First"
+                                      : isCurrentPartner
+                                        ? "Re-send Request"
+                                        : hasHiredCourier
+                                          ? "Switch Courier"
+                                          : "Assign & Dispatch"}
                               </button>
                             </div>
                           </div>
@@ -5391,6 +5422,7 @@ function AddProductForm({
     const currentSchool = (currentUser?.campus || "").trim().toLowerCase();
     if (!currentSchool) return allLogisticsCompanies;
     return allLogisticsCompanies.filter((company) => {
+      if (!isLogisticsCompanyProfileComplete(company)) return true;
       return company.coveredCampuses?.some(
         (camp: string) => camp.trim().toLowerCase() === currentSchool
       );
@@ -7634,11 +7666,16 @@ function AddProductForm({
                             className="w-full h-11 px-3 bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-800 rounded-xl text-xs font-semibold text-slate-800 dark:text-white outline-none"
                           >
                             <option value="">Standard Campus Courier Fleet</option>
-                            {filteredLogisticsCompanies.map(c => (
-                              <option key={c.id} value={c.id}>
-                                {c.companyName} ({Number(c.baseDeliveryPrice) > 0 ? `₦${Number(c.baseDeliveryPrice).toLocaleString()}` : "Fee not set"})
-                              </option>
-                            ))}
+                            {filteredLogisticsCompanies.map(c => {
+                              const isComplete = isLogisticsCompanyProfileComplete(c);
+                              const badgeLabel = isComplete ? "Verified" : "Incomplete Profile";
+                              const feeLabel = Number(c.baseDeliveryPrice) > 0 ? `₦${Number(c.baseDeliveryPrice).toLocaleString()}` : "Fee not set";
+                              return (
+                                <option key={c.id} value={c.id} disabled={!isComplete}>
+                                  {c.companyName || "Logistics Partner"} — {badgeLabel} ({feeLabel})
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       )}

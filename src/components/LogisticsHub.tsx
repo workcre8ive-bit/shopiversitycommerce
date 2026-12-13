@@ -4,7 +4,8 @@ import { handleFirestoreError, isFirestoreQuotaError, notifyFirestoreQuotaExceed
 import { cn, generateSixDigitPin, getOrderSellerHandoverPin, cleanPinInput, formatProductPickupAddress, sanitizeContactPhone, formatSellerDeliverySchedule } from "../lib/utils";
 import Logo from "./Logo";
 import AuthErrorModal, { AuthErrorModalProps } from "./AuthErrorModal";
-import { notifyLogisticsAccepted, notifyLogisticsProgress, notifySellerCourierPhoneShared, notifyCourierPinRequestedEmail, notifyDeliveryPinSentToBuyer, triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import TermsAndConditions from "./TermsAndConditions";
+import { notifyLogisticsAccepted, notifyLogisticsProgress, notifySellerCourierPhoneShared, notifyCourierPinRequestedEmail, notifyDeliveryPinSentToBuyer, triggerTemplatedEmail, syncProfileCompletionForReminders } from "../utils/orderEmailNotifications";
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword, 
@@ -87,7 +88,7 @@ import { AvailableJobsView } from "./logistics/AvailableJobsView";
 import { ActiveDeliveriesView } from "./logistics/ActiveDeliveriesView";
 import { DeliveryHistoryView } from "./logistics/DeliveryHistoryView";
 import type { LogisticsCompany, DeliveryJob } from "./logistics/types";
-import { isLogisticsCompanyProfileComplete } from "../utils/logisticsDeduplication";
+import { isLogisticsCompanyProfileComplete, getLogisticsCompanyProfileChecklist } from "../utils/logisticsDeduplication";
 import { getUserTagCode } from "../utils/userTags";
 import { trackUserInteraction } from "../utils/interactionTracker";
 
@@ -346,6 +347,8 @@ export default function LogisticsHub({
   const [basePrice, setBasePrice] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
+  const [agreedToTerms, setAgreedToTerms] = React.useState(true);
+  const [showTermsModal, setShowTermsModal] = React.useState(false);
 
   // Password visibility states
   const [showLoginPassword, setShowLoginPassword] = React.useState(false);
@@ -731,9 +734,20 @@ export default function LogisticsHub({
                   });
               }
             } else {
+              const completeNow = isLogisticsCompanyProfileComplete(data);
+              const missingList = getLogisticsCompanyProfileChecklist(data).filter(c => !c.complete).map(c => c.label).join(", ");
+              void syncProfileCompletionForReminders({
+                userId: data.id || user.uid,
+                email: data.email || user.email,
+                name: data.companyName,
+                role: "logistics",
+                profileCompleted: completeNow,
+                missingFields: missingList || undefined,
+                createdAt: data.createdAt
+              });
               setCompanyProfile(data);
               setView("dashboard");
-              if (!isLogisticsCompanyProfileComplete(data)) {
+              if (!completeNow) {
                 setActiveTab("profile");
                 setIsEditingProfile(true);
               }
@@ -1394,6 +1408,10 @@ export default function LogisticsHub({
       }, { merge: true }).catch(() => {});
       setCompanyProfile(existingProfile);
       setView("dashboard");
+      if (!isLogisticsCompanyProfileComplete(existingProfile)) {
+        setActiveTab("profile");
+        setIsEditingProfile(true);
+      }
       return;
     }
 
@@ -1423,17 +1441,17 @@ export default function LogisticsHub({
       return;
     }
 
-    // 3. Create/Register new company profile using Google account details or filled form inputs (never assume delivery fees or CAC/RC numbers)
+    // 3. Create/Register new company profile using Google account details or entered Company Name (fleet profile details are filled after signup)
     const profile: LogisticsCompany = {
       id: user.uid,
       companyName: companyName.trim() || user.displayName || "",
-      rcNumber: rcNumber.trim(),
+      rcNumber: "",
       email: cleanGoogleEmail || user.email || "",
-      phoneNumber: phoneNumber.trim() || user.phoneNumber || "",
-      officeAddress: officeAddress.trim(),
-      vehicleTypes: selectedVehicles,
-      coveredCampuses: selectedCampuses,
-      baseDeliveryPrice: Number(basePrice) > 0 ? Number(basePrice) : 0,
+      phoneNumber: user.phoneNumber || "",
+      officeAddress: "",
+      vehicleTypes: [],
+      coveredCampuses: [],
+      baseDeliveryPrice: 0,
       isVerified: false, // 6-digit email OTP verification required via Brevo
       isActive: true,
       createdAt: new Date().toISOString()
@@ -1465,6 +1483,16 @@ export default function LogisticsHub({
       }, { merge: true })
     ]);
 
+    void syncProfileCompletionForReminders({
+      userId: user.uid,
+      email: cleanGoogleEmail || user.email,
+      name: profile.companyName || "Logistics Partner",
+      role: "logistics",
+      profileCompleted: isProfileComplete,
+      missingFields: getLogisticsCompanyProfileChecklist(profile).filter(c => !c.complete).map(c => c.label).join(", "),
+      createdAt: profile.createdAt
+    });
+
     setCompanyProfile(profile);
     setVerificationCode("");
     setEmail(cleanGoogleEmail || user.email || "");
@@ -1493,6 +1521,10 @@ export default function LogisticsHub({
 
   // Handle Google Auth (Login or Signup)
   const handleGoogleAuth = async () => {
+    if (view === "signup" && !agreedToTerms) {
+      setError("Please agree to Shopiversity's Terms & Conditions to create a delivery company account.");
+      return;
+    }
     setError("");
     setLoading(true);
     try {
@@ -1639,6 +1671,10 @@ export default function LogisticsHub({
 
       setCompanyProfile(profile);
       setView("dashboard");
+      if (!isLogisticsCompanyProfileComplete(profile)) {
+        setActiveTab("profile");
+        setIsEditingProfile(true);
+      }
     } catch (err: any) {
       console.error("Logistics login error:", err);
       if (err.code === "auth/invalid-credential" || err.code === "auth/user-not-found" || err.code === "auth/wrong-password") {
@@ -1688,16 +1724,11 @@ export default function LogisticsHub({
     setError("");
     setSuccessMsg("");
 
-    if (!companyName.trim()) return setError("Company Name is required.");
-    if (!email.trim()) return setError("Email address is required.");
-    if (!phoneNumber.trim()) return setError("Phone number is required.");
-    if (!officeAddress.trim()) return setError("Physical office address is required.");
-    if (selectedVehicles.length === 0) return setError("Please select at least one vehicle type.");
-    if (selectedCampuses.length === 0) return setError("Please select at least one campus you cover.");
-    const parsedBasePrice = Number(basePrice);
-    if (!basePrice.trim() || isNaN(parsedBasePrice) || parsedBasePrice <= 0) {
-      return setError("Please enter your base delivery fee.");
+    if (!agreedToTerms) {
+      return setError("You must agree to Shopiversity's Terms & Conditions to register.");
     }
+    if (!companyName.trim()) return setError("Company Name is required.");
+    if (!email.trim()) return setError("Corporate email address is required.");
     const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#^()_+\-=\[\]{};':"\\|,.<>\/?]).{6,}$/;
     if (!passwordRegex.test(password)) {
       return setError("Password must be at least 6 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.");
@@ -1937,18 +1968,17 @@ export default function LogisticsHub({
       } catch {}
 
       const baseComp = existingStoredProfile || companyProfile;
-      const parsedFormPrice = Number(basePrice);
       const profile: LogisticsCompany = {
         ...(existingStoredProfile || {}),
         id: user.uid,
         companyName: companyName.trim() || baseComp?.companyName || user.displayName || "",
-        rcNumber: rcNumber.trim() || baseComp?.rcNumber || "",
+        rcNumber: baseComp?.rcNumber || "",
         email: cleanEmail,
-        phoneNumber: phoneNumber.trim() || baseComp?.phoneNumber || "",
-        officeAddress: officeAddress.trim() || baseComp?.officeAddress || "",
-        vehicleTypes: selectedVehicles.length > 0 ? selectedVehicles : (baseComp?.vehicleTypes || []),
-        coveredCampuses: selectedCampuses.length > 0 ? selectedCampuses : (baseComp?.coveredCampuses || []),
-        baseDeliveryPrice: parsedFormPrice > 0 ? parsedFormPrice : (Number(baseComp?.baseDeliveryPrice) > 0 ? Number(baseComp?.baseDeliveryPrice) : 0),
+        phoneNumber: baseComp?.phoneNumber || "",
+        officeAddress: baseComp?.officeAddress || "",
+        vehicleTypes: baseComp?.vehicleTypes || [],
+        coveredCampuses: baseComp?.coveredCampuses || [],
+        baseDeliveryPrice: Number(baseComp?.baseDeliveryPrice) > 0 ? Number(baseComp?.baseDeliveryPrice) : 0,
         isVerified: true,
         isActive: true,
         createdAt: baseComp?.createdAt || new Date().toISOString()
@@ -1986,6 +2016,16 @@ export default function LogisticsHub({
       if (typeof window !== "undefined") {
         sessionStorage.removeItem(`shopiversity_logistics_otp_sent_${cleanEmail}`);
       }
+
+      void syncProfileCompletionForReminders({
+        userId: user.uid,
+        email: cleanEmail,
+        name: profile.companyName || "Logistics Partner",
+        role: "logistics",
+        profileCompleted: isProfileComplete,
+        missingFields: getLogisticsCompanyProfileChecklist(profile).filter(c => !c.complete).map(c => c.label).join(", "),
+        createdAt: profile.createdAt
+      });
 
       setSuccessMsg(
         isProfileComplete
@@ -2933,6 +2973,16 @@ export default function LogisticsHub({
         updatedAt: new Date().toISOString()
       });
 
+      void syncProfileCompletionForReminders({
+        userId: auth.currentUser.uid,
+        email: updatedProfile.email || auth.currentUser.email,
+        name: updatedProfile.companyName,
+        role: "logistics",
+        profileCompleted: isComplete,
+        missingFields: getLogisticsCompanyProfileChecklist(updatedProfile).filter(c => !c.complete).map(c => c.label).join(", "),
+        createdAt: updatedProfile.createdAt
+      });
+
       setCompanyProfile(updatedProfile);
       setIsEditingProfile(false);
       setProfileSuccessMsg("Company profile updated successfully!");
@@ -3260,6 +3310,20 @@ export default function LogisticsHub({
               >
                 {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : "Log In to Dashboard"}
               </button>
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200/80 dark:border-zinc-700/70 text-center">
+                <p className="text-[11px] text-slate-600 dark:text-zinc-300 leading-relaxed">
+                  By signing in, your delivery company confirms that it adheres to{" "}
+                  <button
+                    type="button"
+                    onClick={() => setShowTermsModal(true)}
+                    className="font-bold text-orange-600 dark:text-orange-400 hover:underline bg-transparent border-none p-0 cursor-pointer"
+                  >
+                    Shopiversity&apos;s Terms &amp; Conditions
+                  </button>
+                  .
+                </p>
+              </div>
             </form>
 
             <div className="text-center mt-6">
@@ -3295,7 +3359,7 @@ export default function LogisticsHub({
 
             <div className="text-center space-y-1 mb-6 sm:mb-8">
               <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-zinc-100 font-sans">Register Logistics Company</h2>
-              <p className="text-xs text-slate-600 dark:text-zinc-300">Set up your delivery details to receive high-demand dispatch jobs</p>
+              <p className="text-xs text-slate-600 dark:text-zinc-300">Create your delivery partner account first, then complete your Fleet Profile inside your dashboard</p>
             </div>
 
             {/* Google Sign Up */}
@@ -3303,8 +3367,13 @@ export default function LogisticsHub({
               <button
                 type="button"
                 onClick={handleGoogleAuth}
-                disabled={loading}
-                className="w-full min-h-[46px] py-2.5 px-4 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-750 active:scale-[0.98] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-zinc-700 rounded-2xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-3 cursor-pointer shadow-sm hover:shadow-md touch-manipulation select-none whitespace-nowrap"
+                disabled={loading || !agreedToTerms}
+                className={cn(
+                  "w-full min-h-[46px] py-2.5 px-4 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-zinc-700 rounded-2xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center gap-3 shadow-sm touch-manipulation select-none whitespace-nowrap",
+                  agreedToTerms && !loading
+                    ? "hover:bg-slate-50 dark:hover:bg-zinc-750 active:scale-[0.98] cursor-pointer hover:shadow-md"
+                    : "opacity-50 cursor-not-allowed"
+                )}
               >
                 <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-5 h-5 shrink-0" alt="Google logo" />
                 <span>Register with Google</span>
@@ -3312,229 +3381,128 @@ export default function LogisticsHub({
 
               <div className="relative flex items-center justify-center">
                 <div className="border-t border-slate-200 dark:border-zinc-800 w-full"></div>
-                <span className="bg-white dark:bg-zinc-900 px-3 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-widest absolute">or register company details manually</span>
+                <span className="bg-white dark:bg-zinc-900 px-3 text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-widest absolute">or register with email</span>
               </div>
             </div>
 
-            <form onSubmit={handleRegisterInit} className="space-y-6">
-              {/* Row 1: Company Name & RC Number */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Company Name</label>
-                  <div className="relative">
-                    <Building className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type="text"
-                      required
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="e.g. SwiftRun Campus Deliveries"
-                      className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Business RC / CAC Number (Optional)</label>
-                  <div className="relative">
-                    <ShieldCheck className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type="text"
-                      value={rcNumber}
-                      onChange={(e) => setRcNumber(e.target.value)}
-                      placeholder="Optional (e.g. RC1234567)"
-                      className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 2: Email & Phone Number */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Corporate Email Address</label>
-                  <div className="relative">
-                    <Mail className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="info@swiftrun.com"
-                      className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Phone Number</label>
-                  <div className="relative">
-                    <Phone className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type="tel"
-                      required
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="e.g. +234 812 345 6789"
-                      className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 3: Office Address & Base Delivery Pricing */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Physical Office Address</label>
-                  <div className="relative">
-                    <MapPin className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type="text"
-                      required
-                      value={officeAddress}
-                      onChange={(e) => setOfficeAddress(e.target.value)}
-                      placeholder="Block 2A, Student Union Plaza"
-                      className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Base Delivery Fee (₦)</label>
-                  <div className="relative">
-                    <DollarSign className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={basePrice}
-                      onChange={(e) => setBasePrice(e.target.value)}
-                      placeholder="Enter your base delivery fee (e.g. 500)"
-                      className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Vehicle Types Selector */}
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1 block">Vehicles in your Fleet</label>
-                <div className="flex flex-wrap gap-2">
-                  {["Bicycle", "Motorcycle", "Car", "Mini-Van", "Truck"].map((vehicle, idx) => {
-                    const isSelected = selectedVehicles.includes(vehicle);
-                    return (
-                      <button
-                        type="button"
-                        key={`vehicle-opt-${vehicle}-${idx}`}
-                        onClick={() => handleToggleVehicle(vehicle)}
-                        className={cn(
-                          "px-4 py-2.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer",
-                          isSelected
-                            ? "bg-orange-600 border-orange-600 text-white"
-                            : "bg-slate-50 dark:bg-zinc-800/60 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-800"
-                        )}
-                      >
-                        {isSelected && <Check className="w-3.5 h-3.5" />}
-                        {vehicle}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Covered Campuses Selector */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Covered Campus Locations ({selectedCampuses.length})</label>
-                  <span className="text-[10px] text-orange-600 font-bold bg-orange-50 dark:bg-orange-950/20 px-2 py-0.5 rounded-full">Select Covered Sites</span>
-                </div>
-                
+            <form onSubmit={handleRegisterInit} className="max-w-md mx-auto space-y-5">
+              {/* Company Name */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Company Name</label>
                 <div className="relative">
-                  <Search className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-600 dark:text-zinc-300" />
+                  <Building className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
                   <input
                     type="text"
-                    value={campusSearch}
-                    onChange={(e) => setCampusSearch(e.target.value)}
-                    placeholder="Search Nigerian universities..."
-                    className="w-full h-11 pl-10 pr-4 bg-slate-50 dark:bg-zinc-850 border border-slate-200 dark:border-zinc-800 rounded-xl outline-none focus:border-orange-500 text-xs font-semibold"
+                    required
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    placeholder="e.g. SwiftRun Campus Deliveries"
+                    className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
                   />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto border border-slate-100 dark:border-zinc-800 p-3 rounded-2xl bg-slate-50/50 dark:bg-zinc-900/50">
-                  {filteredCampuses.slice(0, 30).map((campus, idx) => {
-                    const isSelected = selectedCampuses.includes(campus);
-                    return (
-                      <button
-                        type="button"
-                        key={`campus-opt-${campus}-${idx}`}
-                        onClick={() => handleToggleCampus(campus)}
-                        className={cn(
-                          "p-2.5 rounded-xl text-left text-xs font-bold transition-all border flex items-center justify-between cursor-pointer",
-                          isSelected
-                            ? "bg-orange-50 dark:bg-orange-950/20 border-orange-500 text-orange-700 dark:text-orange-400"
-                            : "bg-white dark:bg-zinc-900 border-slate-100 dark:border-zinc-850 text-slate-700 dark:text-zinc-300 hover:border-orange-300"
-                        )}
-                      >
-                        <span className="truncate">{campus}</span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-orange-600 shrink-0" />}
-                      </button>
-                    );
-                  })}
                 </div>
               </div>
 
-              {/* Passwords */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Password</label>
-                  <div className="relative">
-                    <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type={showRegisterPassword ? "text" : "password"}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Min 6 characters"
-                      className="w-full h-13 pl-12 pr-12 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowRegisterPassword(!showRegisterPassword)}
-                      className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
-                    >
-                      {showRegisterPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
-                  </div>
+              {/* Corporate Email */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Corporate Email Address</label>
+                <div className="relative">
+                  <Mail className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="info@swiftrun.com"
+                    className="w-full h-13 pl-12 pr-4 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
+                  />
                 </div>
+              </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Confirm Password</label>
-                  <div className="relative">
-                    <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
-                    <input
-                      type={showConfirmPassword ? "text" : "password"}
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Repeat password"
-                      className="w-full h-13 pl-12 pr-12 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
-                    />
+              {/* Password */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Password</label>
+                <div className="relative">
+                  <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
+                  <input
+                    type={showRegisterPassword ? "text" : "password"}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Min 6 chars (upper, lower, number, symbol)"
+                    className="w-full h-13 pl-12 pr-12 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegisterPassword(!showRegisterPassword)}
+                    className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+                  >
+                    {showRegisterPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Confirm Password */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-600 dark:text-zinc-300 uppercase tracking-wider ml-1">Confirm Password</label>
+                <div className="relative">
+                  <Lock className="absolute left-4 top-4 w-5 h-5 text-slate-600 dark:text-zinc-300" />
+                  <input
+                    type={showConfirmPassword ? "text" : "password"}
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Repeat password"
+                    className="w-full h-13 pl-12 pr-12 bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-850 rounded-2xl outline-none focus:border-orange-500 text-sm font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Terms & Conditions Checkbox (Checked by Default) */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700/80 space-y-1.5">
+                <label className="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={agreedToTerms}
+                    onChange={(e) => setAgreedToTerms(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded border-slate-300 text-orange-600 focus:ring-orange-500 cursor-pointer shrink-0 accent-orange-600"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-zinc-200 leading-relaxed font-medium">
+                    I confirm that our delivery company agrees to adhere to{" "}
                     <button
                       type="button"
-                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="absolute right-4 top-4 text-slate-600 dark:text-zinc-300 hover:text-slate-600 dark:hover:text-zinc-300 transition-colors cursor-pointer"
+                      onClick={() => setShowTermsModal(true)}
+                      className="font-bold text-orange-600 dark:text-orange-400 hover:underline bg-transparent border-none p-0 cursor-pointer"
                     >
-                      {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                      Shopiversity&apos;s Terms &amp; Conditions
                     </button>
-                  </div>
-                </div>
+                    .
+                  </span>
+                </label>
+                {!agreedToTerms && (
+                  <p className="text-[11px] font-semibold text-red-600 dark:text-red-400 pl-7">
+                    You must accept the Terms &amp; Conditions to activate registration.
+                  </p>
+                )}
               </div>
 
               <button
                 type="submit"
-                className="w-full h-13 bg-orange-600 hover:bg-orange-700 text-white rounded-2xl font-bold text-sm shadow-md shadow-orange-500/15 transition-all flex items-center justify-center cursor-pointer"
+                disabled={loading || !agreedToTerms}
+                className={cn(
+                  "w-full h-13 text-white rounded-2xl font-bold text-sm transition-all flex items-center justify-center gap-2",
+                  agreedToTerms && !loading
+                    ? "bg-orange-600 hover:bg-orange-700 shadow-md shadow-orange-500/15 cursor-pointer"
+                    : "bg-slate-400 dark:bg-zinc-700 text-slate-200 dark:text-zinc-400 cursor-not-allowed opacity-70"
+                )}
               >
-                Proceed to Verification
+                {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : "Sign Up & Verify Email"}
               </button>
             </form>
 
@@ -3853,6 +3821,36 @@ export default function LogisticsHub({
                     }
                   }}
                 />
+
+                {!isLogisticsCompanyProfileComplete(companyProfile) && (
+                  <div className="p-4 sm:p-5 bg-amber-50/95 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 rounded-2xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2.5 bg-amber-500 text-white rounded-xl shrink-0">
+                          <AlertTriangle className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
+                            Complete Your Fleet Profile (Shows as Incomplete Profile to Sellers)
+                          </h4>
+                          <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+                            Fill in your dispatch phone number, office address, fleet vehicles, covered campuses, base delivery fee, and settlement bank details to appear as Verified and accept delivery gigs.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("profile");
+                          setIsEditingProfile(true);
+                        }}
+                        className="w-full sm:w-auto min-h-[42px] px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border-none shrink-0 whitespace-nowrap flex items-center justify-center"
+                      >
+                        Complete Profile Now
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {directOffers.length > 0 && (
                   <div className="p-4 sm:p-5 bg-orange-50/90 dark:bg-orange-950/25 border border-orange-300 dark:border-orange-800/70 rounded-2xl">
@@ -4762,6 +4760,13 @@ export default function LogisticsHub({
             </div>
           )}
         </AnimatePresence>
+
+        {/* Terms & Conditions Modal */}
+        {showTermsModal && (
+          <div className="fixed inset-0 z-[220] overflow-y-auto bg-white dark:bg-white">
+            <TermsAndConditions onBack={() => setShowTermsModal(false)} />
+          </div>
+        )}
 
         {/* Auth Error Popup Modal */}
         {errorPopup && (

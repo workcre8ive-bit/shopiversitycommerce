@@ -1667,4 +1667,38 @@ export async function triggerScheduledReminderSweep(): Promise<void> {
   }
 }
 
+export async function syncProfileCompletionForReminders(params: {
+  userId?: string | null;
+  email?: string | null;
+  name?: string | null;
+  role?: "buyer" | "seller" | "logistics";
+  profileCompleted: boolean;
+  missingFields?: string;
+  createdAt?: string;
+  isDeleted?: boolean;
+}): Promise<void> {
+  const cleanEmail = normalizeEmail(params.email);
+  const cleanUid = String(params.userId || "").trim();
+  if (!cleanUid || !cleanEmail) return;
+  try {
+    await fetch("/api/emails/track-profile-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: cleanUid,
+        email: cleanEmail,
+        name: params.name || "Member",
+        role: params.role || "buyer",
+        profileCompleted: Boolean(params.profileCompleted),
+        missingFields: params.missingFields,
+        createdAt: params.createdAt,
+        isDeleted: Boolean(params.isDeleted)
+      })
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+
 

@@ -65,6 +65,7 @@ import { cascadeDeleteUserAccount } from "../utils/accountCleanup";
 import { isAdminEmailAddress } from "../constants/admins";
 import { formatUserTag, getUserTagCode } from "../utils/userTags";
 import {
+  DossierMediaImage,
   exportUserDossierAsExcel,
   exportUserDossierAsPdf,
   exportUserDossierAsWord,
@@ -220,6 +221,7 @@ export default function AdminUserDetailModal({
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [localVerifiedOverride, setLocalVerifiedOverride] = React.useState<boolean | null>(null);
 
   const uid = user?.uid || user?.id || "";
 
@@ -230,7 +232,12 @@ export default function AdminUserDetailModal({
     setActiveSection("all");
     setActivitySearch("");
     setPreviewDocUrl(null);
+    setLocalVerifiedOverride(null);
   }, [uid, isOpen]);
+
+  React.useEffect(() => {
+    setLocalVerifiedOverride(null);
+  }, [user?.isVerified]);
 
   // Deep Firestore hydration for the inspected user (both active and deleted accounts)
   React.useEffect(() => {
@@ -1106,7 +1113,11 @@ export default function AdminUserDetailModal({
   const isHibernated = Boolean(
     user.isHibernated || hibernatedUntilMs > Date.now()
   );
-  const isVerified = Boolean(user.isVerified);
+  const isVerified = Boolean(
+    localVerifiedOverride !== null
+      ? localVerifiedOverride
+      : user.isVerified ?? effectiveLogisticsCompany?.isVerified
+  );
   const suspensionExpiry = formatSafeDateTime(user.suspendedUntil);
 
   const totalSpend = Math.max(
@@ -1335,6 +1346,8 @@ export default function AdminUserDetailModal({
     try {
       const nextVerified = !isVerified;
       await onToggleVerification(uid, isVerified);
+      setLocalVerifiedOverride(nextVerified);
+      setRefreshNonce((n) => n + 1);
       await sendModerationEmail({
         targetEmail: activeUser.email,
         targetName: activeUser.displayName,
@@ -1573,8 +1586,21 @@ export default function AdminUserDetailModal({
       { category: "Banking & Verification", field: "ID Type", value: fmtVal(activeUser.idType) },
       { category: "Banking & Verification", field: "ID Number", value: fmtVal(activeUser.idNumber) },
       { category: "Banking & Verification", field: "Verification Method", value: fmtVal(activeUser.verificationMethod) },
-      { category: "Banking & Verification", field: "ID Photo URL", value: fmtVal(activeUser.verificationIdUrl) },
-      { category: "Banking & Verification", field: "Face Photo URL", value: fmtVal(activeUser.faceVerificationUrl) },
+      {
+        category: "Banking & Verification",
+        field: "Profile Photo",
+        value: activeUser.photoURL ? "Embedded visually inside dossier" : "Not uploaded"
+      },
+      {
+        category: "Banking & Verification",
+        field: "ID Photo Document",
+        value: activeUser.verificationIdUrl ? "Embedded visually inside dossier" : "Not submitted"
+      },
+      {
+        category: "Banking & Verification",
+        field: "Face Verification Capture",
+        value: activeUser.faceVerificationUrl ? "Embedded visually inside dossier" : "Not submitted"
+      },
       ...(effectiveLogisticsCompany
         ? [
             { category: "Logistics Company", field: "Courier Company", value: fmtVal(effectiveLogisticsCompany.companyName) },
@@ -1593,6 +1619,36 @@ export default function AdminUserDetailModal({
           ]
         : [])
     ];
+
+    const mediaImages: DossierMediaImage[] = [];
+    if (activeUser.photoURL && !String(activeUser.photoURL).includes("ui-avatars.com")) {
+      mediaImages.push({
+        label: "User Profile Photo",
+        category: "Account Avatar",
+        url: String(activeUser.photoURL)
+      });
+    }
+    if (activeUser.verificationIdUrl) {
+      mediaImages.push({
+        label: activeUser.idType ? `ID Document (${activeUser.idType})` : "Submitted Identity Document",
+        category: "Identity Verification",
+        url: String(activeUser.verificationIdUrl)
+      });
+    }
+    if (activeUser.faceVerificationUrl) {
+      mediaImages.push({
+        label: "Live Biometric Face Capture",
+        category: "Face Verification",
+        url: String(activeUser.faceVerificationUrl)
+      });
+    }
+    if (effectiveLogisticsCompany?.logoUrl || effectiveLogisticsCompany?.imageUrl) {
+      mediaImages.push({
+        label: "Courier Company Logo",
+        category: "Logistics Partner Media",
+        url: String(effectiveLogisticsCompany.logoUrl || effectiveLogisticsCompany.imageUrl)
+      });
+    }
 
     return {
       uid,
@@ -1631,7 +1687,8 @@ export default function AdminUserDetailModal({
         timestamp: formatSafeDateTime(a.timestamp) || formatSafeDate(a.timestamp),
         notes: a.notes || "",
         productId: a.productId
-      }))
+      })),
+      mediaImages
     };
   };
 
@@ -1641,15 +1698,15 @@ export default function AdminUserDetailModal({
     try {
       const payload = buildDossierExportPayload();
       if (format === "pdf") {
-        exportUserDossierAsPdf(payload);
+        await exportUserDossierAsPdf(payload);
       } else if (format === "word") {
         await exportUserDossierAsWord(payload);
       } else {
-        exportUserDossierAsExcel(payload);
+        await exportUserDossierAsExcel(payload);
       }
       setLocalNotice({
         type: "success",
-        text: `User dossier downloaded as ${format.toUpperCase()}.`
+        text: `User dossier downloaded as non-editable ${format.toUpperCase()} with embedded photos.`
       });
     } catch (err: any) {
       setLocalNotice({

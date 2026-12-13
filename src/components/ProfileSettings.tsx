@@ -53,7 +53,7 @@ import { compressImage } from "../lib/imageUtils";
 import { auth } from "../firebase";
 import { deleteUser, signOut } from "firebase/auth";
 import { cascadeDeleteUserAccount, generateSmartUsername } from "../utils/accountCleanup";
-import { triggerTemplatedEmail } from "../utils/orderEmailNotifications";
+import { triggerTemplatedEmail, syncProfileCompletionForReminders } from "../utils/orderEmailNotifications";
 import { cn } from "../lib/utils";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -1016,6 +1016,15 @@ export default function ProfileSettings({ user, onBack, activeRole }: ProfileSet
           updated_fields: displayRole === "seller" ? "Storefront, Campus & Settlement Details" : "Personal & Campus Delivery Information"
         },
         idempotencyKey: `profile_updated_${user.uid}_${Math.floor(Date.now() / 60000)}`
+      });
+
+      void syncProfileCompletionForReminders({
+        userId: user.uid,
+        email: user.email,
+        name: displayRole === "seller" ? (businessName || fullName || user.displayName) : (fullName || user.displayName),
+        role: displayRole === "seller" ? "seller" : "buyer",
+        profileCompleted: isNowComplete,
+        createdAt: user.createdAt
       });
       
       if (isNowComplete && (wasIncomplete || !user.profileCompleted)) {

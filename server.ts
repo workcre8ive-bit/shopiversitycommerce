@@ -2957,10 +2957,25 @@ ${trimmed}
     updatedAt: string;
   }
 
+  interface TrackedIncompleteProfile {
+    userId: string;
+    email: string;
+    name: string;
+    role: "buyer" | "seller" | "logistics";
+    profileCompleted: boolean;
+    isDeleted?: boolean;
+    missingFields?: string;
+    firstIncompleteAt: string;
+    lastReminderSentAt?: string;
+    remindersSent?: number;
+    updatedAt: string;
+  }
+
   interface ReminderEngineState {
     unpaidOrders: Record<string, TrackedUnpaidOrder>;
     abandonedProducts: Record<string, TrackedAbandonedProduct>;
     productWatchers: Record<string, ProductWatcherRecord>;
+    incompleteProfiles: Record<string, TrackedIncompleteProfile>;
   }
 
   const REMINDER_STATE_FILE = path.join(process.cwd(), "reminder-state.json");
@@ -2969,7 +2984,8 @@ ${trimmed}
   let reminderState: ReminderEngineState = {
     unpaidOrders: {},
     abandonedProducts: {},
-    productWatchers: {}
+    productWatchers: {},
+    incompleteProfiles: {}
   };
 
   for (const rFile of [REMINDER_STATE_FILE, TMP_REMINDER_STATE_FILE]) {
@@ -2980,7 +2996,8 @@ ${trimmed}
           reminderState = {
             unpaidOrders: parsed.unpaidOrders && typeof parsed.unpaidOrders === "object" ? parsed.unpaidOrders : {},
             abandonedProducts: parsed.abandonedProducts && typeof parsed.abandonedProducts === "object" ? parsed.abandonedProducts : {},
-            productWatchers: parsed.productWatchers && typeof parsed.productWatchers === "object" ? parsed.productWatchers : {}
+            productWatchers: parsed.productWatchers && typeof parsed.productWatchers === "object" ? parsed.productWatchers : {},
+            incompleteProfiles: parsed.incompleteProfiles && typeof parsed.incompleteProfiles === "object" ? parsed.incompleteProfiles : {}
           };
           break;
         }
@@ -3125,9 +3142,10 @@ ${trimmed}
     abandoned2dSent: number;
     abandoned7dSent: number;
     abandoned30dSent: number;
+    incompleteProfilesSent: number;
   }> {
     if (isProcessingReminders) {
-      return { unpaidSent: 0, abandoned2dSent: 0, abandoned7dSent: 0, abandoned30dSent: 0 };
+      return { unpaidSent: 0, abandoned2dSent: 0, abandoned7dSent: 0, abandoned30dSent: 0, incompleteProfilesSent: 0 };
     }
     isProcessingReminders = true;
 
@@ -3135,6 +3153,7 @@ ${trimmed}
     let abandoned2dSent = 0;
     let abandoned7dSent = 0;
     let abandoned30dSent = 0;
+    let incompleteProfilesSent = 0;
     let dirty = false;
 
     const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
@@ -3313,13 +3332,147 @@ ${trimmed}
         }
       }
 
+      // 3. Check Incomplete Profiles Weekly (Every 1 Week / 7 Days)
+      if (firebaseAdminDb && isAdminDbAuthorized && Date.now() >= firestoreQuotaBackoffUntil) {
+        const [incompleteUsersSnap, logisticsSnap] = await Promise.all([
+          runAdminDbWithTimeout(
+            () => firebaseAdminDb!.collection("users").where("profileCompleted", "==", false).limit(120).get(),
+            3000
+          ),
+          runAdminDbWithTimeout(
+            () => firebaseAdminDb!.collection("logistics_companies").limit(80).get(),
+            3000
+          )
+        ]);
+
+        if (incompleteUsersSnap && !incompleteUsersSnap.empty) {
+          for (const docSnap of incompleteUsersSnap.docs) {
+            const u = docSnap.data() || {};
+            const uid = String(u.uid || docSnap.id || "").trim();
+            const email = String(u.email || "").trim().toLowerCase();
+            if (!uid || !email || !email.includes("@")) continue;
+            if (u.isDeleted === true || u.deleted === true) continue;
+            const role: "buyer" | "seller" | "logistics" =
+              u.state === "Logistics Partner" || u.role === "logistics"
+                ? "logistics"
+                : u.activeRole === "seller" || u.role === "seller"
+                  ? "seller"
+                  : "buyer";
+            const existing = reminderState.incompleteProfiles[uid];
+            reminderState.incompleteProfiles[uid] = {
+              userId: uid,
+              email,
+              name: String(u.businessName || u.displayName || "Valued Member"),
+              role,
+              profileCompleted: Boolean(u.profileCompleted),
+              isDeleted: false,
+              missingFields: existing?.missingFields,
+              firstIncompleteAt: existing?.firstIncompleteAt || String(u.createdAt || new Date().toISOString()),
+              lastReminderSentAt: existing?.lastReminderSentAt,
+              remindersSent: existing?.remindersSent || 0,
+              updatedAt: new Date().toISOString()
+            };
+            dirty = true;
+          }
+        }
+
+        if (logisticsSnap && !logisticsSnap.empty) {
+          for (const docSnap of logisticsSnap.docs) {
+            const l = docSnap.data() || {};
+            const uid = String(l.userId || l.id || docSnap.id || "").trim();
+            const email = String(l.email || "").trim().toLowerCase();
+            if (!uid || !email || !email.includes("@")) continue;
+            if (l.isDeleted === true || l.deleted === true || l.status === "deleted") continue;
+            const isComplete = Boolean(
+              l.profileCompleted === true ||
+              (String(l.companyName || "").trim().length >= 2 &&
+                String(l.phoneNumber || "").replace(/\D/g, "").length >= 7 &&
+                String(l.officeAddress || "").trim().length >= 3 &&
+                Array.isArray(l.vehicleTypes) &&
+                l.vehicleTypes.length > 0 &&
+                Array.isArray(l.coveredCampuses) &&
+                l.coveredCampuses.length > 0 &&
+                Number(l.baseDeliveryPrice || 0) > 0 &&
+                String(l.bankName || "").trim().length >= 2 &&
+                String(l.accountNumber || "").replace(/\D/g, "").length >= 7)
+            );
+            const existing = reminderState.incompleteProfiles[uid];
+            reminderState.incompleteProfiles[uid] = {
+              userId: uid,
+              email,
+              name: String(l.companyName || existing?.name || "Logistics Partner"),
+              role: "logistics",
+              profileCompleted: isComplete,
+              isDeleted: false,
+              missingFields: existing?.missingFields,
+              firstIncompleteAt: existing?.firstIncompleteAt || String(l.createdAt || new Date().toISOString()),
+              lastReminderSentAt: existing?.lastReminderSentAt,
+              remindersSent: existing?.remindersSent || 0,
+              updatedAt: new Date().toISOString()
+            };
+            dirty = true;
+          }
+        }
+      }
+
+      for (const entry of Object.values(reminderState.incompleteProfiles)) {
+        if (!entry || entry.profileCompleted || entry.isDeleted) continue;
+        if (!entry.email || !entry.email.includes("@")) continue;
+        const anchorIso = entry.lastReminderSentAt || entry.firstIncompleteAt || entry.updatedAt;
+        const anchorMs = new Date(anchorIso).getTime();
+        if (!Number.isFinite(anchorMs)) continue;
+        if (now - anchorMs < ONE_WEEK_MS) continue;
+
+        const nextCount = (entry.remindersSent || 0) + 1;
+        const role = entry.role || "buyer";
+        const templateId =
+          role === "logistics"
+            ? "logistics_profile_incomplete_weekly"
+            : role === "seller"
+              ? "seller_profile_incomplete_weekly"
+              : "buyer_profile_incomplete_weekly";
+        const targetUrl =
+          role === "logistics"
+            ? `${origin}/?tab=logistics`
+            : role === "seller"
+              ? `${origin}/?tab=profile`
+              : `${origin}/?tab=profile`;
+
+        const res = await dispatchTemplatedEmail({
+          templateId,
+          recipientEmail: entry.email,
+          recipientUserId: entry.userId,
+          recipientRole: role,
+          variables: {
+            buyer_name: entry.name || "Valued Student",
+            seller_name: entry.name || "Vendor",
+            store_name: entry.name || "Your Store",
+            courier_name: entry.name || "Logistics Partner",
+            recipient_email: entry.email,
+            missing_fields: entry.missingFields || "Profile & contact details",
+            dashboard_url: targetUrl
+          },
+          idempotencyKey: `profile_incomplete_weekly_${entry.userId}_w${nextCount}`,
+          origin
+        });
+
+        if (res.success) {
+          const sentAt = new Date().toISOString();
+          entry.lastReminderSentAt = sentAt;
+          entry.remindersSent = nextCount;
+          entry.updatedAt = sentAt;
+          incompleteProfilesSent += 1;
+          dirty = true;
+        }
+      }
+
       if (dirty) {
         persistReminderStateToDisk();
       }
-      return { unpaidSent, abandoned2dSent, abandoned7dSent, abandoned30dSent };
+      return { unpaidSent, abandoned2dSent, abandoned7dSent, abandoned30dSent, incompleteProfilesSent };
     } catch (err) {
       console.warn("[REMINDER ENGINE] Sweep error:", err);
-      return { unpaidSent, abandoned2dSent, abandoned7dSent, abandoned30dSent };
+      return { unpaidSent, abandoned2dSent, abandoned7dSent, abandoned30dSent, incompleteProfilesSent };
     } finally {
       isProcessingReminders = false;
     }
@@ -3853,6 +4006,50 @@ ${trimmed}
       dispatched: dispatchPromises.length,
       transitions: { becameUnavailable, becameBackInStock, isNowLowStock }
     });
+  });
+
+  app.post("/api/emails/track-profile-status", async (req, res) => {
+    const {
+      userId,
+      email,
+      name,
+      role,
+      profileCompleted,
+      missingFields,
+      createdAt,
+      isDeleted
+    } = req.body || {};
+
+    const cleanUid = String(userId || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!cleanUid || !cleanEmail || !cleanEmail.includes("@")) {
+      return res.status(200).json({ success: true, tracked: false });
+    }
+
+    const normalizedRole: "buyer" | "seller" | "logistics" =
+      role === "logistics" ? "logistics" : role === "seller" ? "seller" : "buyer";
+    const nowIso = new Date().toISOString();
+    const existing = reminderState.incompleteProfiles[cleanUid];
+
+    reminderState.incompleteProfiles[cleanUid] = {
+      userId: cleanUid,
+      email: cleanEmail,
+      name: String(name || existing?.name || "Member").trim(),
+      role: normalizedRole,
+      profileCompleted: Boolean(profileCompleted),
+      isDeleted: Boolean(isDeleted),
+      missingFields: typeof missingFields === "string" ? missingFields : existing?.missingFields,
+      firstIncompleteAt: existing?.firstIncompleteAt || (typeof createdAt === "string" && createdAt ? createdAt : nowIso),
+      lastReminderSentAt: existing?.lastReminderSentAt,
+      remindersSent: existing?.remindersSent || 0,
+      updatedAt: nowIso
+    };
+
+    persistReminderStateToDisk();
+    if (!profileCompleted) {
+      void processScheduledEmailReminders();
+    }
+    return res.status(200).json({ success: true, tracked: true });
   });
 
   app.post("/api/emails/process-reminders", async (_req, res) => {

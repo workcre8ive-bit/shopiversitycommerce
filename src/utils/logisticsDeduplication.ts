@@ -205,13 +205,13 @@ export async function filterActiveLogisticsCompanies<T extends LogisticsPartnerL
       }
     }
 
-    // 3. Exclude logistics companies that have not completed their profile
-    if (!isLogisticsCompanyProfileComplete(company)) {
-      continue;
-    }
-
     validCompanies.push(company);
   }
 
-  return deduplicateLogisticsCompanies(validCompanies);
+  const deduped = deduplicateLogisticsCompanies(validCompanies);
+  return deduped.sort((a, b) => {
+    const aComplete = isLogisticsCompanyProfileComplete(a) ? 1 : 0;
+    const bComplete = isLogisticsCompanyProfileComplete(b) ? 1 : 0;
+    return bComplete - aComplete;
+  });
 }

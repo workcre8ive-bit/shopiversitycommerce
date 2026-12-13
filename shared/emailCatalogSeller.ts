@@ -1293,5 +1293,34 @@ export const SELLER_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     requiredVariables: ["seller_name", "store_name", "product_name", "update_summary", "order_total", "stock_count", "dashboard_url", "support_email"],
     sendingConditions: "Send when seller updates details, price, or stock on a published listing.",
     recommendedSchedule: "Immediate upon edit"
+  },
+  {
+    id: "seller_profile_incomplete_weekly",
+    code: "S-45",
+    name: "Weekly Reminder: Complete Your Storefront Profile (Seller)",
+    recipientCategory: "seller",
+    section: "Account and Onboarding",
+    classification: "marketing",
+    subjectTemplate: "Weekly Reminder: Complete Your Vendor Profile & Get Verified on Shopiversity",
+    previewTextTemplate: "Your seller storefront currently shows as Unverified. Finish your bank, campus, and ID details today.",
+    badgeLabel: "COMPLETE PROFILE",
+    badgeColor: "#f59e0b",
+    heroTitleTemplate: "Finish Your Seller Profile to Unlock Verified Status",
+    greetingTemplate: "Hello {{seller_name}},",
+    bodyParagraphs: [
+      "Your Shopiversity storefront ({{store_name}}) currently has incomplete profile details, so shoppers see an Unverified badge on your listings.",
+      "Add your campus pickup info, contact phone, payout bank details, and identity verification to earn your Verified Merchant badge."
+    ],
+    detailRows: [
+      { label: "Storefront", valueTemplate: "{{store_name}}" },
+      { label: "Remaining Items", valueTemplate: "{{missing_fields}}", hideIfEmptyVar: "missing_fields" },
+      { label: "Reminder Frequency", valueTemplate: "Every 1 Week Until Completed" }
+    ],
+    ctaLabel: "Complete Seller Profile",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "seller.profile_incomplete_weekly",
+    requiredVariables: ["seller_name", "store_name", "missing_fields", "dashboard_url", "support_email"],
+    sendingConditions: "Send every 7 days while vendor `profileCompleted !== true`.",
+    recommendedSchedule: "Weekly (Every 7 days)"
   }
 ];

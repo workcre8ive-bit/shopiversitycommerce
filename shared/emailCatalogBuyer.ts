@@ -1166,5 +1166,34 @@ export const BUYER_EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     requiredVariables: ["buyer_name", "product_name", "update_summary", "order_total", "stock_count", "seller_name", "product_url", "dashboard_url", "support_email"],
     sendingConditions: "Send to wishlist/cart watchers when the seller edits an existing published product.",
     recommendedSchedule: "Immediate upon listing edit"
+  },
+  {
+    id: "buyer_profile_incomplete_weekly",
+    code: "B-40",
+    name: "Weekly Reminder: Complete Your Profile (Buyer)",
+    recipientCategory: "buyer",
+    section: "Account and Registration",
+    classification: "marketing",
+    subjectTemplate: "Weekly Reminder: Finish Your Shopiversity Profile for Faster Deliveries",
+    previewTextTemplate: "Complete your campus, delivery address, and phone details to unlock smooth checkout and Verification.",
+    badgeLabel: "PROFILE REMINDER",
+    badgeColor: "#f59e0b",
+    heroTitleTemplate: "Complete Your Shopiversity Profile",
+    greetingTemplate: "Hello {{buyer_name}},",
+    bodyParagraphs: [
+      "We noticed your Shopiversity buyer profile is still incomplete. Finishing your campus location, phone number, and hostel delivery address ensures couriers can reach you without delays.",
+      "Take a minute to update your profile settings and earn your verified account status."
+    ],
+    detailRows: [
+      { label: "Account Email", valueTemplate: "{{recipient_email}}", hideIfEmptyVar: "recipient_email" },
+      { label: "Missing Details", valueTemplate: "{{missing_fields}}", hideIfEmptyVar: "missing_fields" },
+      { label: "Reminder Frequency", valueTemplate: "Every 1 Week Until Completed" }
+    ],
+    ctaLabel: "Complete My Profile",
+    ctaUrlTemplate: "{{dashboard_url}}",
+    triggerEvent: "user.profile_incomplete_weekly",
+    requiredVariables: ["buyer_name", "recipient_email", "missing_fields", "dashboard_url", "support_email"],
+    sendingConditions: "Send every 7 days while `profileCompleted !== true`.",
+    recommendedSchedule: "Weekly (Every 7 days)"
   }
 ];

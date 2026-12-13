@@ -327,10 +327,18 @@ export default function AdminMailInboxTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {selectedMessage.userId && selectedMessage.userId !== "guest" && onInspectUserById && (
+                    {onInspectUserById &&
+                      ((selectedMessage.userId && selectedMessage.userId !== "guest") ||
+                        Boolean(selectedMessage.fromEmail)) && (
                       <button
                         type="button"
-                        onClick={() => onInspectUserById(selectedMessage.userId!)}
+                        onClick={() =>
+                          onInspectUserById(
+                            selectedMessage.userId && selectedMessage.userId !== "guest"
+                              ? selectedMessage.userId
+                              : selectedMessage.fromEmail!
+                          )
+                        }
                         className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 flex items-center gap-1.5 cursor-pointer"
                       >
                         <UserCheck className="w-3.5 h-3.5" />

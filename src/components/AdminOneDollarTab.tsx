@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Trash2,
+  UserCheck,
   Users,
   XCircle
 } from "lucide-react";
@@ -37,13 +38,15 @@ interface AdminOneDollarTabProps {
   users: UserProfile[];
   orders: Order[];
   onActionSuccess?: (msg: string) => void;
+  onInspectUserById?: (uid: string) => void;
 }
 
 export default function AdminOneDollarTab({
   currentUser,
   users,
   orders,
-  onActionSuccess
+  onActionSuccess,
+  onInspectUserById
 }: AdminOneDollarTabProps) {
   const { rateInfo, loading: rateLoading, refreshRate } = useOneDollarRate();
   const [listings, setListings] = React.useState<OneDollarListing[]>([]);
@@ -509,6 +512,16 @@ export default function AdminOneDollarTab({
                       <Trash2 className="w-3.5 h-3.5" />
                       Remove
                     </button>
+                    {onInspectUserById && item.sellerId && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectUserById(item.sellerId)}
+                        className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        Inspect User
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -586,20 +599,32 @@ export default function AdminOneDollarTab({
                         )}
                       </td>
                       <td className="py-3.5 pl-4 text-right">
-                        <button
-                          type="button"
-                          disabled={processingId === `vendor_${v.sellerId}`}
-                          onClick={() => handleToggleVendorSuspension(v.sellerId, isSuspended)}
-                          className={cn(
-                            "px-3 py-1.5 rounded-xl text-[11px] font-bold border-none cursor-pointer inline-flex items-center gap-1",
-                            isSuspended
-                              ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                              : "bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 hover:bg-red-100"
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          {onInspectUserById && (
+                            <button
+                              type="button"
+                              onClick={() => onInspectUserById(v.sellerId)}
+                              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              <span>Inspect User</span>
+                            </button>
                           )}
-                        >
-                          <Ban className="w-3 h-3" />
-                          <span>{isSuspended ? "Reinstate" : "Suspend from $1"}</span>
-                        </button>
+                          <button
+                            type="button"
+                            disabled={processingId === `vendor_${v.sellerId}`}
+                            onClick={() => handleToggleVendorSuspension(v.sellerId, isSuspended)}
+                            className={cn(
+                              "px-3 py-1.5 rounded-xl text-[11px] font-bold border-none cursor-pointer inline-flex items-center gap-1",
+                              isSuspended
+                                ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                : "bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 hover:bg-red-100"
+                            )}
+                          >
+                            <Ban className="w-3 h-3" />
+                            <span>{isSuspended ? "Reinstate" : "Suspend from $1"}</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
