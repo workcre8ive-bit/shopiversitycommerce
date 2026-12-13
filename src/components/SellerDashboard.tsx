@@ -26,6 +26,12 @@ import {
   filterActiveLogisticsCompanies,
   isLogisticsCompanyProfileComplete
 } from "../utils/logisticsDeduplication";
+import {
+  calculateCombinedOrderPricing,
+  isLogisticsDepositPaid,
+  evaluateRegionalFeeCompliance,
+  LOGISTICS_REQUIRED_DEPOSIT_NGN
+} from "../../shared/pricingFees";
 import { calculateVendorProfileProgress } from "../utils/vendorVerification";
 import {
   notifySellerOrderUpdate,
@@ -605,12 +611,26 @@ export default function SellerDashboard({
     // Include completed, acquired (tickets), and delivered in earnings
     const completed = orders.filter(o => o.status === "completed" || o.status === "acquired" || o.status === "delivered");
     const pending = orders.filter(o => o.status === "pending" || o.status === "Pending Seller Acceptance" || o.status === "accepted" || o.status === "out_for_delivery" || o.status === "declined_by_logistics");
-    const totalSales = completed.reduce((acc, o) => acc + o.totalPrice, 0);
-    const netEarnings = completed.reduce((acc, o) => acc + (o.sellerEarnings || (o.totalPrice * (o.type === "service" ? 0.94 : 0.95))), 0);
+    const totalSales = completed.reduce((acc, o) => {
+      const base =
+        Number(o.itemSubtotal) > 0
+          ? Number(o.itemSubtotal)
+          : Math.max(0, Number(o.totalPrice || 0) - Number(o.deliveryFee || 0) - Number(o.paystackFee || 0));
+      return acc + base;
+    }, 0);
+    const getOrderNetSeller = (o: Order) => {
+      if (Number(o.sellerEarnings) > 0) return Number(o.sellerEarnings);
+      const base =
+        Number(o.itemSubtotal) > 0
+          ? Number(o.itemSubtotal)
+          : Math.max(0, Number(o.totalPrice || 0) - Number(o.deliveryFee || 0) - Number(o.paystackFee || 0));
+      return base * (o.type === "service" ? 0.94 : 0.95);
+    };
+    const netEarnings = completed.reduce((acc, o) => acc + getOrderNetSeller(o), 0);
     
     // Only completed orders whose escrow payouts are NOT yet released are eligible for manual withdrawal
     const unpaidCompleted = completed.filter(o => o.payoutStatus !== "released");
-    const availableEarningsPool = unpaidCompleted.reduce((acc, o) => acc + (o.sellerEarnings || (o.totalPrice * (o.type === "service" ? 0.94 : 0.95))), 0);
+    const availableEarningsPool = unpaidCompleted.reduce((acc, o) => acc + getOrderNetSeller(o), 0);
 
     const withdrawnAmount = payouts
       .filter(p => p.status === "approved" || p.status === "paid")
@@ -2786,21 +2806,44 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
   const fetchCampusLogisticsPartners = async () => {
     setLoadingLogistics(true);
     try {
-      const qSnap = await getDocs(collection(db, "logistics_companies"));
+      const qSnap = await getDocs(query(collection(db, "logistics_companies"), limit(100)));
       const partners: any[] = [];
       qSnap.forEach((doc) => {
         partners.push({ ...doc.data(), id: doc.id });
       });
       // Deduplicate and filter out deleted/orphaned logistics accounts
       const deduped = await filterActiveLogisticsCompanies(partners);
-      // Keep campus-covering partners prioritized, and keep incomplete profiles visible with clear status badges
-      const campusFilter = (order.pickupSchool || currentUser?.campus || "").trim().toLowerCase();
-      const filtered = deduped.filter((p) => {
-        if (!campusFilter) return true;
-        if (!isLogisticsCompanyProfileComplete(p)) return true;
-        return Array.isArray(p.coveredCampuses) && p.coveredCampuses.some((c: string) => c.trim().toLowerCase() === campusFilter);
+      const campusFilter = (order.pickupSchool || currentUser?.campus || "").trim();
+      const campusFilterLower = campusFilter.toLowerCase();
+      const annotated = deduped.map((p) => {
+        const depositVerified = isLogisticsDepositPaid(p);
+        const evalCampuses = campusFilter
+          ? [campusFilter]
+          : Array.isArray(p.coveredCampuses)
+            ? p.coveredCampuses
+            : [];
+        const regionalCompliance =
+          Number(p.baseDeliveryPrice) > 0 && evalCampuses.length > 0
+            ? evaluateRegionalFeeCompliance(
+                Number(p.baseDeliveryPrice),
+                evalCampuses,
+                deduped,
+                p.id || p.userId
+              )
+            : { valid: true, violations: [] };
+        return {
+          ...p,
+          _depositVerified: depositVerified,
+          _regionalCompliance: regionalCompliance,
+        };
       });
-      setLogisticsPartners(filtered.length > 0 ? filtered : deduped);
+      // Keep campus-covering partners prioritized, and keep incomplete profiles visible with clear status badges
+      const filtered = annotated.filter((p) => {
+        if (!campusFilterLower) return true;
+        if (!isLogisticsCompanyProfileComplete(p)) return true;
+        return Array.isArray(p.coveredCampuses) && p.coveredCampuses.some((c: string) => c.trim().toLowerCase() === campusFilterLower);
+      });
+      setLogisticsPartners(filtered.length > 0 ? filtered : annotated);
     } catch (err) {
       console.error("Error fetching logistics partners:", err);
     } finally {
@@ -2816,6 +2859,19 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
     }
     if (order.status === "pending" || order.status === "Pending Seller Acceptance") {
       setLogisticsModalError("You cannot dispatch this order to a registered logistics partner until you accept the order first.");
+      return;
+    }
+    if (!isLogisticsDepositPaid(partner)) {
+      setLogisticsModalError(`This courier has not paid the mandatory ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Shopiversity security deposit yet.`);
+      return;
+    }
+    if (partner._regionalCompliance && !partner._regionalCompliance.valid) {
+      const firstV = partner._regionalCompliance.violations[0];
+      setLogisticsModalError(
+        firstV
+          ? `Cannot hire ${partner.companyName}: their delivery fee exceeds peer pricing in ${firstV.campus} by more than ₦500 (max ₦${firstV.maxAllowedFee.toLocaleString()}).`
+          : "This courier exceeds the regional ₦500 delivery fee variance cap."
+      );
       return;
     }
     const logisticsPrice = Number(partner.baseDeliveryPrice) || 0;
@@ -2845,17 +2901,24 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
       const partnerPhone = String(partner.phoneNumber || "").trim().slice(0, 60);
       const partnerEmail = String(partner.email || partner.companyEmail || partner.contactEmail || "").trim().slice(0, 320);
 
-      // Calculate item subtotal and updated total safely with finite non-negative numbers
+      // Calculate item subtotal and combined pricing safely (with Paystack fee + 2.5% Shopiversity delivery cut)
       const existingTotal = Number(order.totalPrice);
       const existingFee = Number(order.deliveryFee || 0);
+      const existingPaystackFee = Number(order.paystackFee || 0);
       const fallbackSubtotal = Number.isFinite(existingTotal)
-        ? Math.max(0, existingTotal - (Number.isFinite(existingFee) ? existingFee : 0))
+        ? Math.max(0, existingTotal - (Number.isFinite(existingFee) ? existingFee : 0) - (Number.isFinite(existingPaystackFee) ? existingPaystackFee : 0))
         : 0;
       const itemSubtotal =
         order.itemSubtotal !== undefined && order.itemSubtotal !== null && Number.isFinite(Number(order.itemSubtotal))
           ? Math.max(0, Number(order.itemSubtotal))
           : fallbackSubtotal;
-      const newTotalPrice = itemSubtotal + logisticsPrice;
+      const needsBuyerOnlinePayment = order.paymentMethod === "online" && order.paymentStatus !== "paid";
+      const pricing = calculateCombinedOrderPricing({
+        itemSubtotal,
+        deliveryFee: logisticsPrice,
+        includePaystackFee: needsBuyerOnlinePayment,
+        sellerCommissionRate: order.type === "service" ? 0.06 : 0.05,
+      });
 
       const previousLogisticsId = String(order.logisticsId || "").trim();
       const previousLogisticsName = String(order.logisticsName || "").trim();
@@ -2865,7 +2928,8 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
       try {
         await updateDoc(doc(db, "orders", order.id), {
           deliveryType: "delivery",
-          status: "accepted",
+          status: needsBuyerOnlinePayment ? "awaiting_payment" : "accepted",
+          awaitingLogisticsBeforePayment: false,
           logisticsOfferStatus: "pending",
           deliveryStatus: null,
           logisticsStatus: null,
@@ -2879,8 +2943,14 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           logisticsDeliveryPrice: logisticsPrice,
           deliveryFee: logisticsPrice,
           deliveryPrice: logisticsPrice,
-          itemSubtotal: itemSubtotal,
-          totalPrice: newTotalPrice,
+          deliveryCommissionRate: pricing.deliveryCommissionRate,
+          deliveryCommissionAmount: pricing.deliveryCommissionAmount,
+          courierNetEarnings: pricing.courierNetEarnings,
+          paystackFee: needsBuyerOnlinePayment ? pricing.paystackFee : Number(order.paystackFee || 0),
+          itemSubtotal: pricing.itemSubtotal,
+          commissionAmount: Number(order.commissionAmount) > 0 ? Number(order.commissionAmount) : pricing.sellerCommissionAmount,
+          sellerEarnings: Number(order.sellerEarnings) > 0 ? Number(order.sellerEarnings) : pricing.sellerEarnings,
+          totalPrice: needsBuyerOnlinePayment ? pricing.totalPayable : pricing.itemSubtotal + pricing.deliveryFee,
           ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
           ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
           logisticsEstimatedDeliveryTimeline: logisticsTimeline,
@@ -2917,6 +2987,9 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
         ...(partnerEmail ? { logisticsEmail: partnerEmail } : {}),
         logisticsPhone: partnerPhone,
         deliveryPrice: logisticsPrice,
+        deliveryCommissionRate: pricing.deliveryCommissionRate,
+        deliveryCommissionAmount: pricing.deliveryCommissionAmount,
+        courierNetEarnings: pricing.courierNetEarnings,
         estimatedDeliveryTimeline: logisticsTimeline,
         ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
         ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
@@ -3180,14 +3253,21 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
       const feeNum = Math.max(0, Number(outsourceDeliveryFee) || 0);
       const existingTotal = Number(order.totalPrice);
       const existingFee = Number(order.deliveryFee || 0);
+      const existingPaystackFee = Number(order.paystackFee || 0);
       const fallbackSubtotal = Number.isFinite(existingTotal)
-        ? Math.max(0, existingTotal - (Number.isFinite(existingFee) ? existingFee : 0))
+        ? Math.max(0, existingTotal - (Number.isFinite(existingFee) ? existingFee : 0) - (Number.isFinite(existingPaystackFee) ? existingPaystackFee : 0))
         : 0;
       const itemSubtotal =
         order.itemSubtotal !== undefined && order.itemSubtotal !== null && Number.isFinite(Number(order.itemSubtotal))
           ? Math.max(0, Number(order.itemSubtotal))
           : fallbackSubtotal;
-      const newTotalPrice = itemSubtotal + feeNum;
+      const needsBuyerOnlinePayment = order.paymentMethod === "online" && order.paymentStatus !== "paid";
+      const pricing = calculateCombinedOrderPricing({
+        itemSubtotal,
+        deliveryFee: feeNum,
+        includePaystackFee: needsBuyerOnlinePayment,
+        sellerCommissionRate: order.type === "service" ? 0.06 : 0.05,
+      });
 
       try {
         await updateDoc(doc(db, "orders", order.id), {
@@ -3199,16 +3279,23 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           logisticsPhone: riderPhone,
           sellerAddress: pickupAddr,
           pickupAddress: pickupAddr,
-          status: "In Transit",
+          status: needsBuyerOnlinePayment ? "awaiting_payment" : "In Transit",
+          awaitingLogisticsBeforePayment: false,
           deliveryFee: feeNum,
           deliveryPrice: feeNum,
           logisticsDeliveryPrice: feeNum,
+          deliveryCommissionRate: pricing.deliveryCommissionRate,
+          deliveryCommissionAmount: pricing.deliveryCommissionAmount,
+          courierNetEarnings: pricing.courierNetEarnings,
+          paystackFee: needsBuyerOnlinePayment ? pricing.paystackFee : Number(order.paystackFee || 0),
           ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
           ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
           logisticsEstimatedDeliveryTimeline: logisticsTimeline,
           logisticsTimeline: logisticsTimeline,
-          itemSubtotal: itemSubtotal,
-          totalPrice: newTotalPrice,
+          itemSubtotal: pricing.itemSubtotal,
+          commissionAmount: Number(order.commissionAmount) > 0 ? Number(order.commissionAmount) : pricing.sellerCommissionAmount,
+          sellerEarnings: Number(order.sellerEarnings) > 0 ? Number(order.sellerEarnings) : pricing.sellerEarnings,
+          totalPrice: needsBuyerOnlinePayment ? pricing.totalPayable : pricing.itemSubtotal + pricing.deliveryFee,
           deliveredWorkNotes: `${notesString} • Delivery Day (Set by Seller): ${logisticsTimeline}`,
           updatedAt: nowIso
         });
@@ -3236,6 +3323,9 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           logisticsName: courierName,
           logisticsPhone: riderPhone,
           deliveryPrice: feeNum,
+          deliveryCommissionRate: pricing.deliveryCommissionRate,
+          deliveryCommissionAmount: pricing.deliveryCommissionAmount,
+          courierNetEarnings: pricing.courierNetEarnings,
           estimatedDeliveryTimeline: logisticsTimeline,
           createdAt: nowIso,
           updatedAt: nowIso
@@ -3420,6 +3510,12 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                   Order Completed • Escrow Released
                 </span>
               )}
+              {effectiveStatus === "awaiting_payment" && (
+                <span className="flex items-center gap-1 text-[10px] bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800/50 px-2.5 py-0.5 rounded-full font-bold">
+                  <CreditCard className="w-3 h-3 text-amber-600" />
+                  Awaiting Buyer Paystack (₦{order.totalPrice.toLocaleString()})
+                </span>
+              )}
               {effectiveStatus === "ready_for_pickup" && (order.deliveryType || "").toLowerCase() === "pickup" && (
                 <span className="flex items-center gap-1 text-[10px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/50 px-2 py-0.5 rounded-full font-bold">
                   <CheckCircle className="w-3 h-3" />
@@ -3428,9 +3524,11 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
               )}
             </div>
             <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mt-1 break-words">
-              {order.buyerName} ({order.buyerEmail || "No Email"}) • ₦{order.totalPrice.toLocaleString()} 
+              {order.buyerName} ({order.buyerEmail || "No Email"}) • Total: ₦{order.totalPrice.toLocaleString()}
+              {Number(order.deliveryFee || 0) > 0 && ` (Delivery: ₦${Number(order.deliveryFee).toLocaleString()})`}
+              {Number(order.paystackFee || 0) > 0 && ` (+₦${Number(order.paystackFee).toLocaleString()} Paystack fee)`}
               {order.measureType && ` • ${order.measureAmount} ${order.measureType} per unit`}
-              {order.sellerEarnings && ` (You get: ₦${order.sellerEarnings.toLocaleString()})`}
+              {order.sellerEarnings && ` • Your Product Payout: ₦${order.sellerEarnings.toLocaleString()}`}
             </p>
             {order.deliveryAddress?.trim() && (
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
@@ -3470,12 +3568,21 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
               </span>
               <span className={cn(
                 "text-[9px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider shrink-0 border",
-                order.paymentMethod === "online" ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50" : 
-                order.paymentMethod === "transfer" ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200/60 dark:border-indigo-800/50" :
-                "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50"
+                order.paymentMethod === "online"
+                  ? order.paymentStatus === "paid"
+                    ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50"
+                    : "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50"
+                  : order.paymentMethod === "transfer"
+                    ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200/60 dark:border-indigo-800/50"
+                    : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50"
               )}>
-                {order.paymentMethod === "online" ? "Paid Online" : 
-                 order.paymentMethod === "transfer" ? "Bank Transfer" : "Pay on Delivery"}
+                {order.paymentMethod === "online"
+                  ? order.paymentStatus === "paid"
+                    ? "Paid Online"
+                    : "Online (Unpaid)"
+                  : order.paymentMethod === "transfer"
+                    ? "Bank Transfer"
+                    : "Pay on Delivery"}
               </span>
               {order.escrowStatus === "held" && (
                 <span className="text-[9px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/50 flex items-center gap-1 shrink-0">
@@ -4422,7 +4529,10 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                       <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
                         {logisticsPartners.map((partner, pIdx) => {
                           const partnerComplete = isLogisticsCompanyProfileComplete(partner);
-                          const isPartnerVerified = partnerComplete && partner.isVerified !== false;
+                          const depositPaid = partner._depositVerified ?? isLogisticsDepositPaid(partner);
+                          const regionalOk = !partner._regionalCompliance || partner._regionalCompliance.valid;
+                          const canHirePartner = partnerComplete && depositPaid && regionalOk;
+                          const isPartnerVerified = canHirePartner && partner.isVerified !== false;
                           const isCurrentPartner =
                             hasHiredCourier &&
                             ((order.logisticsId && (partner.id === order.logisticsId || partner.userId === order.logisticsId)) ||
@@ -4453,6 +4563,20 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                     Incomplete Profile
                                   </span>
                                 )}
+                                {depositPaid ? (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                                    ₦5,000 Deposit Verified
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300">
+                                    ₦5,000 Deposit Required
+                                  </span>
+                                )}
+                                {!regionalOk && (
+                                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300">
+                                    Exceeds Regional ₦500 Cap
+                                  </span>
+                                )}
                                 {isCurrentPartner && (
                                   <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">
                                     Currently Hired
@@ -4467,6 +4591,16 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               {!partnerComplete && (
                                 <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
                                   This delivery company has not finished filling out its Fleet Profile (fee, covered campuses, vehicles, and bank details).
+                                </p>
+                              )}
+                              {!depositPaid && (
+                                <p className="text-[11px] text-red-700 dark:text-red-300 font-medium">
+                                  This courier must pay the mandatory ₦5,000 refundable security deposit before accepting deliveries.
+                                </p>
+                              )}
+                              {!regionalOk && partner._regionalCompliance?.violations?.[0] && (
+                                <p className="text-[11px] text-red-700 dark:text-red-300 font-medium">
+                                  Rate exceeds lowest regional rate in {partner._regionalCompliance.violations[0].campus} by more than ₦500 (max ₦{partner._regionalCompliance.violations[0].maxAllowedFee.toLocaleString()}).
                                 </p>
                               )}
                               <div className="flex flex-wrap gap-1">
@@ -4488,11 +4622,11 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               </div>
                               <button
                                 type="button"
-                                disabled={isHiring || !partnerComplete || order.status === "pending" || order.status === "Pending Seller Acceptance"}
+                                disabled={isHiring || !canHirePartner || order.status === "pending" || order.status === "Pending Seller Acceptance"}
                                 onClick={() => handleHireLocalLogistics(partner)}
                                 className={cn(
                                   "px-4 py-2 text-white text-xs font-bold rounded-xl transition-all border-none shadow-sm",
-                                  (!partnerComplete || order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                  (!canHirePartner || order.status === "pending" || order.status === "Pending Seller Acceptance")
                                     ? "bg-slate-300 dark:bg-slate-700 text-slate-500 cursor-not-allowed"
                                     : isCurrentPartner
                                       ? "bg-blue-600 hover:bg-blue-700 active:scale-95 cursor-pointer"
@@ -4501,24 +4635,32 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                 title={
                                   !partnerComplete
                                     ? "Courier must complete their Fleet Profile first"
-                                    : (order.status === "pending" || order.status === "Pending Seller Acceptance")
-                                      ? "Accept order first before dispatching"
-                                      : isCurrentPartner
-                                        ? "Re-send booking request"
-                                        : "Assign rider"
+                                    : !depositPaid
+                                      ? "Courier must pay ₦5,000 security deposit first"
+                                      : !regionalOk
+                                        ? "Courier delivery fee exceeds the ₦500 regional cap"
+                                        : (order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                          ? "Accept order first before dispatching"
+                                          : isCurrentPartner
+                                            ? "Re-send booking request"
+                                            : "Assign rider"
                                 }
                               >
                                 {isHiring
                                   ? "Hiring..."
                                   : !partnerComplete
                                     ? "Incomplete Profile"
-                                    : (order.status === "pending" || order.status === "Pending Seller Acceptance")
-                                      ? "Accept Order First"
-                                      : isCurrentPartner
-                                        ? "Re-send Request"
-                                        : hasHiredCourier
-                                          ? "Switch Courier"
-                                          : "Assign & Dispatch"}
+                                    : !depositPaid
+                                      ? "Deposit Unpaid"
+                                      : !regionalOk
+                                        ? "Exceeds ₦500 Cap"
+                                        : (order.status === "pending" || order.status === "Pending Seller Acceptance")
+                                          ? "Accept Order First"
+                                          : isCurrentPartner
+                                            ? "Re-send Request"
+                                            : hasHiredCourier
+                                              ? "Switch Courier"
+                                              : "Assign & Dispatch"}
                               </button>
                             </div>
                           </div>

@@ -14,6 +14,7 @@ import {
 import { cn } from "../../lib/utils";
 import { formatEntityTag } from "../../utils/userTags";
 import type { DeliveryJob, LogisticsCompany } from "./types";
+import { calculateDeliveryCommission } from "../../../shared/pricingFees";
 
 interface DeliveryHistoryViewProps {
   companyProfile: LogisticsCompany;
@@ -46,7 +47,14 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
 }) => {
   const totalSettledEarnings = deliveryHistory
     .filter(j => j.status === "delivered")
-    .reduce((sum, j) => sum + (j.deliveryPrice || 0), 0);
+    .reduce(
+      (sum, j) =>
+        sum +
+        (j.courierNetEarnings !== undefined
+          ? Number(j.courierNetEarnings)
+          : calculateDeliveryCommission(j.deliveryPrice || 0).courierNetEarnings),
+      0
+    );
 
   return (
     <div className="space-y-5">
@@ -57,7 +65,7 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
             <DollarSign className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-bold uppercase tracking-wider">Settled Earnings</p>
+            <p className="text-[10px] text-slate-600 dark:text-zinc-300 font-bold uppercase tracking-wider">Net Settled Earnings (97.5%)</p>
             <strong className="text-xl font-black text-slate-900 dark:text-zinc-100 mt-0.5 block tabular-nums">
               ₦{totalSettledEarnings.toLocaleString()}
             </strong>
@@ -209,7 +217,10 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
                   </div>
                   <div className="text-right shrink-0 space-y-1">
                     <p className="font-black text-orange-600 dark:text-orange-400 text-sm tabular-nums">
-                      ₦{job.deliveryPrice.toLocaleString()}
+                      ₦{(job.courierNetEarnings ?? calculateDeliveryCommission(job.deliveryPrice || 0).courierNetEarnings).toLocaleString()}
+                    </p>
+                    <p className="text-[10px] text-slate-500 dark:text-zinc-400 tabular-nums">
+                      Gross ₦{job.deliveryPrice.toLocaleString()} (-2.5%)
                     </p>
                     <span className={cn(
                       "px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 border",
@@ -278,8 +289,13 @@ export const DeliveryHistoryView: React.FC<DeliveryHistoryViewProps> = ({
                     <td className="px-5 py-3.5 text-slate-700 dark:text-zinc-200 text-[11px] font-medium whitespace-nowrap tabular-nums align-top">
                       {formatJobTime(job.updatedAt || job.createdAt)}
                     </td>
-                    <td className="px-5 py-3.5 font-black text-orange-600 dark:text-orange-400 text-sm whitespace-nowrap text-right tabular-nums align-top">
-                      ₦{job.deliveryPrice.toLocaleString()}
+                    <td className="px-5 py-3.5 whitespace-nowrap text-right tabular-nums align-top">
+                      <p className="font-black text-orange-600 dark:text-orange-400 text-sm">
+                        ₦{(job.courierNetEarnings ?? calculateDeliveryCommission(job.deliveryPrice || 0).courierNetEarnings).toLocaleString()}
+                      </p>
+                      <p className="text-[10px] text-slate-500 dark:text-zinc-400">
+                        Gross ₦{job.deliveryPrice.toLocaleString()} (-2.5%)
+                      </p>
                     </td>
                     <td className="px-5 py-3.5 whitespace-nowrap text-right align-top">
                       <span className={cn(

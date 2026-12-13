@@ -20,6 +20,10 @@ import {
   DEFAULT_PUBLIC_WEBSITE_ORIGIN,
   EmailVariableMap
 } from "./shared/emailTemplates.js";
+import {
+  calculateDeliveryCommission,
+  LOGISTICS_REQUIRED_DEPOSIT_NGN
+} from "./shared/pricingFees.js";
 
 dotenv.config();
 
@@ -5211,6 +5215,79 @@ Return ONLY a JSON object:
     }
   });
 
+  app.post("/api/logistics/verify-deposit", async (req, res) => {
+    const { reference, companyId } = req.body || {};
+    if (!reference || !companyId) {
+      return res.status(400).json({ error: "Payment reference and companyId are required." });
+    }
+    if (!PAYSTACK_SECRET_KEY) {
+      return res.status(500).json({ error: "Paystack secret key not configured" });
+    }
+
+    try {
+      const response = await axios.get(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(String(reference))}`,
+        {
+          headers: {
+            Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
+          },
+        }
+      );
+
+      const data = response.data?.data;
+      if (!data || data.status !== "success") {
+        return res.status(400).json({ error: "Paystack security deposit transaction has not succeeded." });
+      }
+
+      const paidAmountNgn = Number(data.amount || 0) / 100;
+      if (paidAmountNgn < LOGISTICS_REQUIRED_DEPOSIT_NGN) {
+        return res.status(400).json({
+          error: `Deposit payment of ₦${paidAmountNgn.toLocaleString()} is below the mandatory ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} courier security deposit.`
+        });
+      }
+
+      const paidAt = data.paid_at || new Date().toISOString();
+      if (firebaseAdminDb && isAdminDbAuthorized) {
+        try {
+          await firebaseAdminDb.collection("logistics_companies").doc(String(companyId)).set(
+            {
+              depositPaid: true,
+              depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+              depositPaidAmount: paidAmountNgn,
+              depositReference: String(reference),
+              depositPaidAt: paidAt,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+          await firebaseAdminDb.collection("users").doc(String(companyId)).set(
+            {
+              depositPaid: true,
+              depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+              depositReference: String(reference),
+              depositPaidAt: paidAt,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+        } catch (adminErr: any) {
+          console.warn("[LOGISTICS DEPOSIT] Admin DB write deferred to authenticated client:", adminErr?.message || adminErr);
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        verifiedAmount: paidAmountNgn,
+        depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        reference: String(reference),
+        paidAt,
+      });
+    } catch (error: any) {
+      console.error("Paystack logistics deposit verify error:", error.response?.data || error.message);
+      return res.status(500).json({ error: error.response?.data?.message || "Failed to verify security deposit on Paystack" });
+    }
+  });
+
   // ===============================================================
   // ESCROWPAY OFFICIAL MERCHANT API V1 (SANDBOX / TEST & LIVE)
   // Official Host: https://production-business-api.escrowpay.app
@@ -8331,9 +8408,23 @@ const FALLBACK_BANKS = [
             }
           }
 
-          const orderAmount = order.totalPrice;
-          const vendorAmount = orderAmount * 0.95;
-          const platformCommission = orderAmount * 0.05;
+          const rawDeliveryFee = Math.max(0, Number(order.deliveryFee ?? order.deliveryPrice ?? 0));
+          const rawPaystackFee = Math.max(0, Number(order.paystackFee ?? 0));
+          const orderItemSubtotal =
+            Number(order.itemSubtotal) > 0
+              ? Number(order.itemSubtotal)
+              : Math.max(0, Number(order.totalPrice || 0) - rawDeliveryFee - rawPaystackFee);
+          const sellerCommissionRate = order.type === "service" ? 0.06 : 0.05;
+          const vendorAmount =
+            Number(order.sellerEarnings) > 0
+              ? Number(order.sellerEarnings)
+              : Math.round(orderItemSubtotal * (1 - sellerCommissionRate));
+          const platformCommission = Math.max(0, orderItemSubtotal - vendorAmount);
+          const {
+            deliveryCommissionRate,
+            deliveryCommissionAmount,
+            courierNetEarnings,
+          } = calculateDeliveryCommission(rawDeliveryFee);
 
           let transferCode = "TRF_sim_" + Math.random().toString(36).substring(2, 12);
           let transferReference = "REF_sim_" + Math.random().toString(36).substring(2, 12);
@@ -8382,6 +8473,11 @@ const FALLBACK_BANKS = [
               sellerId: order.sellerId,
               amount: vendorAmount,
               commission: platformCommission,
+              deliveryFee: rawDeliveryFee,
+              deliveryCommissionRate,
+              deliveryCommissionAmount,
+              courierNetEarnings,
+              paystackFee: rawPaystackFee,
               recipientCode: recipientCode,
               transferReference: transferReference,
               transferCode: transferCode,
@@ -8396,6 +8492,9 @@ const FALLBACK_BANKS = [
               payoutCode: transferCode,
               payoutAmount: vendorAmount,
               payoutCommission: platformCommission,
+              deliveryCommissionRate,
+              deliveryCommissionAmount,
+              courierNetEarnings,
               escrowStatus: "released"
             });
 

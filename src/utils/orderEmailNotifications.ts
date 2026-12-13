@@ -2,6 +2,7 @@ import { collection, doc, getDoc, getDocs, limit, query, where } from "firebase/
 import { db } from "../firebase";
 import { formatProductPickupAddress, formatSellerDeliverySchedule, getOrderDeliveryPin, getOrderSellerHandoverPin } from "../lib/utils";
 import { DEFAULT_PUBLIC_WEBSITE_ORIGIN, resolvePublicWebsiteOrigin } from "../../shared/emailTemplates";
+import { calculateCombinedOrderPricing } from "../../shared/pricingFees";
 
 function getSafeWebsiteOrigin(): string {
   const candidate = typeof window !== "undefined" ? window.location.origin : undefined;
@@ -275,13 +276,21 @@ export async function notifyOrderPlaced(params: {
         deliveryType: order?.deliveryType,
         pickupAddress,
         deliveryAddress,
-        status: isPaid ? "Payment Secured & Placed" : "Order Placed",
+        status: isPaid
+          ? "Payment Secured & Placed"
+          : order?.awaitingLogisticsBeforePayment
+            ? "Awaiting Seller Delivery Assignment"
+            : "Order Placed",
         statusTitle: isPaid
           ? "Order Placed and Payment Secured in Escrow"
-          : "Order Placed Successfully",
+          : order?.awaitingLogisticsBeforePayment
+            ? "Order Placed — Payment Opens Once Seller Picks Delivery"
+            : "Order Placed Successfully",
         statusMessage: isPaid
           ? `Thank you for your order (${displayOrderId}). Your payment of NGN ${totalPrice.toLocaleString()} is secured in SHOPIVERSITY Escrow. Merchant ${sellerName} has been notified to review and prepare your item.`
-          : `Thank you for your order (${displayOrderId}) for "${productName}" (x${quantity}). Merchant ${sellerName} has been notified to accept and fulfill your order.`,
+          : order?.awaitingLogisticsBeforePayment
+            ? `Thank you for your order (${displayOrderId}) for "${productName}" (x${quantity}). Because you selected online payment with delivery, checkout payment unlocks once ${sellerName} selects a delivery company so the item subtotal, delivery fee, and Paystack fee can be paid together in one transaction.`
+            : `Thank you for your order (${displayOrderId}) for "${productName}" (x${quantity}). Merchant ${sellerName} has been notified to accept and fulfill your order.`,
         ctaLabel: "Track Order on Website",
         ctaUrl: `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `order_placed_${orderId}_buyer`
@@ -558,7 +567,17 @@ export async function notifyLogisticsBooked(params: {
   const sellerName = params.sellerName || order?.sellerName || "Campus Merchant";
   const productName = order?.productName || "Campus Order";
   const quantity = order?.quantity || 1;
-  const newTotalPrice = (order?.itemSubtotal || (order?.totalPrice || 0) - (order?.deliveryFee || 0)) + logisticsPrice;
+  const itemSubtotal =
+    Number(order?.itemSubtotal) > 0
+      ? Number(order.itemSubtotal)
+      : Math.max(0, Number(order?.totalPrice || 0) - Number(order?.deliveryFee || 0) - Number(order?.paystackFee || 0));
+  const includePaystack = order?.paymentMethod === "online" && order?.paymentStatus !== "paid";
+  const combinedPricing = calculateCombinedOrderPricing({
+    itemSubtotal,
+    deliveryFee: logisticsPrice,
+    includePaystackFee: includePaystack,
+  });
+  const newTotalPrice = combinedPricing.totalPayable;
 
   const { pickupAddress, deliveryAddress } = resolveAddressesForOrder(order);
 
@@ -599,13 +618,14 @@ export async function notifyLogisticsBooked(params: {
         deliveryAddress,
         status: "Dispatch Request Sent",
         statusTitle: `New Delivery Dispatch Booking (${displayOrderId})`,
-        statusMessage: `Merchant ${sellerName} has booked ${partner.companyName} to deliver "${productName}" (x${quantity}) to ${buyerName} (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Scheduled Delivery Day (Set by Seller): ${sellerSchedule}. Pickup: ${pickupAddress || "See Hub"} | Dropoff: ${deliveryAddress || "See Hub"}. Please open your Logistics Hub to accept or decline this assignment.`,
+        statusMessage: `Merchant ${sellerName} has booked ${partner.companyName} to deliver "${productName}" (x${quantity}) to ${buyerName} (Gross Delivery Fee: NGN ${logisticsPrice.toLocaleString()}, Net 97.5% Payout after 2.5% Shopiversity fee: NGN ${combinedPricing.courierNetEarnings.toLocaleString()}). Scheduled Delivery Day (Set by Seller): ${sellerSchedule}. Pickup: ${pickupAddress || "See Hub"} | Dropoff: ${deliveryAddress || "See Hub"}. Please open your Logistics Hub to accept or decline this assignment.`,
         idempotencyKey: `logistics_booked_${orderId}_${partner.id}`
       })
     );
   }
 
   if (buyerEmail || order?.buyerId) {
+    const publicOrigin = getSafeWebsiteOrigin();
     tasks.push(
       dispatchOrderStatusEmail({
         orderId,
@@ -622,9 +642,17 @@ export async function notifyLogisticsBooked(params: {
         deliveryType: order?.deliveryType || "delivery",
         pickupAddress,
         deliveryAddress,
-        status: "Courier Booked",
-        statusTitle: `Logistics Partner Booked for Order ${displayOrderId}`,
-        statusMessage: `${sellerName} booked "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for delivery of "${productName}" (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Delivery Day (Set by Seller): ${sellerSchedule}.`,
+        status: includePaystack ? "Ready for Combined Online Payment" : "Courier Booked",
+        statusTitle: includePaystack
+          ? `Delivery Assigned — Complete Payment for Order ${displayOrderId}`
+          : `Logistics Partner Booked for Order ${displayOrderId}`,
+        statusMessage: includePaystack
+          ? `${sellerName} selected "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for "${productName}". Combined Paystack Total is now ready: Items NGN ${itemSubtotal.toLocaleString()} + Delivery Fee NGN ${logisticsPrice.toLocaleString()} + Paystack Fee NGN ${combinedPricing.paystackFee.toLocaleString()} = NGN ${newTotalPrice.toLocaleString()}. Please pay now on your Cart or Order Tracking page.`
+          : `${sellerName} booked "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for delivery of "${productName}" (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Delivery Day (Set by Seller): ${sellerSchedule}.`,
+        ctaLabel: includePaystack ? "Pay Combined Total Now" : "Track Order on Website",
+        ctaUrl: includePaystack
+          ? `${publicOrigin}/?tab=cart&order=${encodeURIComponent(orderId)}`
+          : `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `logistics_booked_${orderId}_${partner.id || partner.companyName}_buyer`
       })
     );

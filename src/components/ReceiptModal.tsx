@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Order } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 import { X, Download, ShieldCheck, Printer, CheckCircle2, Info, Mail, Loader2, Check, Send } from "lucide-react";
+import { resolveOrderPayableBreakdown } from "../../shared/pricingFees";
 
 interface ReceiptModalProps {
   order: Order;
@@ -16,6 +17,9 @@ export default function ReceiptModal({ order, isOpen, onClose }: ReceiptModalPro
   const [showEmailPrompt, setShowEmailPrompt] = useState(false);
 
   if (!order) return null;
+
+  const receiptBreakdown = resolveOrderPayableBreakdown(order, order.paymentMethod === "online");
+  const displayPaystackFee = Number(order.paystackFee ?? receiptBreakdown.paystackFee ?? 0);
 
   const handleSendEmail = async () => {
     const targetEmail = (emailInput || (order as any).buyerEmail || "").trim();
@@ -81,12 +85,12 @@ ${subDivider}
 ITEM DESCRIPTION:
 Product:     ${order.productName}${order.isOneDollar ? ` [ONE DOLLAR ($${(order.usdPrice ?? 1).toFixed(2)} USD)]` : ""}
 ${order.isOneDollar && order.exchangeRateUsdToNgn ? `Rate Locked: $1 USD = ₦${order.exchangeRateUsdToNgn.toLocaleString()} (${order.exchangeRateSource || "FX Rate"})\n` : ""}Quantity:    ${order.quantity} x
-Price:       ₦${order.totalPrice.toLocaleString()}
-
+Items Price: ₦${receiptBreakdown.itemSubtotal.toLocaleString()}
+${receiptBreakdown.deliveryFee > 0 ? `Delivery Fee:₦${receiptBreakdown.deliveryFee.toLocaleString()}\n` : ""}
 ${subDivider}
-SUBTOTAL:    ₦${order.totalPrice.toLocaleString()}
-PLATFORM FEE: ₦0.00
-TOTAL PAID:  ₦${order.totalPrice.toLocaleString()}
+ITEMS SUBTOTAL: ₦${receiptBreakdown.itemSubtotal.toLocaleString()}
+${receiptBreakdown.deliveryFee > 0 ? `DELIVERY FEE:   ₦${receiptBreakdown.deliveryFee.toLocaleString()}\n` : ""}PAYSTACK FEE:   ₦${displayPaystackFee.toLocaleString()}
+TOTAL PAID:     ₦${order.totalPrice.toLocaleString()}
              [${order.isOneDollar && order.escrowSelected === false ? "Direct Payment — No Escrow Hold" : "Term 1.2: Funds disbursed after fulfillment validation"}]
 
 ${divider}
@@ -277,7 +281,7 @@ ${divider}
                           </span>
                         )}
                       </span>
-                      <span className="font-bold text-stone-900">₦{order.totalPrice.toLocaleString()}</span>
+                      <span className="font-bold text-stone-900">₦{receiptBreakdown.itemSubtotal.toLocaleString()}</span>
                     </div>
                     {order.isOneDollar && order.exchangeRateUsdToNgn && (
                       <div className="text-[#ff6b00] font-sans text-[9px] font-bold">
@@ -286,7 +290,7 @@ ${divider}
                     )}
                     <div className="text-stone-500 font-mono text-[9px] flex justify-between">
                       <span>Quantity Ordered: {order.quantity}x</span>
-                      <span>₦{order.totalPrice.toLocaleString()}</span>
+                      <span>₦{receiptBreakdown.itemSubtotal.toLocaleString()}</span>
                     </div>
                     {order.ticketTierName && (
                       <div className="text-indigo-600 font-sans text-[9px] uppercase tracking-wider font-bold">
@@ -304,12 +308,18 @@ ${divider}
                 {/* Final Total */}
                 <div className="space-y-1.5 pt-1">
                   <div className="flex justify-between font-bold text-stone-600">
-                    <span>SUBTOTAL</span>
-                    <span>₦{order.totalPrice.toLocaleString()}</span>
+                    <span>ITEMS SUBTOTAL</span>
+                    <span>₦{receiptBreakdown.itemSubtotal.toLocaleString()}</span>
                   </div>
+                  {receiptBreakdown.deliveryFee > 0 && (
+                    <div className="flex justify-between font-bold text-stone-600">
+                      <span>DELIVERY FEE</span>
+                      <span>₦{receiptBreakdown.deliveryFee.toLocaleString()}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-bold text-stone-600">
-                    <span>PLATFORM TRANSACTION FEE</span>
-                    <span>₦0.00</span>
+                    <span>PAYSTACK PROCESSING FEE</span>
+                    <span>₦{displayPaystackFee.toLocaleString()}</span>
                   </div>
                   <div className="text-[10px] text-stone-300 text-center">------------------------------------------------</div>
                   <div className="space-y-1">

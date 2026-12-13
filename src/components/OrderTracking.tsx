@@ -56,6 +56,10 @@ import {
   shouldReleaseOrderInventoryAfter24h,
   isOrderOver24HoursUncompleted
 } from "../lib/orderInventoryLifecycle";
+import {
+  resolveOrderPayableBreakdown,
+  calculateDeliveryCommission
+} from "../../shared/pricingFees";
 
 interface OrderTrackingProps {
   setActiveTab: (tab: string) => void;
@@ -118,7 +122,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
   const basePaystackConfig = {
     reference: `ORD_${Date.now()}`,
     email: auth.currentUser?.email || "",
-    amount: (orderToPay?.totalPrice || 0) * 100,
+    amount: Math.round((orderToPay ? resolveOrderPayableBreakdown(orderToPay, true).totalPayable : 0) * 100),
     publicKey: getSyncPaystackPublicKey(),
   };
 
@@ -224,6 +228,22 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     setPaymentError(null);
     setPaymentNotice(null);
 
+    const isWaitingSellerCourier =
+      order.paymentMethod === "online" &&
+      order.paymentStatus !== "paid" &&
+      (order.deliveryType || "").toLowerCase() === "delivery" &&
+      !order.isOneDollar &&
+      !order.ticketTierId &&
+      (Boolean(order.awaitingLogisticsBeforePayment) ||
+        (!order.logisticsId && !order.logisticsName && Number(order.deliveryFee || 0) <= 0));
+
+    if (isWaitingSellerCourier) {
+      setPaymentError(
+        "Online payment cannot be completed yet. Please wait for the seller to accept your order and select a delivery partner so your delivery fee and Paystack fee are added once."
+      );
+      return;
+    }
+
     let activeOrder = order;
     let releasedAt24h = Boolean(activeOrder.inventoryReleasedAfter24h);
 
@@ -291,7 +311,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
 
     const buyerEmail = auth.currentUser?.email || currentUser?.email || "buyer@shopiversity.edu";
     const ref = `ORD_${activeOrder.id}_${Date.now()}`;
-    const amountInKobo = Math.round(activeOrder.totalPrice * 100);
+    const payableBreakdown = resolveOrderPayableBreakdown(activeOrder, true);
+    const amountInKobo = Math.round(payableBreakdown.totalPayable * 100);
+    const deliverySplit = calculateDeliveryCommission(payableBreakdown.deliveryFee);
 
     initializePayment({
       publicKey: activePublicKey,
@@ -305,6 +327,8 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
         buyerId: auth.currentUser?.uid,
         sellerId: activeOrder.sellerId,
         deliveryType: activeOrder.deliveryType || "pickup",
+        deliveryFee: payableBreakdown.deliveryFee,
+        paystackFee: payableBreakdown.paystackFee,
         fulfillmentStatus: activeOrder.paymentMethod === "pod" ? "Delivery Received - Payment Required" : "Order Paid via Paystack"
       },
       onSuccess: async (response: any) => {
@@ -364,17 +388,30 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
 
           if (isDeliverySettled) {
             await processDeliveryConfirmation(activeOrder, response.reference);
-            setPaymentNotice(`Payment of ₦${activeOrder.totalPrice.toLocaleString()} confirmed! Funds are securely settled through SHOPIVERSITY Escrow.`);
+            setPaymentNotice(`Payment of ₦${payableBreakdown.totalPayable.toLocaleString()} confirmed! Funds are securely settled through SHOPIVERSITY Escrow.`);
           } else {
             const nowIso = new Date().toISOString();
             const nextStatus = activeOrder.ticketTierId
               ? "acquired"
               : activeOrder.type === "service"
                 ? "accepted"
-                : "Pending Seller Acceptance";
+                : activeOrder.logisticsOfferStatus === "accepted"
+                  ? "logistics_booked"
+                  : activeOrder.logisticsId || activeOrder.logisticsName
+                    ? "logistics_pending"
+                    : "Pending Seller Acceptance";
             await updateDoc(doc(db, "orders", activeOrder.id), {
               paymentStatus: "paid",
               paymentReference: response.reference,
+              awaitingLogisticsBeforePayment: false,
+              itemSubtotal: payableBreakdown.itemSubtotal,
+              deliveryFee: payableBreakdown.deliveryFee,
+              deliveryPrice: payableBreakdown.deliveryFee,
+              paystackFee: payableBreakdown.paystackFee,
+              totalPrice: payableBreakdown.totalPayable,
+              deliveryCommissionRate: deliverySplit.deliveryCommissionRate,
+              deliveryCommissionAmount: deliverySplit.deliveryCommissionAmount,
+              courierNetEarnings: deliverySplit.courierNetEarnings,
               escrowSelected: activeOrder.isOneDollar ? true : activeOrder.escrowSelected,
               escrowStatus: "held",
               payoutStatus: "escrow",
@@ -390,13 +427,14 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                 paymentReference: response.reference,
                 paymentMethod: "online",
                 provider: "paystack",
-                amountPaid: activeOrder.totalPrice,
+                amountPaid: payableBreakdown.totalPayable,
                 currency: "NGN",
-                platformFee: activeOrder.commissionAmount || 0,
+                platformFee: payableBreakdown.paystackFee,
                 buyerName: activeOrder.buyerName || "Buyer",
                 productName: activeOrder.productName,
                 quantity: activeOrder.quantity || 1,
                 deliveryType: activeOrder.deliveryType || "delivery",
+                logisticsPartner: activeOrder.logisticsName,
                 verificationTimestamp: nowIso,
                 escrowStatus: "held",
                 status: "paid",
@@ -404,7 +442,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
               }
             });
             void syncUnpaidOrdersForReminders([{ ...activeOrder, paymentStatus: "paid", status: nextStatus }]);
-            setPaymentNotice(`Payment of ₦${activeOrder.totalPrice.toLocaleString()} confirmed via Paystack! Funds are securely held in SHOPIVERSITY Escrow.`);
+            setPaymentNotice(`Payment of ₦${payableBreakdown.totalPayable.toLocaleString()} confirmed via Paystack! Funds are securely held in SHOPIVERSITY Escrow.`);
           }
 
           setOrderToPay(null);
@@ -1184,6 +1222,19 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     }
 
     if (sLower === "awaiting_payment") return "awaiting_payment";
+
+    // Unpaid online delivery orders transition directly to awaiting_payment once seller chooses a courier
+    if (
+      order.paymentMethod === "online" &&
+      order.paymentStatus !== "paid" &&
+      !isPickupOrder &&
+      !order.isOneDollar &&
+      !order.ticketTierId &&
+      !order.awaitingLogisticsBeforePayment &&
+      (Number(order.deliveryFee || 0) > 0 || Boolean(order.logisticsId) || Boolean(order.logisticsName))
+    ) {
+      return "awaiting_payment";
+    }
 
     const isDeclinedLogistics = order.logisticsOfferStatus === "declined" || sLower === "declined_by_logistics";
     const hasPhysicalHandover = Boolean(
@@ -3087,33 +3138,55 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           </button>
                         </div>
                       ) : effectiveStatus === "awaiting_payment" ? (
-                        <div className="space-y-2.5 animate-in fade-in duration-305">
-                          <div className="p-3.5 bg-amber-50 dark:bg-amber-900/25 border border-amber-200/80 dark:border-amber-900/40 rounded-xl text-xs font-medium text-amber-900 dark:text-amber-300 leading-relaxed">
-                            {order.type === "service"
-                              ? "Service completed by vendor! Please finalize your escrow-protected Paystack payment on the app now."
-                              : "Payment Processing: Complete your payment via Paystack (SHOPIVERSITY Escrow protected). This order will remain awaiting payment until Paystack confirms settlement."}
-                          </div>
+                        (() => {
+                          const breakdown = resolveOrderPayableBreakdown(order, true);
+                          return (
+                            <div className="space-y-2.5 animate-in fade-in duration-305">
+                              <div className="p-3.5 bg-amber-50 dark:bg-amber-900/25 border border-amber-200/80 dark:border-amber-900/40 rounded-xl text-xs font-medium text-amber-900 dark:text-amber-300 leading-relaxed space-y-1.5">
+                                <p>
+                                  {order.type === "service"
+                                    ? "Service completed by vendor! Please finalize your escrow-protected Paystack payment on the app now."
+                                    : order.logisticsName
+                                      ? `Delivery assigned (${order.logisticsName})! Pay the combined total once via Paystack so your courier can dispatch.`
+                                      : "Payment Processing: Complete your combined payment via Paystack (SHOPIVERSITY Escrow protected)."}
+                                </p>
+                                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-bold pt-1 border-t border-amber-200/60 dark:border-amber-800/40">
+                                  <span>Items: ₦{breakdown.itemSubtotal.toLocaleString()}</span>
+                                  {breakdown.deliveryFee > 0 && <span>Delivery: ₦{breakdown.deliveryFee.toLocaleString()}</span>}
+                                  <span>Paystack Fee: ₦{breakdown.paystackFee.toLocaleString()}</span>
+                                  <span className="font-black">Total: ₦{breakdown.totalPayable.toLocaleString()}</span>
+                                </div>
+                              </div>
+                              <button
+                                onClick={() => triggerOrderPayment(order)}
+                                disabled={isVerifyingPayment}
+                                className="w-full py-4 bg-[#ff6b00] hover:bg-[#e55f00] text-white rounded-2xl font-bold text-sm tracking-wide transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                              >
+                                {isVerifyingPayment ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <CreditCard className="w-4 h-4" />
+                                )}
+                                {`Complete Combined Payment (₦${breakdown.totalPayable.toLocaleString()})`}
+                              </button>
+                            </div>
+                          );
+                        })()
+                      ) : effectiveStatus === "pending" ? (
+                        <div className="space-y-2">
+                          {order.paymentMethod === "online" && order.paymentStatus !== "paid" && order.deliveryType === "delivery" && !order.isOneDollar && (
+                            <div className="p-3 bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/70 dark:border-orange-900/40 rounded-xl text-[11px] font-medium text-orange-900 dark:text-orange-200 leading-relaxed">
+                              Online Paystack payment is paused until the seller accepts your order and picks a delivery company, so delivery &amp; Paystack fees are combined once.
+                            </div>
+                          )}
                           <button
-                            onClick={() => triggerOrderPayment(order)}
-                            disabled={isVerifyingPayment}
-                            className="w-full py-4 bg-[#ff6b00] hover:bg-[#e55f00] text-white rounded-2xl font-bold text-sm tracking-wide transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                            disabled={true}
+                            className="w-full py-4 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed border border-slate-200/50 dark:border-slate-800"
                           >
-                            {isVerifyingPayment ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <CreditCard className="w-4 h-4" />
-                            )}
-                            {`Complete Payment via Paystack (₦${order.totalPrice.toLocaleString()})`}
+                            <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
+                            Awaiting Seller Acceptance...
                           </button>
                         </div>
-                      ) : effectiveStatus === "pending" ? (
-                        <button
-                          disabled={true}
-                          className="w-full py-4 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed border border-slate-200/50 dark:border-slate-800"
-                        >
-                          <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
-                          Awaiting Seller Acceptance...
-                        </button>
                       ) : effectiveStatus === "accepted" ? (
                         <div className="space-y-2">
                           <div className="p-4 bg-blue-50/80 dark:bg-blue-950/25 border border-blue-200/80 dark:border-blue-900/40 rounded-2xl flex items-start gap-3">
@@ -3121,7 +3194,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             <div>
                               <p className="text-xs font-bold text-blue-900 dark:text-blue-200">Seller Accepted Your Order</p>
                               <p className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5 leading-relaxed font-medium">
-                                The merchant has accepted your order and is currently packaging your items. {order.deliveryType === "pickup" ? "You will receive an update once it is ready at the store/station." : "A campus logistics courier will be assigned shortly for dispatch."}
+                                The merchant has accepted your order and is currently packaging your items. {order.deliveryType === "pickup" ? "You will receive an update once it is ready at the store/station." : order.paymentMethod === "online" && order.paymentStatus !== "paid" ? "As soon as the seller selects a campus courier, combined Paystack payment will unlock here and in your Cart." : "A campus logistics courier will be assigned shortly for dispatch."}
                               </p>
                             </div>
                           </div>
@@ -3130,7 +3203,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             className="w-full py-3.5 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
                           >
                             <Clock className="w-4 h-4 text-slate-400" />
-                            Seller Packaging Items...
+                            {order.paymentMethod === "online" && order.paymentStatus !== "paid" && order.deliveryType === "delivery"
+                              ? "Awaiting Seller to Select Delivery..."
+                              : "Seller Packaging Items..."}
                           </button>
                         </div>
                       ) : effectiveStatus === "logistics_pending" ? (
@@ -3571,20 +3646,33 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         <span className="text-xs font-bold font-mono shrink-0">x{orderToPay.quantity}</span>
                       </div>
 
-                      <div className="space-y-1.5 text-xs text-stone-600 dark:text-stone-300">
-                        <div className="flex justify-between">
-                          <span>Subtotal</span>
-                          <span className="font-mono">₦{orderToPay.totalPrice.toLocaleString()}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Platform Fee</span>
-                          <span className="font-mono text-emerald-600">FREE</span>
-                        </div>
-                        <div className="flex justify-between font-black text-stone-900 dark:text-white pt-1 text-sm">
-                          <span>Total Amount due</span>
-                          <span className="font-mono">₦{orderToPay.totalPrice.toLocaleString()}</span>
-                        </div>
-                      </div>
+                      {(() => {
+                        const modalBreakdown = resolveOrderPayableBreakdown(orderToPay, true);
+                        return (
+                          <>
+                            <div className="space-y-1.5 text-xs text-stone-600 dark:text-stone-300">
+                              <div className="flex justify-between">
+                                <span>Items Subtotal</span>
+                                <span className="font-mono">₦{modalBreakdown.itemSubtotal.toLocaleString()}</span>
+                              </div>
+                              {modalBreakdown.deliveryFee > 0 && (
+                                <div className="flex justify-between">
+                                  <span>Delivery Fee ({orderToPay.logisticsName || "Courier"})</span>
+                                  <span className="font-mono">₦{modalBreakdown.deliveryFee.toLocaleString()}</span>
+                                </div>
+                              )}
+                              <div className="flex justify-between">
+                                <span>Paystack Processing Fee</span>
+                                <span className="font-mono">₦{modalBreakdown.paystackFee.toLocaleString()}</span>
+                              </div>
+                              <div className="flex justify-between font-black text-stone-900 dark:text-white pt-1.5 border-t border-stone-200 dark:border-slate-700 text-sm">
+                                <span>Total Amount Due</span>
+                                <span className="font-mono">₦{modalBreakdown.totalPayable.toLocaleString()}</span>
+                              </div>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div className="p-4 bg-purple-50/50 dark:bg-purple-950/10 rounded-2xl border border-purple-100/50 dark:border-purple-900/20 space-y-2 leading-relaxed">
@@ -3610,7 +3698,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         ) : (
                           <>
                             <CreditCard className="w-4 h-4" />
-                            {`Pay ₦${orderToPay.totalPrice.toLocaleString()} via Paystack`}
+                            {`Pay ₦${resolveOrderPayableBreakdown(orderToPay, true).totalPayable.toLocaleString()} via Paystack`}
                           </>
                         )}
                       </button>

@@ -41,13 +41,14 @@ export const TERMS_PDF_DATA: PolicyPdfPayload = {
   ],
   sections: [
     {
-      heading: "1. Escrow Mechanism & Payment Before Delivery",
+      heading: "1. Escrow Mechanism, Deferred Online Checkout & Delivery Pricing",
       paragraphs: [
         "1.1. When an order is paid for, funds are locked in escrow via PCI-DSS certified gateway tokens. The merchant does not receive payout until delivery handover is verified and the buyer confirms delivery or the 72-hour inspection window elapses.",
-        "1.2. Upon verified delivery clearance, funds minus platform maintenance commission (5%) are disbursed to the merchant's linked Nigerian bank account.",
-        "1.3. Order-Scoped Communication & Verified Handover PINs: In-app chats and dispatch contact details are strictly scoped to active transactions to prevent phishing and off-platform scams. Pickup and delivery confirmations use dual verification PINs emailed directly to the participating seller, courier, and buyer.",
-        "1.4. Prohibition of Off-Platform Payments: Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests result in account strikes and merchant suspension.",
-        "1.5. Campus Logistics, Seller Schedules & Handover Verification: Sellers determine expected delivery timeframes when listing products and assign verified Campus Logistics couriers for dispatch orders. Couriers must confirm seller pickup using the Seller Handover PIN before transit, then send a 6-digit Delivery PIN to the buyer upon arrival so the buyer can enter it on Order Tracking or email to confirm physical receipt."
+        "1.2. Deferred Online Checkout for Delivery Orders: Students who select online Paystack payment on standard campus delivery orders cannot pay immediately at checkout. Payment unlocks once the seller accepts the order and assigns an eligible Campus Logistics partner, allowing the product subtotal, confirmed delivery fee, and buyer-covered Paystack processing fee (1.5% + ₦100 waived under ₦2,500, capped at ₦2,000) to be settled together in one combined transaction.",
+        "1.3. Marketplace & Logistics Commissions: Upon verified delivery clearance, product escrow funds minus platform maintenance commission (5% for goods, 6% for services, calculated strictly on item subtotal) are disbursed to the merchant's linked Nigerian bank account. Separately, SHOPIVERSITY retains a 2.5% platform facilitation commission on every Campus Logistics delivery fee, while the remaining 97.5% net delivery fare settles to the fulfilling courier company.",
+        "1.4. Order-Scoped Communication & Verified Handover PINs: In-app chats and dispatch contact details are strictly scoped to active transactions to prevent phishing and off-platform scams. Pickup and delivery confirmations use dual verification PINs emailed directly to the participating seller, courier, and buyer.",
+        "1.5. Prohibition of Off-Platform Payments: Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests result in account strikes and merchant suspension.",
+        "1.6. Campus Logistics, Seller Schedules & Handover Verification: Sellers determine expected delivery timeframes when listing products and assign verified Campus Logistics couriers for dispatch orders. Couriers must confirm seller pickup using the Seller Handover PIN before transit, then send a 6-digit Delivery PIN to the buyer upon arrival so the buyer can enter it on Order Tracking or email to confirm physical receipt."
       ]
     },
     {
@@ -101,10 +102,18 @@ export const TERMS_PDF_DATA: PolicyPdfPayload = {
         "7.2. Strict Non-Disclosure & Prevention of Harm: Archived and active user dossiers are strictly confidential. SHOPIVERSITY will never release any user's personal details, contact information, financial history, or activity records to any private individual, third party, or unauthorized requester, so we do not enable, facilitate, or aid any harm against any user or any requesting party.",
         "7.3. Authorized Law Enforcement Exception Only: Protected user information and archived dossiers will only be disclosed upon receipt and verification of formal legal authorization from recognized law enforcement or statutory anti-corruption authorities—specifically the Nigeria Police Force, the Economic and Financial Crimes Commission (EFCC), or an enforceable warrant/subpoena issued by a Nigerian court of competent jurisdiction."
       ]
+    },
+    {
+      heading: "8. Logistics Partner Deposit, 2.5% Commission & Regional Pricing Cap",
+      paragraphs: [
+        "8.1. Mandatory ₦5,000 Refundable Security Deposit: Every independent Campus Logistics company must verify and pay a refundable security deposit of Five Thousand Naira (₦5,000) via Paystack before it can be hired by sellers or accept any dispatch contract on SHOPIVERSITY. This deposit safeguards merchants and student buyers against parcel loss, abandonment, or tampering during transit.",
+        "8.2. 2.5% Delivery Commission & Transparent Settlements: SHOPIVERSITY charges a flat 2.5% platform facilitation fee on each completed courier delivery fee. Logistics partners receive 97.5% net of every confirmed delivery fare upon buyer handover verification.",
+        "8.3. Regional Delivery Fee Cap (₦500 Maximum Variance): To keep student delivery pricing fair and prevent predatory surging, no logistics company may list or operate in a campus region with a base delivery fee exceeding the lowest active peer courier fee in that same campus region by more than Five Hundred Naira (₦500). Listings that violate this regional ₦500 cap are automatically blocked from fleet registration and merchant hiring for that region."
+      ]
     }
   ],
   footerAck:
-    "By registering, buying, selling, or delivering on SHOPIVERSITY, you signify your full agreement to these Terms & Conditions, including our Security Archive & Law Enforcement Disclosure Policy."
+    "By registering, buying, selling, or delivering on SHOPIVERSITY, you signify your full agreement to these Terms & Conditions, including our Escrow & Fee Schedule, Logistics Deposit Policy, and Security Archive & Law Enforcement Disclosure Policy."
 };
 
 export default function TermsAndConditions({

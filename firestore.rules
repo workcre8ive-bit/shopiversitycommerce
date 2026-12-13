@@ -256,11 +256,16 @@ service cloud.firestore {
              data.status is string && data.status.size() > 0 && data.status.size() <= 100 &&
              isValidDateString(data.createdAt) &&
              (!('itemSubtotal' in data) || data.itemSubtotal == null || data.itemSubtotal is number) &&
+             (!('paystackFee' in data) || data.paystackFee == null || (data.paystackFee is number && data.paystackFee >= 0)) &&
              (!('commissionAmount' in data) || data.commissionAmount == null || data.commissionAmount is number) &&
              (!('sellerEarnings' in data) || data.sellerEarnings == null || data.sellerEarnings is number) &&
              (!('deliveryFee' in data) || data.deliveryFee == null || (data.deliveryFee is number && data.deliveryFee >= 0)) &&
              (!('deliveryPrice' in data) || data.deliveryPrice == null || (data.deliveryPrice is number && data.deliveryPrice >= 0)) &&
-             (!('logisticsDeliveryPrice' in data) || data.logisticsDeliveryPrice == null || (data.logisticsDeliveryPrice is number && data.logisticsDeliveryPrice >= 0));
+             (!('logisticsDeliveryPrice' in data) || data.logisticsDeliveryPrice == null || (data.logisticsDeliveryPrice is number && data.logisticsDeliveryPrice >= 0)) &&
+             (!('deliveryCommissionRate' in data) || data.deliveryCommissionRate == null || (data.deliveryCommissionRate is number && data.deliveryCommissionRate >= 0 && data.deliveryCommissionRate <= 1)) &&
+             (!('deliveryCommissionAmount' in data) || data.deliveryCommissionAmount == null || (data.deliveryCommissionAmount is number && data.deliveryCommissionAmount >= 0)) &&
+             (!('courierNetEarnings' in data) || data.courierNetEarnings == null || (data.courierNetEarnings is number && data.courierNetEarnings >= 0)) &&
+             (!('awaitingLogisticsBeforePayment' in data) || data.awaitingLogisticsBeforePayment == null || data.awaitingLogisticsBeforePayment is bool);
     }
 
     function isValidOrderMeta(data) {
@@ -460,7 +465,10 @@ service cloud.firestore {
             'courierHandedOverAt', 'updatedAt', 'logisticsId', 'logisticsName', 
             'logisticsPhone', 'logisticsDeliveryPrice', 'logisticsEstimatedDeliveryTimeline', 
             'logisticsAssignedAt', 'logisticsAcceptedAt', 'logisticsTimeline', 'deliveryTime', 'deliveryTimeUnit',
-            'deliveryPrice', 'deliveryFee', 'totalPrice', 'itemSubtotal', 'handoverVerified', 'handoverVerifiedAt',
+            'deliveryPrice', 'deliveryFee', 'totalPrice', 'itemSubtotal', 'paystackFee', 'commissionAmount', 'sellerEarnings',
+            'deliveryCommissionRate', 'deliveryCommissionAmount', 'courierNetEarnings', 'awaitingLogisticsBeforePayment',
+            'paymentStatus', 'paymentReference', 'paymentVerifiedAt',
+            'handoverVerified', 'handoverVerifiedAt',
             'buyerDeliveryConfirmed', 'buyerDeliveryConfirmedAt', 'deliveryOtp', 'pickupOtp', 'handoverCode',
             'deliveryPin', 'deliveryPinSent', 'deliveryPinSentAt', 'deliveryPinVerified', 'deliveryPinVerifiedAt',
             'sellerHandoverPin', 'sellerHandoverOtp', 'sellerHandoverVerified', 'sellerHandoverVerifiedAt',

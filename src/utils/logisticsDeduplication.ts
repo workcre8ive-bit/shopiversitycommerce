@@ -16,6 +16,8 @@ export interface LogisticsPartnerLike {
   userId?: string;
   coveredCampuses?: string[];
   baseDeliveryPrice?: number;
+  depositPaid?: boolean;
+  depositAmount?: number;
   [key: string]: any;
 }
 
@@ -116,6 +118,7 @@ export function isLogisticsCompanyProfileComplete(company: LogisticsPartnerLike 
  * Helper to get the list of missing profile requirements for a logistics company
  */
 export function getLogisticsCompanyProfileChecklist(company: LogisticsPartnerLike | null | undefined) {
+  const hasDeposit = Boolean(company?.depositPaid) && Number(company?.depositAmount || 0) >= 5000;
   if (!company) {
     return [
       { id: "name", label: "Business Name", complete: false },
@@ -125,6 +128,7 @@ export function getLogisticsCompanyProfileChecklist(company: LogisticsPartnerLik
       { id: "campuses", label: "Covered Campus Zones Selected", complete: false },
       { id: "pricing", label: "Base Delivery Pricing Set", complete: false },
       { id: "bank", label: "Settlement Bank Account Details", complete: false },
+      { id: "deposit", label: "₦5,000 Refundable Security Deposit Paid", complete: false },
     ];
   }
 
@@ -138,13 +142,14 @@ export function getLogisticsCompanyProfileChecklist(company: LogisticsPartnerLik
   const accountNumber = String(company.accountNumber || company.bankDetails?.accountNumber || "").replace(/[^0-9]/g, "");
 
   return [
-    { id: "name", label: "Business Name", complete: name.length >= 2 && name.toLowerCase() !== "logistics partner" },
+    { id: "name", label: "Business Name", complete: name.length >= 2 && name.length < 200 && name.toLowerCase() !== "logistics partner" },
     { id: "phone", label: "Contact Phone Number", complete: phone.length >= 7 },
     { id: "office", label: "Physical Dispatch Office Address", complete: office.length >= 3 && office !== "Main Campus Office" },
     { id: "vehicles", label: "Fleet / Vehicle Types Configured", complete: vehicles.length > 0 },
     { id: "campuses", label: "Covered Campus Zones Selected", complete: campuses.length > 0 },
     { id: "pricing", label: "Base Delivery Pricing Set", complete: basePrice > 0 },
     { id: "bank", label: "Settlement Bank Account Details", complete: bankName.length >= 2 && accountNumber.length >= 7 },
+    { id: "deposit", label: "₦5,000 Refundable Security Deposit Paid", complete: hasDeposit },
   ];
 }
 

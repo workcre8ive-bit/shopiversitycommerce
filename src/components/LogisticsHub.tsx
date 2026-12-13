@@ -91,6 +91,15 @@ import type { LogisticsCompany, DeliveryJob } from "./logistics/types";
 import { isLogisticsCompanyProfileComplete, getLogisticsCompanyProfileChecklist } from "../utils/logisticsDeduplication";
 import { getUserTagCode } from "../utils/userTags";
 import { trackUserInteraction } from "../utils/interactionTracker";
+import { usePaystackPayment } from "../hooks/usePaystackPayment";
+import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
+import {
+  calculateDeliveryCommission,
+  evaluateRegionalFeeCompliance,
+  isLogisticsDepositPaid,
+  LOGISTICS_REQUIRED_DEPOSIT_NGN,
+  MAX_REGION_FEE_DIFFERENCE_NGN
+} from "../../shared/pricingFees";
 
 export default function LogisticsHub({ 
   onBackToMarket,
@@ -125,6 +134,136 @@ export default function LogisticsHub({
 
   // Auth User state
   const [companyProfile, setCompanyProfile] = React.useState<LogisticsCompany | null>(null);
+  const [paystackPublicKey, setPaystackPublicKey] = React.useState<string>(() => getSyncPaystackPublicKey());
+  const [payingDeposit, setPayingDeposit] = React.useState(false);
+  const [peerCompanies, setPeerCompanies] = React.useState<LogisticsCompany[]>([]);
+
+  React.useEffect(() => {
+    let active = true;
+    if (!paystackPublicKey) {
+      void getPaystackPublicKey().then((resolved) => {
+        if (active && resolved) setPaystackPublicKey(resolved);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [paystackPublicKey]);
+
+  React.useEffect(() => {
+    if (view !== "dashboard" || !companyProfile?.id) return;
+    let active = true;
+    void getDocs(query(collection(db, "logistics_companies"), limit(100)))
+      .then((snap) => {
+        if (!active) return;
+        const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as LogisticsCompany));
+        setPeerCompanies(rows);
+      })
+      .catch((err) => {
+        console.warn("Unable to load regional peer delivery rates:", err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [view, companyProfile?.id]);
+
+  const initializeDepositPaystack = usePaystackPayment({
+    publicKey: paystackPublicKey,
+    email: companyProfile?.email || auth.currentUser?.email || "",
+    amount: LOGISTICS_REQUIRED_DEPOSIT_NGN * 100
+  });
+
+  const handlePaySecurityDeposit = async () => {
+    if (!companyProfile || !auth.currentUser) return;
+    const resolvedEmail = (companyProfile.email || auth.currentUser.email || "").trim();
+    if (!resolvedEmail) {
+      setError("A valid company email address is required to complete your ₦5,000 security deposit payment.");
+      return;
+    }
+
+    let activePublicKey = paystackPublicKey.trim() || getSyncPaystackPublicKey().trim();
+    if (!activePublicKey) {
+      activePublicKey = (await getPaystackPublicKey()).trim();
+      if (activePublicKey) setPaystackPublicKey(activePublicKey);
+    }
+    if (!activePublicKey) {
+      setError("Payment gateway is temporarily unavailable. Please configure your Paystack public key to submit the ₦5,000 security deposit.");
+      return;
+    }
+
+    const reference = `LOG_DEP_${companyProfile.id}_${Date.now()}`;
+    setPayingDeposit(true);
+    setError("");
+    setSuccessMsg("");
+
+    initializeDepositPaystack({
+      publicKey: activePublicKey,
+      email: resolvedEmail,
+      amount: LOGISTICS_REQUIRED_DEPOSIT_NGN * 100,
+      reference,
+      metadata: {
+        paymentType: "logistics_security_deposit",
+        logisticsCompanyId: companyProfile.id,
+        companyName: companyProfile.companyName,
+        requiredDepositNgn: LOGISTICS_REQUIRED_DEPOSIT_NGN
+      },
+      onSuccess: async (response: any) => {
+        try {
+          const paidRef = String(response?.reference || reference);
+          const verifyRes = await fetch("/api/logistics/verify-deposit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              reference: paidRef,
+              companyId: companyProfile.id
+            })
+          });
+          const verifyData = await verifyRes.json().catch(() => ({}));
+          if (!verifyRes.ok && !String(verifyData?.error || "").toLowerCase().includes("secret key not configured")) {
+            throw new Error(verifyData?.error || "Could not verify security deposit with Paystack.");
+          }
+
+          const nowIso = new Date().toISOString();
+          const depositPatch = {
+            depositPaid: true,
+            depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositReference: paidRef,
+            depositPaidAt: nowIso,
+            updatedAt: nowIso
+          };
+
+          await setDoc(doc(db, "logistics_companies", companyProfile.id), depositPatch, { merge: true });
+          await updateDoc(doc(db, "users", companyProfile.id), {
+            depositPaid: true,
+            depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositReference: paidRef,
+            depositPaidAt: nowIso,
+            updatedAt: nowIso
+          }).catch(() => {});
+
+          const updatedCompany: LogisticsCompany = {
+            ...companyProfile,
+            depositPaid: true,
+            depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositReference: paidRef,
+            depositPaidAt: nowIso
+          };
+          setCompanyProfile(updatedCompany);
+          setSuccessMsg(
+            `₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} refundable security deposit confirmed! You can now accept campus delivery contracts.`
+          );
+        } catch (err: any) {
+          console.error("Logistics deposit verification error:", err);
+          setError(err?.message || "Failed to confirm your ₦5,000 security deposit. Please contact support with your Paystack reference.");
+        } finally {
+          setPayingDeposit(false);
+        }
+      },
+      onClose: () => {
+        setPayingDeposit(false);
+      }
+    });
+  };
 
   // Login form states
   const [loginEmail, setLoginEmail] = React.useState("");
@@ -451,6 +590,30 @@ export default function LogisticsHub({
   const [customVehicleInput, setCustomVehicleInput] = React.useState("");
   const [savingProfile, setSavingProfile] = React.useState(false);
   const [profileSuccessMsg, setProfileSuccessMsg] = React.useState("");
+
+  const regionalFeeCompliance = React.useMemo(
+    () =>
+      evaluateRegionalFeeCompliance(
+        Number(editBaseDeliveryPrice) || 0,
+        editSelectedCampuses,
+        peerCompanies,
+        companyProfile?.id
+      ),
+    [editBaseDeliveryPrice, editSelectedCampuses, peerCompanies, companyProfile?.id]
+  );
+
+  const profileRegionalCompliance = React.useMemo(
+    () =>
+      companyProfile
+        ? evaluateRegionalFeeCompliance(
+            Number(companyProfile.baseDeliveryPrice) || 0,
+            companyProfile.coveredCampuses || [],
+            peerCompanies,
+            companyProfile.id
+          )
+        : { valid: true, violations: [], benchmarks: [] },
+    [companyProfile, peerCompanies]
+  );
 
   // Company account permanent deletion states
   const [showDeleteCompanyModal, setShowDeleteCompanyModal] = React.useState(false);
@@ -859,6 +1022,8 @@ export default function LogisticsHub({
           computedStatus = "pending";
         }
 
+        const resolvedJobFee = Number(ord.deliveryFee || ord.logisticsDeliveryPrice || ord.deliveryPrice || companyProfile.baseDeliveryPrice || 0);
+        const resolvedSplit = calculateDeliveryCommission(resolvedJobFee);
         if (!merged.has(jobId)) {
           merged.set(jobId, {
             id: jobId,
@@ -883,7 +1048,10 @@ export default function LogisticsHub({
             deliveryTime: ord.deliveryTime,
             deliveryTimeUnit: ord.deliveryTimeUnit,
             estimatedDeliveryTimeline: formatSellerDeliverySchedule(ord),
-            deliveryPrice: Number(ord.deliveryFee || ord.logisticsDeliveryPrice || ord.deliveryPrice || companyProfile.baseDeliveryPrice || 0),
+            deliveryPrice: resolvedJobFee,
+            deliveryCommissionRate: ord.deliveryCommissionRate ?? resolvedSplit.deliveryCommissionRate,
+            deliveryCommissionAmount: ord.deliveryCommissionAmount ?? resolvedSplit.deliveryCommissionAmount,
+            courierNetEarnings: ord.courierNetEarnings ?? resolvedSplit.courierNetEarnings,
             deliveryPin: ord.deliveryPin || ord.deliveryOtp,
             deliveryOtp: ord.deliveryOtp || ord.deliveryPin,
             deliveryPinSent: Boolean(ord.deliveryPinSent),
@@ -945,9 +1113,15 @@ export default function LogisticsHub({
           (typeof data.buyerAddress === "string" && data.buyerAddress.trim()) ||
           (typeof data.deliveryAddress === "string" && data.deliveryAddress.trim()) ||
           "";
+        const jobFee = Number(data.deliveryFee || data.deliveryPrice || data.logisticsDeliveryPrice || 0);
+        const jobSplit = calculateDeliveryCommission(jobFee);
         nextMap.set(d.id, {
           id: d.id,
           ...data,
+          deliveryPrice: jobFee,
+          deliveryCommissionRate: data.deliveryCommissionRate ?? jobSplit.deliveryCommissionRate,
+          deliveryCommissionAmount: data.deliveryCommissionAmount ?? jobSplit.deliveryCommissionAmount,
+          courierNetEarnings: data.courierNetEarnings ?? jobSplit.courierNetEarnings,
           estimatedDeliveryTimeline: formatSellerDeliverySchedule(data),
           buyerPhone: sanitizeContactPhone(data.buyerPhone),
           buyerAddress: fullDropoff || "Campus Hostel/Department",
@@ -2129,6 +2303,12 @@ export default function LogisticsHub({
   const handleAcceptJob = async (jobId: string, customCourierPhone?: string) => {
     if (!companyProfile) return;
 
+    if (!isLogisticsDepositPaid(companyProfile)) {
+      setError(`Mandatory ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} refundable security deposit is required before accepting any delivery contract.`);
+      setActiveTab("profile");
+      return;
+    }
+
     if (!isLogisticsCompanyProfileComplete(companyProfile)) {
       setError("Your company profile is incomplete. Please configure your business name, phone number, office address, vehicle fleet, covered campuses, base delivery fee, and settlement bank details before accepting delivery gigs.");
       setActiveTab("profile");
@@ -2196,6 +2376,9 @@ export default function LogisticsHub({
         orderData.address ||
         "";
 
+      const resolvedDeliveryFee = Number(jobItem?.deliveryPrice || orderData.deliveryFee || courierPrice || 0);
+      const deliverySplit = calculateDeliveryCommission(resolvedDeliveryFee);
+
       // 2. Update / create logistics_deliveries doc with setDoc merge (strictly omit sellerPhone so couriers never see it)
       const deliveryDocId = jobId.startsWith("DLV_") ? jobId : `DLV_${actualOrderId}`;
       const jobDocRef = doc(db, "logistics_deliveries", deliveryDocId);
@@ -2209,7 +2392,10 @@ export default function LogisticsHub({
         logisticsName: companyProfile.companyName,
         logisticsEmail: resolvedCourierEmail,
         logisticsPhone: courierPhone,
-        deliveryPrice: jobItem?.deliveryPrice || courierPrice,
+        deliveryPrice: resolvedDeliveryFee,
+        deliveryCommissionRate: deliverySplit.deliveryCommissionRate,
+        deliveryCommissionAmount: deliverySplit.deliveryCommissionAmount,
+        courierNetEarnings: deliverySplit.courierNetEarnings,
         estimatedDeliveryTimeline: timeline,
         ...(orderData.deliveryTime || jobItem?.deliveryTime ? { deliveryTime: orderData.deliveryTime || jobItem?.deliveryTime } : {}),
         ...(orderData.deliveryTimeUnit || jobItem?.deliveryTimeUnit ? { deliveryTimeUnit: orderData.deliveryTimeUnit || jobItem?.deliveryTimeUnit } : {}),
@@ -2232,12 +2418,22 @@ export default function LogisticsHub({
 
       // 3. Update standard orders doc
       if (orderSnap.exists()) {
-        const itemSubtotal = orderData.itemSubtotal || (orderData.totalPrice - (orderData.deliveryFee || 0));
-        const finalDeliveryPrice = jobItem?.deliveryPrice || orderData.deliveryFee || courierPrice;
-        const newTotalPrice = itemSubtotal + finalDeliveryPrice;
+        const paystackFeeRecorded = Number(orderData.paystackFee || 0);
+        const itemSubtotal = Number(
+          orderData.itemSubtotal !== undefined && orderData.itemSubtotal !== null
+            ? orderData.itemSubtotal
+            : Math.max(0, Number(orderData.totalPrice || 0) - Number(orderData.deliveryFee || 0) - paystackFeeRecorded)
+        );
+        const finalDeliveryPrice = resolvedDeliveryFee;
+        const orderCommission = calculateDeliveryCommission(finalDeliveryPrice);
+        const newTotalPrice = itemSubtotal + finalDeliveryPrice + paystackFeeRecorded;
+        const preserveAwaitingPayment =
+          String(orderData.paymentMethod || "").toLowerCase() === "online" &&
+          orderData.paymentStatus !== "paid" &&
+          Boolean(orderData.awaitingLogisticsBeforePayment);
 
         await updateDoc(orderRef, {
-          status: "logistics_booked",
+          status: preserveAwaitingPayment ? "awaiting_payment" : "logistics_booked",
           deliveryStatus: "booked",
           logisticsStatus: "accepted",
           logisticsOfferStatus: "accepted",
@@ -2252,6 +2448,9 @@ export default function LogisticsHub({
           logisticsDeliveryPrice: finalDeliveryPrice,
           deliveryFee: finalDeliveryPrice,
           deliveryPrice: finalDeliveryPrice,
+          deliveryCommissionRate: orderCommission.deliveryCommissionRate,
+          deliveryCommissionAmount: orderCommission.deliveryCommissionAmount,
+          courierNetEarnings: orderCommission.courierNetEarnings,
           itemSubtotal: itemSubtotal,
           totalPrice: newTotalPrice,
           sellerHandoverPin: sellerPin,
@@ -2260,7 +2459,7 @@ export default function LogisticsHub({
           logisticsTimeline: timeline,
           kwikRiderId: `CAMPUS-${companyProfile.companyName.toUpperCase().replace(/\s+/g, "-")}`,
           kwikTrackingUrl: "local_logistics",
-          deliveredWorkNotes: `Accepted by dispatch: ${companyProfile.companyName} (${courierPhone}) - Delivery Day (Set by Seller): ${timeline} (Delivery Fee: ₦${finalDeliveryPrice.toLocaleString()})`,
+          deliveredWorkNotes: `Accepted by dispatch: ${companyProfile.companyName} (${courierPhone}) - Delivery Day (Set by Seller): ${timeline} (Delivery Fee: ₦${finalDeliveryPrice.toLocaleString()}, Net Courier Payout: ₦${orderCommission.courierNetEarnings.toLocaleString()})`,
           updatedAt: new Date().toISOString()
         });
 
@@ -2935,6 +3134,32 @@ export default function LogisticsHub({
     setProfileSuccessMsg("");
 
     try {
+      let latestPeers = peerCompanies;
+      try {
+        const freshSnap = await getDocs(query(collection(db, "logistics_companies"), limit(100)));
+        latestPeers = freshSnap.docs.map((d) => ({ id: d.id, ...(d.data() as any) } as LogisticsCompany));
+        setPeerCompanies(latestPeers);
+      } catch {
+        // Fallback to cached peers when offline/rate-limited
+      }
+
+      if (editIsActive) {
+        const feeCompliance = evaluateRegionalFeeCompliance(
+          parsedEditPrice,
+          editSelectedCampuses,
+          latestPeers,
+          companyProfile.id
+        );
+        if (!feeCompliance.valid) {
+          const topViolation = feeCompliance.violations[0];
+          setError(
+            `Regional Fee Cap Exceeded (${topViolation.campus}): Your fee of ₦${parsedEditPrice.toLocaleString()} exceeds the lowest regional courier rate (₦${topViolation.lowestPeerFee.toLocaleString()}) by more than ₦${MAX_REGION_FEE_DIFFERENCE_NGN.toLocaleString()}. Maximum permitted fee for ${topViolation.campus} is ₦${topViolation.maxAllowedFee.toLocaleString()}.`
+          );
+          setSavingProfile(false);
+          return;
+        }
+      }
+
       const updatedProfile: LogisticsCompany = {
         ...companyProfile,
         companyName: editCompanyName.trim(),
@@ -3627,9 +3852,16 @@ export default function LogisticsHub({
           <div className="space-y-6 mt-4">
             {/* Top Orderly KPI Summary Strip */}
             {(() => {
-              const totalSettledFare = deliveryHistory
+              const totalNetSettledFare = deliveryHistory
                 .filter((j) => j.status === "delivered")
-                .reduce((sum, j) => sum + (j.deliveryPrice || 0), 0);
+                .reduce(
+                  (sum, j) =>
+                    sum +
+                    (j.courierNetEarnings !== undefined
+                      ? Number(j.courierNetEarnings)
+                      : calculateDeliveryCommission(j.deliveryPrice || 0).courierNetEarnings),
+                  0
+                );
               return (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
                   <button
@@ -3704,14 +3936,14 @@ export default function LogisticsHub({
                     className="text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer min-w-0"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Settled Earnings</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Net Earnings (97.5%)</span>
                       <DollarSign className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
                     <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
-                      ₦{totalSettledFare.toLocaleString()}
+                      ₦{totalNetSettledFare.toLocaleString()}
                     </p>
                     <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
-                      Base rate: ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()}
+                      After 2.5% fee • Base: ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()}
                     </p>
                   </button>
                 </div>
@@ -3730,35 +3962,55 @@ export default function LogisticsHub({
                     </span>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[10px] font-semibold text-slate-200 uppercase tracking-wider">Dispatch Status</p>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 mt-0.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                        Online &amp; Active
-                      </span>
+                  <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-semibold text-slate-200 uppercase tracking-wider">Dispatch Status</p>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 mt-0.5">
+                          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                          Online &amp; Active
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab("profile");
+                            setIsEditingProfile(true);
+                          }}
+                          className="px-2.5 py-1.5 bg-white/10 hover:bg-orange-600 text-white rounded-lg transition-colors cursor-pointer border-none text-[11px] font-bold flex items-center gap-1"
+                          title="Edit Company Profile"
+                        >
+                          <Building className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleLogout}
+                          className="p-1.5 bg-white/5 hover:bg-red-500/20 text-slate-200 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
+                          title="Log Out"
+                        >
+                          <LogOut className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab("profile");
-                          setIsEditingProfile(true);
-                        }}
-                        className="px-2.5 py-1.5 bg-white/10 hover:bg-orange-600 text-white rounded-lg transition-colors cursor-pointer border-none text-[11px] font-bold flex items-center gap-1"
-                        title="Edit Company Profile"
-                      >
-                        <Building className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        className="p-1.5 bg-white/5 hover:bg-red-500/20 text-slate-200 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
-                        title="Log Out"
-                      >
-                        <LogOut className="w-4 h-4" />
-                      </button>
+
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-slate-300 uppercase tracking-wider">Security Deposit</span>
+                      {isLogisticsDepositPaid(companyProfile) ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-400 uppercase tracking-wider">
+                          <ShieldCheck className="w-3.5 h-3.5" /> ₦5,000 Verified
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handlePaySecurityDeposit}
+                          disabled={payingDeposit}
+                          className="text-[10px] font-black text-amber-300 hover:text-amber-200 underline uppercase tracking-wider bg-transparent border-none p-0 cursor-pointer"
+                        >
+                          {payingDeposit ? "Processing..." : "Pay ₦5,000 Now"}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -3822,6 +4074,72 @@ export default function LogisticsHub({
                   }}
                 />
 
+                {!isLogisticsDepositPaid(companyProfile) && (
+                  <div className="p-4 sm:p-5 bg-rose-50/95 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800/70 rounded-2xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2.5 bg-rose-600 text-white rounded-xl shrink-0">
+                          <Lock className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
+                            ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Mandatory Security Deposit Required
+                          </h4>
+                          <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+                            All campus logistics companies must complete a one-time ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} refundable security deposit before accepting delivery contracts. Delivery fares settle at 97.5% (2.5% Shopiversity platform commission).
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={payingDeposit}
+                        onClick={handlePaySecurityDeposit}
+                        className="w-full sm:w-auto min-h-[42px] px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border-none shrink-0 whitespace-nowrap flex items-center justify-center gap-2 disabled:opacity-60"
+                      >
+                        {payingDeposit ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" /> Processing Deposit...
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="w-4 h-4" /> Pay ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Deposit
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {!profileRegionalCompliance.valid && profileRegionalCompliance.violations.length > 0 && (
+                  <div className="p-4 sm:p-5 bg-red-50/95 dark:bg-red-950/30 border border-red-300 dark:border-red-800/70 rounded-2xl">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2.5 bg-red-600 text-white rounded-xl shrink-0">
+                          <ShieldAlert className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
+                            Regional ₦{MAX_REGION_FEE_DIFFERENCE_NGN.toLocaleString()} Delivery Fee Cap Violation
+                          </h4>
+                          <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+                            Your fee of ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()} exceeds the lowest peer fee on {profileRegionalCompliance.violations[0].campus} (₦{profileRegionalCompliance.violations[0].lowestPeerFee.toLocaleString()}) by over ₦{MAX_REGION_FEE_DIFFERENCE_NGN.toLocaleString()}. Lower your base rate to at most ₦{profileRegionalCompliance.violations[0].maxAllowedFee.toLocaleString()} to remain bookable in that campus.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("profile");
+                          setIsEditingProfile(true);
+                        }}
+                        className="w-full sm:w-auto min-h-[42px] px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border-none shrink-0 whitespace-nowrap flex items-center justify-center"
+                      >
+                        Adjust Delivery Rate
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {!isLogisticsCompanyProfileComplete(companyProfile) && (
                   <div className="p-4 sm:p-5 bg-amber-50/95 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/70 rounded-2xl">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -3834,7 +4152,7 @@ export default function LogisticsHub({
                             Complete Your Fleet Profile (Shows as Incomplete Profile to Sellers)
                           </h4>
                           <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
-                            Fill in your dispatch phone number, office address, fleet vehicles, covered campuses, base delivery fee, and settlement bank details to appear as Verified and accept delivery gigs.
+                            Fill in your dispatch phone number, office address, fleet vehicles, covered campuses, base delivery fee, settlement bank details, and ₦5,000 security deposit to appear as Verified and accept delivery gigs.
                           </p>
                         </div>
                       </div>
@@ -3906,6 +4224,9 @@ export default function LogisticsHub({
                   handleDeclineJob={handleDeclineJob}
                   loading={loading}
                   formatJobTime={formatJobTime}
+                  depositPaid={isLogisticsDepositPaid(companyProfile)}
+                  payingDeposit={payingDeposit}
+                  onPayDeposit={handlePaySecurityDeposit}
                   onNavigateToProfile={() => {
                     setActiveTab("profile");
                     setIsEditingProfile(true);
@@ -4049,6 +4370,33 @@ export default function LogisticsHub({
                               ? `₦${Number(companyProfile.baseDeliveryPrice).toLocaleString()}`
                               : "Not set — click Edit to enter your delivery fee"}
                           </p>
+                          {Number(companyProfile.baseDeliveryPrice) > 0 && (
+                            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Courier Net Payout (97.5%): ₦{calculateDeliveryCommission(Number(companyProfile.baseDeliveryPrice)).courierNetEarnings.toLocaleString()} (2.5% Shopiversity fee)
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Security Deposit Status (₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()})</span>
+                          {isLogisticsDepositPaid(companyProfile) ? (
+                            <div className="flex items-center gap-1.5 text-xs font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                              <ShieldCheck className="w-4 h-4 shrink-0" />
+                              <span>₦{Number(companyProfile.depositAmount || LOGISTICS_REQUIRED_DEPOSIT_NGN).toLocaleString()} Verified &amp; Active</span>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                              <span className="text-xs font-bold text-rose-600 dark:text-rose-400">Deposit Required</span>
+                              <button
+                                type="button"
+                                disabled={payingDeposit}
+                                onClick={handlePaySecurityDeposit}
+                                className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-black uppercase tracking-wider cursor-pointer border-none disabled:opacity-60"
+                              >
+                                {payingDeposit ? "Processing..." : `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()}`}
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         <div className="space-y-1">
@@ -4167,7 +4515,7 @@ export default function LogisticsHub({
                           />
                         </div>
 
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           <label className="text-xs font-bold text-slate-700 dark:text-zinc-300">Base Delivery Fee (₦) *</label>
                           <input
                             type="number"
@@ -4178,6 +4526,33 @@ export default function LogisticsHub({
                             onChange={(e) => setEditBaseDeliveryPrice(e.target.value)}
                             className="w-full h-11 px-3.5 bg-slate-50 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700 rounded-xl text-xs outline-none focus:border-orange-500"
                           />
+                          {Number(editBaseDeliveryPrice) > 0 && (
+                            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Net Payout per trip (97.5%): ₦{calculateDeliveryCommission(Number(editBaseDeliveryPrice)).courierNetEarnings.toLocaleString()} (2.5% = ₦{calculateDeliveryCommission(Number(editBaseDeliveryPrice)).deliveryCommissionAmount.toLocaleString()} Shopiversity fee)
+                            </p>
+                          )}
+                          {editIsActive && regionalFeeCompliance.benchmarks.some((b) => b.peerCount > 0) && (
+                            <div className={cn(
+                              "p-2.5 rounded-xl border text-[11px] space-y-1 mt-1",
+                              regionalFeeCompliance.valid
+                                ? "bg-slate-50 dark:bg-zinc-800/60 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
+                                : "bg-red-50 dark:bg-red-950/30 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold"
+                            )}>
+                              <p className="font-bold uppercase tracking-wider text-[10px]">
+                                Regional Pricing Cap (Max +₦{MAX_REGION_FEE_DIFFERENCE_NGN.toLocaleString()} above lowest peer rate)
+                              </p>
+                              {regionalFeeCompliance.benchmarks
+                                .filter((b) => b.peerCount > 0)
+                                .slice(0, 3)
+                                .map((bench) => (
+                                  <p key={bench.campus}>
+                                    {bench.campus}: Lowest peer ₦{bench.lowestPeerFee?.toLocaleString()} → Max allowed{" "}
+                                    <strong>₦{bench.maxAllowedFee?.toLocaleString()}</strong>
+                                    {bench.exceedsLimit ? " (EXCEEDED)" : ""}
+                                  </p>
+                                ))}
+                            </div>
+                          )}
                         </div>
 
                         <div className="space-y-1 md:col-span-2 p-3.5 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/60 dark:border-orange-900/40 text-xs">
@@ -4353,7 +4728,7 @@ export default function LogisticsHub({
                         </button>
                         <button
                           type="submit"
-                          disabled={savingProfile}
+                          disabled={savingProfile || (editIsActive && !regionalFeeCompliance.valid)}
                           className="w-full sm:w-auto px-6 h-11 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-orange-500/15 disabled:opacity-50 border-none"
                         >
                           {savingProfile ? (

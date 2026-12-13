@@ -1,5 +1,5 @@
 import React from "react";
-import { CartItem, OneDollarListing, Product, UserProfile } from "../types";
+import { CartItem, OneDollarListing, Order, Product, UserProfile } from "../types";
 import { 
   ArrowLeft, 
   ShoppingBag, 
@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { auth, db } from "../firebase";
-import { collection, addDoc, doc, updateDoc, getDoc, query, where, getDocs, setDoc } from "firebase/firestore";
+import { collection, addDoc, doc, updateDoc, getDoc, query, where, getDocs, setDoc, onSnapshot, limit } from "firebase/firestore";
 import {
   cn,
   generateSixDigitPin,
@@ -51,6 +51,11 @@ import {
   resolveAvailableStockForCartItem,
 } from "../lib/cartStock";
 import { trackUserInteraction } from "../utils/interactionTracker";
+import {
+  calculatePaystackFee,
+  calculateDeliveryCommission,
+  resolveOrderPayableBreakdown
+} from "../../shared/pricingFees";
 
 interface CartPageProps {
   cart: CartItem[];
@@ -180,7 +185,51 @@ export default function CartPage({
   }, [hasService, hasOneDollarItems, selectedItems, paymentMethod]);
 
   const subtotal = selectedItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
-  const total = subtotal;
+  const isDeferredOnlineDelivery =
+    !hasOneDollarItems && !hasEvent && deliveryType === "delivery" && paymentMethod === "online";
+  const isImmediatePaystack =
+    hasOneDollarItems || (paymentMethod === "online" && !isDeferredOnlineDelivery);
+  const paystackFeeEstimate = isImmediatePaystack && subtotal > 0 ? calculatePaystackFee(subtotal) : 0;
+  const total = subtotal + paystackFeeEstimate;
+
+  // Live listener for buyer's pending online orders awaiting delivery selection or ready for combined cart Paystack checkout
+  const [pendingOnlineOrders, setPendingOnlineOrders] = React.useState<Order[]>([]);
+  const [payingOrderId, setPayingOrderId] = React.useState<string | null>(null);
+  const [orderPaymentNotice, setOrderPaymentNotice] = React.useState<string | null>(null);
+  const [placedDeferredSuccess, setPlacedDeferredSuccess] = React.useState(false);
+
+  React.useEffect(() => {
+    const uid = currentUser?.uid || auth.currentUser?.uid;
+    if (!uid) {
+      setPendingOnlineOrders([]);
+      return;
+    }
+    const q = query(
+      collection(db, "orders"),
+      where("buyerId", "==", uid),
+      where("paymentStatus", "==", "pending"),
+      limit(25)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ ...d.data(), id: d.id } as Order))
+          .filter(
+            (o) =>
+              o.paymentMethod === "online" &&
+              o.status !== "cancelled" &&
+              !o.isOneDollar
+          )
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setPendingOnlineOrders(list);
+      },
+      (err) => {
+        console.warn("Pending online orders subscription skipped:", err);
+      }
+    );
+    return () => unsub();
+  }, [currentUser?.uid]);
 
   const config = {
     reference: (new Date()).getTime().toString(),
@@ -193,6 +242,123 @@ export default function CartPage({
   };
 
   const initializePayment = usePaystackPayment(config);
+  const initializePendingOrderPayment = usePaystackPayment({
+    reference: `PENDING_${Date.now()}`,
+    email: currentUser?.email || auth.currentUser?.email || "",
+    amount: 0,
+    publicKey: getSyncPaystackPublicKey(),
+  });
+
+  const handlePayPendingOrderCombined = async (order: Order) => {
+    setCheckoutError(null);
+    setOrderPaymentNotice(null);
+    const breakdown = resolveOrderPayableBreakdown(order, true);
+    if (breakdown.totalPayable <= 0) {
+      setCheckoutError("Invalid order amount for Paystack payment.");
+      return;
+    }
+    const activeKey = await getPaystackPublicKey();
+    if (!activeKey) {
+      setCheckoutError(
+        "Paystack Public Key is not configured. Please add VITE_PAYSTACK_PUBLIC_KEY in environment settings."
+      );
+      return;
+    }
+
+    setPayingOrderId(order.id);
+    const ref = `CART_ORD_${order.id}_${Date.now()}`;
+    initializePendingOrderPayment({
+      publicKey: activeKey,
+      amount: Math.round(breakdown.totalPayable * 100),
+      email: currentUser?.email || auth.currentUser?.email || order.buyerEmail || "buyer@shopiversity.edu",
+      reference: ref,
+      metadata: {
+        orderId: order.id,
+        productId: order.productId,
+        buyerId: auth.currentUser?.uid || currentUser?.uid,
+        sellerId: order.sellerId,
+        deliveryFee: breakdown.deliveryFee,
+        paystackFee: breakdown.paystackFee,
+      },
+      onSuccess: async (response: any) => {
+        try {
+          const verifyRes = await fetch(`/api/paystack/verify/${response.reference}`);
+          const verifyData = await verifyRes.json();
+          if (!verifyData.success && verifyData.status !== "success") {
+            if (!verifyData.error || !verifyData.error.includes("secret key not configured")) {
+              throw new Error(verifyData.message || verifyData.error || "Payment verification failed on Paystack");
+            }
+          }
+
+          const nowIso = new Date().toISOString();
+          const { deliveryCommissionRate, deliveryCommissionAmount, courierNetEarnings } =
+            calculateDeliveryCommission(breakdown.deliveryFee);
+
+          const nextStatus =
+            order.deliveryType === "pickup"
+              ? (order.status === "accepted" ? "accepted" : "Pending Seller Acceptance")
+              : order.logisticsOfferStatus === "accepted"
+                ? "logistics_booked"
+                : order.logisticsId || order.logisticsName
+                  ? "logistics_pending"
+                  : "accepted";
+
+          await updateDoc(doc(db, "orders", order.id), {
+            paymentStatus: "paid",
+            paymentReference: response.reference,
+            awaitingLogisticsBeforePayment: false,
+            itemSubtotal: breakdown.itemSubtotal,
+            deliveryFee: breakdown.deliveryFee,
+            deliveryPrice: breakdown.deliveryFee,
+            paystackFee: breakdown.paystackFee,
+            totalPrice: breakdown.totalPayable,
+            deliveryCommissionRate,
+            deliveryCommissionAmount,
+            courierNetEarnings,
+            escrowStatus: "held",
+            payoutStatus: "escrow",
+            status: nextStatus,
+            paymentVerifiedAt: nowIso,
+            updatedAt: nowIso,
+            paymentReceipt: {
+              ...(order.paymentReceipt || {}),
+              receiptNumber: order.paymentReceipt?.receiptNumber || `PSK-${Date.now().toString().slice(-6)}`,
+              orderId: order.id,
+              transactionId: response.reference,
+              paymentReference: response.reference,
+              paymentMethod: "online",
+              provider: "paystack",
+              amountPaid: breakdown.totalPayable,
+              currency: "NGN",
+              platformFee: breakdown.paystackFee,
+              buyerName: order.buyerName || currentUser?.displayName || "Buyer",
+              productName: order.productName,
+              quantity: order.quantity || 1,
+              deliveryType: order.deliveryType || "delivery",
+              logisticsPartner: order.logisticsName,
+              verificationTimestamp: nowIso,
+              escrowStatus: "held",
+              status: "verified",
+              verifiedStatus: "secured",
+            },
+          });
+
+          void syncUnpaidOrdersForReminders([{ ...order, paymentStatus: "paid", status: nextStatus }]);
+          setOrderPaymentNotice(
+            `Combined payment of ₦${breakdown.totalPayable.toLocaleString()} (Items + ₦${breakdown.deliveryFee.toLocaleString()} delivery + ₦${breakdown.paystackFee.toLocaleString()} Paystack fee) confirmed and held in Escrow!`
+          );
+        } catch (err: any) {
+          console.error("Pending order combined payment verification error:", err);
+          setCheckoutError(err?.message || "Failed to confirm payment for this order.");
+        } finally {
+          setPayingOrderId(null);
+        }
+      },
+      onClose: () => {
+        setPayingOrderId(null);
+      },
+    });
+  };
 
   const createOrders = async (
     isPaid: boolean,
@@ -209,6 +375,7 @@ export default function CartPage({
       skipSuccessScreen?: boolean;
       forceEscrowSelected?: boolean;
       paymentProvider?: "paystack";
+      awaitingLogisticsBeforePayment?: boolean;
     }
   ): Promise<Array<{ orderId: string; uniqueOrderId: string; totalPrice: number; sellerId: string; productName: string; commissionRate: number }>> => {
     if (selectedItems.length === 0 || isCreating.current) return [];
@@ -255,6 +422,13 @@ export default function CartPage({
           ? Math.round(itemTotal * commissionRate)
           : itemTotal * commissionRate;
         const itemSellerEarnings = itemTotal - itemPlatformCommission;
+        const isItemDeferredOnline =
+          Boolean(options?.awaitingLogisticsBeforePayment) &&
+          !isOneDollarItem &&
+          !item.ticketTierId &&
+          deliveryType === "delivery";
+        const itemPaystackFee = isPaid ? calculatePaystackFee(itemTotal) : 0;
+        const itemTotalPayable = itemTotal + itemPaystackFee;
 
         // Fetch seller profile details
         let dbSellerName = "Merchant";
@@ -324,14 +498,19 @@ export default function CartPage({
           productImageUrl: item.imageUrl || "",
           quantity: item.quantity,
           itemSubtotal: itemTotal,
-          totalPrice: itemTotal,
+          paystackFee: itemPaystackFee,
+          totalPrice: itemTotalPayable,
           deliveryFee: 0,
           deliveryPrice: 0,
+          deliveryCommissionRate: 0.025,
+          deliveryCommissionAmount: 0,
+          courierNetEarnings: 0,
           logisticsOfferStatus: "not_booked",
+          awaitingLogisticsBeforePayment: isItemDeferredOnline,
           commissionAmount: itemPlatformCommission,
           sellerEarnings: itemSellerEarnings,
           deliveryType,
-          paymentMethod: item.ticketTierId ? "online" : paymentMethod,
+          paymentMethod: item.ticketTierId || isOneDollarItem ? "online" : paymentMethod,
           paymentStatus: isPaid ? "paid" : "pending",
           ...(paymentReference ? { paymentReference } : {}),
           status:
@@ -470,9 +649,9 @@ export default function CartPage({
           }
         }
 
-        // 3. Automated registered logistics integration if configured (NEVER for One Dollar items!)
+        // 3. Automated registered logistics integration if configured (skip for One Dollar AND deferred-payment online delivery orders so seller chooses courier first)
         let bookedLogisticsPartner: { id?: string; name?: string; email?: string; deliveryPrice?: number } | null = null;
-        if (!isOneDollarItem && prodData) {
+        if (!isOneDollarItem && !isItemDeferredOnline && deliveryType === "delivery" && prodData) {
           if (prodData.logisticsType === "registered" && prodData.logisticsCompanyId) {
             try {
               let resolvedDeliveryPrice = Number(prodData.deliveryPrice) > 0 ? Number(prodData.deliveryPrice) : 0;
@@ -817,7 +996,22 @@ export default function CartPage({
       return;
     }
 
-    // One Dollar checkout: strictly Paystack only
+    // Deferred online payment for regular marketplace delivery orders: seller must select delivery courier first so buyer pays combined total once
+    if (isDeferredOnlineDelivery) {
+      try {
+        setPlacedDeferredSuccess(true);
+        await createOrders(false, undefined, undefined, {
+          awaitingLogisticsBeforePayment: true,
+        });
+      } catch (error: any) {
+        setPlacedDeferredSuccess(false);
+        console.error("Deferred online order creation failed", error);
+        setCheckoutError(error?.message || "Failed to place order. Please try again.");
+      }
+      return;
+    }
+
+    // Immediate Paystack payment (One Dollar, Pickup orders, Event tickets, Services with online pay)
     if (hasOneDollarItems || paymentMethod === "online") {
       setLoading(true);
       const activeKey = await getPaystackPublicKey();
@@ -834,6 +1028,7 @@ export default function CartPage({
 
     // Pay on Delivery / Physical Pay for regular marketplace items
     try {
+      setPlacedDeferredSuccess(false);
       await createOrders(false);
     } catch (error: any) {
       console.error("POD Order creation failed", error);
@@ -854,16 +1049,19 @@ export default function CartPage({
         </motion.div>
         
         <h2 className="text-3xl sm:text-4xl font-black italic tracking-tighter text-slate-900 dark:text-white leading-tight mb-4">
-          Order Successfully Placed!
+          {placedDeferredSuccess ? "Order Placed — Awaiting Delivery Fee!" : "Order Successfully Placed!"}
         </h2>
         <p className="text-slate-600 dark:text-slate-400 font-medium text-sm sm:text-base mb-10 max-w-md mx-auto leading-relaxed">
-          Your order has been transmitted directly to the merchant. You can monitor seller acceptance, logistics booking, and delivery status live on your tracking dashboard.
+          {placedDeferredSuccess
+            ? "Your order has been sent to the seller. Once the seller accepts and selects a delivery partner, the delivery fee and Paystack fee will be added here in your Cart & Order Tracking so you can pay the combined total at once."
+            : "Your order has been transmitted directly to the merchant. You can monitor seller acceptance, logistics booking, and delivery status live on your tracking dashboard."}
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
           <button
             onClick={() => {
               setSuccess(false);
+              setPlacedDeferredSuccess(false);
               onClear();
               setActiveTab("orders");
             }}
@@ -876,6 +1074,7 @@ export default function CartPage({
           <button
             onClick={() => {
               setSuccess(false);
+              setPlacedDeferredSuccess(false);
               onClear();
               setActiveTab("market");
             }}
@@ -889,32 +1088,135 @@ export default function CartPage({
     );
   }
 
+  const renderPendingOnlineOrdersSection = () => {
+    if (pendingOnlineOrders.length === 0) return null;
+    return (
+      <div className="bg-white dark:bg-zinc-950 rounded-3xl border border-orange-200 dark:border-orange-900/40 p-5 sm:p-6 space-y-4 shadow-sm text-left">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800 pb-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <CreditCard className="w-5 h-5 text-[#ff6b00]" />
+              Pending Online Checkout Orders
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Combined Item + Delivery Fee + Paystack Processing Fee checkout once seller assigns a delivery partner.
+            </p>
+          </div>
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00]">
+            {pendingOnlineOrders.length} {pendingOnlineOrders.length === 1 ? "order" : "orders"}
+          </span>
+        </div>
+
+        {orderPaymentNotice && (
+          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-xs font-semibold text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+            <CheckCircle className="w-4 h-4 shrink-0 text-emerald-600" />
+            <span>{orderPaymentNotice}</span>
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {pendingOnlineOrders.map((ord) => {
+            const isPickup = ord.deliveryType === "pickup" || Boolean(ord.ticketTierId);
+            const hasDeliveryChosen =
+              isPickup ||
+              (!ord.awaitingLogisticsBeforePayment &&
+                (Number(ord.deliveryFee || 0) > 0 || Boolean(ord.logisticsId) || Boolean(ord.logisticsName) || ord.status === "awaiting_payment"));
+            const breakdown = resolveOrderPayableBreakdown(ord, true);
+            return (
+              <div
+                key={`pending-online-${ord.id}`}
+                className="p-4 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1.5 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200">
+                      #{(ord.uniqueOrderId || ord.id).slice(-8).toUpperCase()}
+                    </span>
+                    <span className="text-sm font-black text-slate-900 dark:text-white truncate">{ord.productName}</span>
+                    <span className="text-xs font-semibold text-slate-500">x{ord.quantity}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400">
+                    Seller: <strong className="text-slate-800 dark:text-zinc-200">{ord.sellerName || "Merchant"}</strong>
+                    {ord.logisticsName ? ` • Courier: ${ord.logisticsName}` : ""}
+                  </p>
+                  {hasDeliveryChosen ? (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-slate-700 dark:text-zinc-300 pt-0.5">
+                      <span>Items: ₦{breakdown.itemSubtotal.toLocaleString()}</span>
+                      {!isPickup && <span>Delivery: ₦{breakdown.deliveryFee.toLocaleString()}</span>}
+                      <span>Paystack Fee: ₦{breakdown.paystackFee.toLocaleString()}</span>
+                      <span className="font-black text-[#ff6b00]">Total Due: ₦{breakdown.totalPayable.toLocaleString()}</span>
+                    </div>
+                  ) : (
+                    <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      Waiting for seller to accept &amp; choose a delivery courier so the delivery fee is added before Paystack checkout.
+                    </p>
+                  )}
+                </div>
+
+                <div className="shrink-0">
+                  {hasDeliveryChosen ? (
+                    <button
+                      type="button"
+                      onClick={() => handlePayPendingOrderCombined(ord)}
+                      disabled={payingOrderId === ord.id}
+                      className="w-full sm:w-auto px-5 py-3 bg-[#ff6b00] hover:bg-[#e05e00] text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                    >
+                      {payingOrderId === ord.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <CreditCard className="w-4 h-4" />
+                      )}
+                      <span>Pay ₦{breakdown.totalPayable.toLocaleString()} Now</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("orders")}
+                      className="w-full sm:w-auto px-4 py-2.5 bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl font-bold text-xs cursor-pointer"
+                    >
+                      View in Tracking
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   // Empty Cart Full Page State
   if (activeCart.length === 0) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-16 sm:py-24 text-center">
-        <div className="w-24 sm:w-32 h-24 sm:h-32 bg-orange-50 dark:bg-zinc-900 rounded-[2.5rem] flex items-center justify-center mb-6 sm:mb-8 mx-auto border border-orange-100 dark:border-zinc-800">
-          <ShoppingBag className="w-12 sm:w-16 h-12 sm:h-16 text-[#ff6b00]" />
+      <div className="max-w-4xl mx-auto px-4 py-10 sm:py-16 space-y-8 text-center">
+        {renderPendingOnlineOrdersSection()}
+        <div className="py-6">
+          <div className="w-24 sm:w-28 h-24 sm:h-28 bg-orange-50 dark:bg-zinc-900 rounded-[2.5rem] flex items-center justify-center mb-6 mx-auto border border-orange-100 dark:border-zinc-800">
+            <ShoppingBag className="w-12 sm:w-14 h-12 sm:h-14 text-[#ff6b00]" />
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-black italic tracking-tighter text-slate-900 dark:text-white leading-none mb-3">
+            Your Shopping Cart is Empty
+          </h2>
+          <p className="text-slate-500 dark:text-slate-400 mb-8 max-w-sm mx-auto text-xs sm:text-sm font-medium leading-relaxed">
+            Looks like you haven't added any products or campus services to your cart yet. Explore thousands of student deals across your campus.
+          </p>
+          <button 
+            onClick={() => setActiveTab("market")}
+            className="inline-flex items-center gap-2 px-8 sm:px-10 py-4 bg-[#ff6b00] hover:bg-[#e05e00] text-white rounded-2xl font-bold text-xs uppercase tracking-widest transition-all shadow-xl shadow-orange-500/20 active:scale-95 cursor-pointer"
+          >
+            <Store className="w-4 h-4" />
+            Explore Marketplace
+          </button>
         </div>
-        <h2 className="text-2xl sm:text-3xl font-black italic tracking-tighter text-slate-900 dark:text-white leading-none mb-3">
-          Your Shopping Cart is Empty
-        </h2>
-        <p className="text-slate-500 dark:text-slate-400 mb-8 sm:mb-10 max-w-sm mx-auto text-xs sm:text-sm font-medium leading-relaxed">
-          Looks like you haven't added any products or campus services to your cart yet. Explore thousands of student deals across your campus.
-        </p>
-        <button 
-          onClick={() => setActiveTab("market")}
-          className="inline-flex items-center gap-2 px-8 sm:px-10 py-4 bg-[#ff6b00] hover:bg-[#e05e00] text-white rounded-2xl font-bold text-xs uppercase tracking-widest transition-all shadow-xl shadow-orange-500/20 active:scale-95 cursor-pointer"
-        >
-          <Store className="w-4 h-4" />
-          Explore Marketplace
-        </button>
       </div>
     );
   }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 animate-in fade-in duration-300">
+      {renderPendingOnlineOrdersSection()}
       {/* Top Breadcrumb & Actions Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-zinc-800">
         <div className="flex items-center gap-3">
@@ -1410,22 +1712,37 @@ export default function CartPage({
                       Campus Delivery Fee
                     </span>
                     <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/50 px-2 py-0.5 rounded-full">
-                      Billed Upon Acceptance
+                      {isDeferredOnlineDelivery ? "Added Before Payment" : "Billed Upon Acceptance"}
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-normal">
-                    * The final delivery fee is assigned when the seller accepts your order and books an official campus courier.
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-normal">
+                    {isDeferredOnlineDelivery
+                      ? "* Online payment opens after the seller chooses a delivery company so the item total, delivery fee, and Paystack processing fee are paid once."
+                      : "* The final delivery fee is assigned when the seller accepts your order and books an official campus courier."}
                   </p>
+                </div>
+              )}
+
+              {isImmediatePaystack && paystackFeeEstimate > 0 && (
+                <div className="flex justify-between items-center text-slate-600 dark:text-zinc-400 text-xs">
+                  <span>Paystack Processing Fee (Buyer Covered)</span>
+                  <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                    ₦{paystackFeeEstimate.toLocaleString()}
+                  </span>
                 </div>
               )}
 
               <div className="flex justify-between items-baseline pt-3 border-t border-slate-200 dark:border-zinc-800">
                 <div>
                   <span className="text-sm font-black text-slate-900 dark:text-white block">
-                    Total Due Now:
+                    {isDeferredOnlineDelivery ? "Items Subtotal (Pay Later):" : "Total Due Now:"}
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
-                    {hasOneDollarItems || paymentMethod === "online" ? "Paystack Escrow Hold" : "Pay upon receipt"}
+                    {isDeferredOnlineDelivery
+                      ? "Paystack (+ fee) opens once seller assigns courier"
+                      : isImmediatePaystack
+                        ? "Paystack Escrow Hold (Incl. Paystack Fee)"
+                        : "Pay upon receipt"}
                   </span>
                 </div>
                 <span className="text-2xl font-black text-[#ff6b00] tracking-tight tabular-nums">
@@ -1493,9 +1810,11 @@ export default function CartPage({
                 <>
                   <ShieldCheck className="w-4 h-4" />
                   <span>
-                    {hasOneDollarItems || paymentMethod === "online"
-                      ? `Pay ₦${total.toLocaleString()} via Paystack`
-                      : `Place Order (₦${total.toLocaleString()} ${paymentMethod === "physical" ? "Physical Pay" : "POD"})`}
+                    {isDeferredOnlineDelivery
+                      ? "Place Order (Await Delivery Fee Before Payment)"
+                      : isImmediatePaystack
+                        ? `Pay ₦${total.toLocaleString()} via Paystack`
+                        : `Place Order (₦${total.toLocaleString()} ${paymentMethod === "physical" ? "Physical Pay" : "POD"})`}
                   </span>
                 </>
               )}

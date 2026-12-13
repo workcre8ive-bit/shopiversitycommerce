@@ -243,6 +243,11 @@
         "escrowSelected": { "type": "boolean" },
         "deliveryHandledBy": { "type": "string", "enum": ["vendor", "logistics"] },
         "itemSubtotal": { "type": "number" },
+        "paystackFee": { "type": "number" },
+        "deliveryCommissionRate": { "type": "number" },
+        "deliveryCommissionAmount": { "type": "number" },
+        "courierNetEarnings": { "type": "number" },
+        "awaitingLogisticsBeforePayment": { "type": "boolean" },
         "inventoryReleasedAfter24h": { "type": "boolean" },
         "inventoryReleasedAt": { "type": "string", "format": "date-time" },
         "inventoryReleasedQty": { "type": "number" },
@@ -454,7 +459,11 @@
         "vehicleTypes": { "type": "array", "items": { "type": "string" } },
         "baseDeliveryPrice": { "type": "number" },
         "isVerified": { "type": "boolean" },
-        "isActive": { "type": "boolean" }
+        "isActive": { "type": "boolean" },
+        "depositPaid": { "type": "boolean" },
+        "depositAmount": { "type": "number" },
+        "depositReference": { "type": "string" },
+        "depositPaidAt": { "type": "string", "format": "date-time" }
       },
       "required": ["companyName", "phoneNumber"]
     },

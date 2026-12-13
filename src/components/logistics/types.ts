@@ -15,6 +15,10 @@ export interface LogisticsCompany {
   bankName?: string;
   accountNumber?: string;
   accountName?: string;
+  depositPaid?: boolean;
+  depositAmount?: number;
+  depositReference?: string;
+  depositPaidAt?: string;
   isVerified: boolean;
   isActive: boolean;
   createdAt: string;
@@ -42,6 +46,9 @@ export interface DeliveryJob {
   logisticsEmail?: string;
   logisticsPhone?: string;
   deliveryPrice: number;
+  deliveryCommissionRate?: number;
+  deliveryCommissionAmount?: number;
+  courierNetEarnings?: number;
   estimatedDeliveryTimeline?: string;
   deliveryTime?: number;
   deliveryTimeUnit?: "hours" | "days" | "weeks";

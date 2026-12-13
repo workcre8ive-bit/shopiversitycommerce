@@ -30,6 +30,7 @@ import {
 } from "../lib/cartStock";
 import { getUserTagCode } from "../utils/userTags";
 import { trackUserInteraction } from "../utils/interactionTracker";
+import { calculatePaystackFee } from "../../shared/pricingFees";
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -139,15 +140,20 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
   }, [hasOneDollar, hasService, selectedItems, paymentMethod]);
 
   const subtotal = selectedItems.reduce((acc, item) => acc + item.price * item.quantity, 0);
+  const isDeferredOnlineDelivery =
+    !hasOneDollar && !hasEvent && deliveryType === "delivery" && paymentMethod === "online";
+  const isImmediatePaystack =
+    hasOneDollar || (paymentMethod === "online" && !isDeferredOnlineDelivery);
+  const paystackFeeEstimate = isImmediatePaystack && subtotal > 0 ? calculatePaystackFee(subtotal) : 0;
   
   // Delivery fee is not charged at initial checkout because logistics booking is done after seller acceptance
   const deliveryFee = 0;
-  const total = subtotal;
+  const total = subtotal + paystackFeeEstimate;
 
   const config = {
     reference: (new Date()).getTime().toString(),
     email: currentUser?.email || auth.currentUser?.email || "",
-    amount: Math.round(total * 100), // Paystack amount is in kobo for items subtotal
+    amount: Math.round(total * 100), // Paystack amount in kobo including buyer-paid Paystack fee
     publicKey: getSyncPaystackPublicKey(),
     metadata: {
       custom_fields: []
@@ -156,7 +162,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
 
   const initializePayment = usePaystackPayment(config);
 
-  const createOrders = async (isPaid: boolean) => {
+  const createOrders = async (isPaid: boolean, options?: { awaitingLogisticsBeforePayment?: boolean }) => {
     if (selectedItems.length === 0 || isCreating.current) return;
     isCreating.current = true;
     setLoading(true);
@@ -195,8 +201,15 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
         // Delivery fee is 0 at checkout; determined and added when seller accepts and books campus logistics
         const itemDeliveryFee = 0;
 
-        // Seller earnings only come from product price minus commission; delivery fee goes to logistics company
+        // Seller earnings only come from product price minus commission; delivery & Paystack fees are handled separately
         const itemSellerEarnings = itemTotal - (itemTotal * commissionRate);
+        const isItemDeferredOnline =
+          Boolean(options?.awaitingLogisticsBeforePayment) &&
+          !item.isOneDollar &&
+          !item.ticketTierId &&
+          deliveryType === "delivery";
+        const itemPaystackFee = isPaid ? calculatePaystackFee(itemTotal) : 0;
+        const itemTotalPayable = itemTotal + itemPaystackFee;
 
         // Fetch seller profile to get seller profile name and contact
         let dbSellerName = "Merchant";
@@ -266,10 +279,15 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           productImageUrl: item.imageUrl || "",
           quantity: item.quantity,
           itemSubtotal: itemTotal,
-          totalPrice: itemTotal,
+          paystackFee: itemPaystackFee,
+          totalPrice: itemTotalPayable,
           deliveryFee: 0,
           deliveryPrice: 0,
+          deliveryCommissionRate: 0.025,
+          deliveryCommissionAmount: 0,
+          courierNetEarnings: 0,
           logisticsOfferStatus: "not_booked",
+          awaitingLogisticsBeforePayment: isItemDeferredOnline,
           commissionAmount: itemPlatformCommission,
           sellerEarnings: itemSellerEarnings,
           deliveryType,
@@ -376,9 +394,9 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
           handleFirestoreError(error, OperationType.UPDATE, `products/${item.productId}`);
         }
 
-        // If the product uses a registered logistics company, notify that company and create logistics delivery record automatically!
+        // If product uses registered logistics, auto-book only when NOT deferred online payment
         let bookedLogisticsPartner: { id?: string; name?: string; email?: string; deliveryPrice?: number } | null = null;
-        if (!item.isOneDollar && prodData) {
+        if (!item.isOneDollar && !isItemDeferredOnline && deliveryType === "delivery" && prodData) {
           if (prodData.logisticsType === "registered" && prodData.logisticsCompanyId) {
             try {
               let resolvedDeliveryPrice = Number(prodData.deliveryPrice) > 0 ? Number(prodData.deliveryPrice) : 0;
@@ -707,7 +725,17 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
       return;
     }
     
-    if (paymentMethod === "online") {
+    if (isDeferredOnlineDelivery) {
+      try {
+        await createOrders(false, { awaitingLogisticsBeforePayment: true });
+      } catch (error: any) {
+        console.error("Deferred online order creation failed", error);
+        setCheckoutError(error?.message || "Failed to place order. Please try again.");
+      }
+      return;
+    }
+
+    if (hasOneDollar || paymentMethod === "online") {
       setLoading(true);
       const activeKey = await getPaystackPublicKey();
       if (!activeKey) {
@@ -1122,21 +1150,35 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                   <div className="flex justify-between items-center text-sm">
                     <div>
                       <span className="text-slate-700 dark:text-zinc-200 font-bold block">Campus Delivery Fee</span>
-                      <span className="text-[10px] text-purple-600 dark:text-purple-400 font-medium">Billed upon seller logistics booking</span>
+                      <span className="text-[10px] text-purple-600 dark:text-purple-400 font-medium">
+                        {isDeferredOnlineDelivery ? "Payment unlocks after seller assigns courier" : "Billed upon seller logistics booking"}
+                      </span>
                     </div>
                     <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-100/70 dark:bg-amber-950/40 px-2 py-0.5 rounded-full">
                       Pending Assignment
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
-                    * The exact delivery fee is determined when the seller accepts your order and books an official campus courier.
+                    {isDeferredOnlineDelivery
+                      ? "* Online Paystack payment unlocks once seller picks a delivery company so the item total, delivery fee, and Paystack fee are paid once."
+                      : "* The exact delivery fee is determined when the seller accepts your order and books an official campus courier."}
                   </p>
+                </div>
+              )}
+              {isImmediatePaystack && paystackFeeEstimate > 0 && (
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-slate-500 dark:text-zinc-400">Paystack Processing Fee:</span>
+                  <span className="font-bold text-slate-900 dark:text-white">₦{paystackFeeEstimate.toLocaleString()}</span>
                 </div>
               )}
               <div className="flex justify-between items-center pt-3 border-t border-slate-200 dark:border-zinc-800">
                 <div>
-                  <span className="text-slate-900 dark:text-white font-bold block">Checkout Total:</span>
-                  <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">Items Subtotal</span>
+                  <span className="text-slate-900 dark:text-white font-bold block">
+                    {isDeferredOnlineDelivery ? "Items Subtotal (Pay Later):" : "Checkout Total:"}
+                  </span>
+                  <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium">
+                    {isDeferredOnlineDelivery ? "Awaits delivery fee + Paystack fee" : "Items Subtotal + Fees"}
+                  </span>
                 </div>
                 <span className="text-2xl font-black text-purple-600 dark:text-purple-400 tracking-tight">₦{total.toLocaleString()}</span>
               </div>
@@ -1167,7 +1209,11 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                 </>
               ) : (
                 <>
-                  Finalize Checkout
+                  {isDeferredOnlineDelivery
+                    ? "Place Order (Await Delivery Fee)"
+                    : isImmediatePaystack
+                      ? `Pay ₦${total.toLocaleString()} via Paystack`
+                      : "Finalize Checkout"}
                 </>
               )}
             </button>

@@ -304,6 +304,11 @@ export interface Order {
   revisionCount?: number;
   deliveryFee?: number;
   deliveryPrice?: number;
+  paystackFee?: number;
+  deliveryCommissionRate?: number;
+  deliveryCommissionAmount?: number;
+  courierNetEarnings?: number;
+  awaitingLogisticsBeforePayment?: boolean;
   logisticsId?: string;
   logisticsName?: string;
   logisticsEmail?: string;
@@ -503,6 +508,10 @@ export interface LogisticsCompany {
     accountName: string;
   };
   availableBalance?: number;
+  depositPaid?: boolean;
+  depositAmount?: number;
+  depositReference?: string;
+  depositPaidAt?: string;
   isVerified: boolean;
   isActive: boolean;
   createdAt: string;
@@ -530,6 +539,9 @@ export interface DeliveryJob {
   logisticsEmail?: string;
   logisticsPhone?: string;
   deliveryPrice: number;
+  deliveryCommissionRate?: number;
+  deliveryCommissionAmount?: number;
+  courierNetEarnings?: number;
   estimatedDeliveryTimeline?: string;
   payoutStatus?: "pending" | "released" | "paid";
   deliveryOtp?: string;

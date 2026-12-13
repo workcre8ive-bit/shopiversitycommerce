@@ -20,6 +20,7 @@ import { cn, sanitizeContactPhone, formatSellerDeliverySchedule } from "../../li
 import { formatEntityTag } from "../../utils/userTags";
 import type { DeliveryJob, LogisticsCompany } from "./types";
 import { isLogisticsCompanyProfileComplete, getLogisticsCompanyProfileChecklist } from "../../utils/logisticsDeduplication";
+import { calculateDeliveryCommission, LOGISTICS_REQUIRED_DEPOSIT_NGN } from "../../../shared/pricingFees";
 
 interface AvailableJobsViewProps {
   companyProfile: LogisticsCompany;
@@ -41,6 +42,9 @@ interface AvailableJobsViewProps {
   handleDeclineJob: (jobId: string) => Promise<void>;
   loading: boolean;
   formatJobTime: (timestamp?: string) => string;
+  depositPaid?: boolean;
+  payingDeposit?: boolean;
+  onPayDeposit?: () => void;
   onNavigateToProfile?: () => void;
 }
 
@@ -64,10 +68,14 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
   handleDeclineJob,
   loading,
   formatJobTime,
+  depositPaid = false,
+  payingDeposit = false,
+  onPayDeposit,
   onNavigateToProfile,
 }) => {
   const [courierPhoneInput, setCourierPhoneInput] = React.useState(companyProfile.phoneNumber || "");
   const isProfileComplete = isLogisticsCompanyProfileComplete(companyProfile);
+  const canAcceptDispatch = isProfileComplete && depositPaid;
   const profileChecklist = getLogisticsCompanyProfileChecklist(companyProfile);
   const missingItems = profileChecklist.filter(item => !item.complete);
   return (
@@ -361,9 +369,12 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block uppercase tracking-wider">Fare</span>
+                      <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 block uppercase tracking-wider">Net Fare (97.5%)</span>
                       <span className="font-black text-orange-600 dark:text-orange-400 text-lg tabular-nums">
-                        ₦{job.deliveryPrice.toLocaleString()}
+                        ₦{(job.courierNetEarnings ?? calculateDeliveryCommission(job.deliveryPrice).courierNetEarnings).toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-slate-600 dark:text-zinc-400 block tabular-nums">
+                        Gross ₦{job.deliveryPrice.toLocaleString()} • -2.5% fee
                       </span>
                     </div>
                   </div>
@@ -473,7 +484,13 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                     <div className="flex flex-col sm:flex-row gap-2">
                       <button
                         type="button"
+                        disabled={!depositPaid && payingDeposit}
                         onClick={() => {
+                          if (!depositPaid) {
+                            if (onPayDeposit) onPayDeposit();
+                            else if (onNavigateToProfile) onNavigateToProfile();
+                            return;
+                          }
                           if (!isProfileComplete) {
                             if (onNavigateToProfile) onNavigateToProfile();
                             return;
@@ -483,11 +500,17 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                         }}
                         className={cn(
                           "w-full sm:flex-1 min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none",
-                          isProfileComplete ? "bg-emerald-600 hover:bg-emerald-700" : "bg-amber-600 hover:bg-amber-700"
+                          canAcceptDispatch ? "bg-emerald-600 hover:bg-emerald-700" : !depositPaid ? "bg-rose-600 hover:bg-rose-700" : "bg-amber-600 hover:bg-amber-700"
                         )}
                       >
-                        {isProfileComplete ? <Check className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
-                        <span>{isProfileComplete ? "Accept Offer" : "Complete Profile to Accept"}</span>
+                        {canAcceptDispatch ? <Check className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
+                        <span>
+                          {canAcceptDispatch
+                            ? "Accept Offer"
+                            : !depositPaid
+                            ? `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Deposit to Accept`
+                            : "Complete Profile to Accept"}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -502,7 +525,13 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                   ) : (
                     <button
                       type="button"
+                      disabled={!depositPaid && payingDeposit}
                       onClick={() => {
+                        if (!depositPaid) {
+                          if (onPayDeposit) onPayDeposit();
+                          else if (onNavigateToProfile) onNavigateToProfile();
+                          return;
+                        }
                         if (!isProfileComplete) {
                           if (onNavigateToProfile) onNavigateToProfile();
                           return;
@@ -512,13 +541,21 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       }}
                       className={cn(
                         "w-full min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none",
-                        isProfileComplete 
-                          ? "bg-slate-900 dark:bg-zinc-800 hover:bg-orange-600 hover:dark:bg-orange-600" 
+                        canAcceptDispatch
+                          ? "bg-slate-900 dark:bg-zinc-800 hover:bg-orange-600 hover:dark:bg-orange-600"
+                          : !depositPaid
+                          ? "bg-rose-600 hover:bg-rose-700"
                           : "bg-amber-600 hover:bg-amber-700"
                       )}
                     >
-                      {isProfileComplete ? <Truck className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
-                      <span>{isProfileComplete ? "Accept Delivery Contract" : "Complete Profile to Accept Delivery"}</span>
+                      {canAcceptDispatch ? <Truck className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
+                      <span>
+                        {canAcceptDispatch
+                          ? "Accept Delivery Contract"
+                          : !depositPaid
+                          ? `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Deposit to Accept`
+                          : "Complete Profile to Accept Delivery"}
+                      </span>
                     </button>
                   )}
                 </div>
