@@ -1526,6 +1526,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       {/* TAB: AI INTELLIGENCE */}
       {activeTab === "ai-assistant" && (
         <AdminAiAssistantPanel
+          currentUser={currentUser}
           users={users}
           deletedArchives={deletedArchives}
           orders={orders}

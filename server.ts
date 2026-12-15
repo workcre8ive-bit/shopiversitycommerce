@@ -11541,6 +11541,82 @@ ${boundedCandidatesJson}`,
     }
   });
 
+  app.post("/api/admin/ai-chat-title", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { prompts } = req.body || {};
+    const promptList: string[] = Array.isArray(prompts)
+      ? prompts.map((p: any) => String(p || "").trim()).filter(Boolean).slice(0, 12)
+      : [];
+
+    if (promptList.length === 0) {
+      return res.status(200).json({
+        success: true,
+        title: `Intelligence Session (${new Date().toLocaleDateString()})`,
+      });
+    }
+
+    const buildFallbackTitle = () => {
+      const joined = promptList.join(" ").toLowerCase();
+      const topics: string[] = [];
+      if (/\breport/.test(joined)) topics.push("Reported Users");
+      if (/\bverif|unverified/.test(joined)) topics.push("Verification Audit");
+      if (/\bdeliver|logistics|courier|deposit/.test(joined)) topics.push("Logistics & Deposits");
+      if (/\bseller|vendor|sold/.test(joined)) topics.push("Seller Activity");
+      if (/\bbuyer|bought|spent|cart/.test(joined)) topics.push("Buyer Activity");
+      if (/\bsuspend|ban|strike|default|dispute/.test(joined)) topics.push("Moderation & Defaults");
+      if (/\bdeleted|archive/.test(joined)) topics.push("Deleted Archives");
+      if (topics.length > 0) {
+        return topics.slice(0, 3).join(" & ");
+      }
+      const firstClean = promptList[0].replace(/[^\w\s-]/g, "").trim();
+      return firstClean.length > 48 ? `${firstClean.slice(0, 45).trim()}...` : firstClean || "Admin Intelligence Audit";
+    };
+
+    const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
+    if (!geminiApiKey) {
+      return res.status(200).json({ success: true, title: buildFallbackTitle(), provider: "local" });
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-4-hydrogen",
+        store: false,
+        system_instruction:
+          "Generate a concise, descriptive 3-to-7-word title summarizing this batch of admin investigation prompts. Return JSON { \"title\": \"...\" } without quotes or trailing punctuation.",
+        input: `Prompts in this group:\n${promptList.map((p, i) => `${i + 1}. ${p}`).join("\n")}`,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+            },
+            required: ["title"],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(String(interaction.output_text || "{}").trim() || "{}");
+      const cleanTitle = String(parsed.title || "").trim().slice(0, 120);
+      return res.status(200).json({
+        success: true,
+        title: cleanTitle || buildFallbackTitle(),
+        provider: "gemini-4-hydrogen",
+      });
+    } catch {
+      return res.status(200).json({ success: true, title: buildFallbackTitle(), provider: "local" });
+    }
+  });
+
   function isPrivateOrDisallowedIp(ip: string): boolean {
     const clean = ip.replace(/^::ffff:/i, "").trim().toLowerCase();
     if (!net.isIP(clean)) return true;

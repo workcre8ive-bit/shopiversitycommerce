@@ -394,6 +394,25 @@ service cloud.firestore {
     // Rules
     // ===============================================================
 
+    function isValidChatDocId(docId) {
+      return docId is string && docId.size() > 0 && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAdminAiChat(data) {
+      return data.keys().hasAll(['id', 'adminUid', 'title', 'promptCount', 'isGrouped', 'messages', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'adminUid', 'adminEmail', 'title', 'promptCount', 'isGrouped', 'groupedAt', 'messages', 'createdAt', 'updatedAt']) &&
+             isValidChatDocId(data.id) &&
+             data.adminUid is string && data.adminUid.size() > 0 && data.adminUid.size() <= 128 &&
+             (!('adminEmail' in data) || data.adminEmail == null || (data.adminEmail is string && data.adminEmail.size() <= 320)) &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.promptCount is number && data.promptCount >= 0 && data.promptCount <= 10 &&
+             data.isGrouped is bool &&
+             (!('groupedAt' in data) || data.groupedAt == null || isValidDateString(data.groupedAt)) &&
+             data.messages is list && data.messages.size() <= 30 &&
+             isValidDateString(data.createdAt) &&
+             isValidDateString(data.updatedAt);
+    }
+
     match /users/{userId} {
       allow get, list: if true;
       allow create, update: if isAuthenticated();
@@ -698,6 +717,25 @@ service cloud.firestore {
     match /order_audit_trail/{trailId} {
       allow read, list, create: if isAuthenticated();
       allow update, delete: if isAdmin();
+    }
+
+    match /admin_ai_chats/{chatId} {
+      allow get: if isValidChatDocId(chatId) && isAuthenticated() && (isAdminEmail() || resource.data.adminUid == request.auth.uid);
+      allow list: if isAuthenticated() && (isAdminEmail() || resource.data.adminUid == request.auth.uid);
+      allow create: if isValidChatDocId(chatId) &&
+                      isAuthenticated() &&
+                      isAdminEmail() &&
+                      isValidAdminAiChat(request.resource.data) &&
+                      request.resource.data.adminUid == request.auth.uid;
+      allow update: if isValidChatDocId(chatId) &&
+                      isAuthenticated() &&
+                      (isAdminEmail() || resource.data.adminUid == request.auth.uid) &&
+                      isValidAdminAiChat(request.resource.data) &&
+                      request.resource.data.adminUid == resource.data.adminUid &&
+                      request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isValidChatDocId(chatId) &&
+                      isAuthenticated() &&
+                      (isAdminEmail() || resource.data.adminUid == request.auth.uid);
     }
 
     match /test/{testId} {

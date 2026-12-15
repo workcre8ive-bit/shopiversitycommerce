@@ -610,6 +610,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderId", "logisticsId", "defaultType", "status", "createdAt"]
+    },
+    "AdminAiChat": {
+      "title": "AdminAiChat",
+      "description": "Persisted admin AI intelligence conversation session and 10-prompt titled group chats",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 320 },
+        "title": { "type": "string", "maxLength": 200 },
+        "promptCount": { "type": "number" },
+        "isGrouped": { "type": "boolean" },
+        "groupedAt": { "type": "string", "format": "date-time" },
+        "messages": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adminUid", "title", "promptCount", "isGrouped", "messages", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -696,6 +717,10 @@
     "/logistics_defaults/{defaultId}": {
       "schema": "LogisticsDefault",
       "description": "Logistics default deductions, forfeitures, restitution appeals, and seller refunds"
+    },
+    "/admin_ai_chats/{chatId}": {
+      "schema": "AdminAiChat",
+      "description": "Saved admin AI intelligence conversations and 10-prompt grouped chats"
     }
   }
 }
