@@ -29,7 +29,13 @@ import {
   MessageCircle,
   Copy,
   Navigation,
-  RefreshCw
+  RefreshCw,
+  Package,
+  CheckCircle2,
+  Heart,
+  Eye,
+  ShoppingBag,
+  Wrench
 } from "lucide-react";
 import {
   collection,
@@ -60,11 +66,18 @@ import {
   isUserAccountProfileVerified
 } from "../utils/vendorVerification";
 import { isLogisticsCompanyProfileComplete } from "../utils/logisticsDeduplication";
+import { cascadeDeleteUserAccount } from "../utils/accountCleanup";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { getLogisticsDepositBalance, isLogisticsDepositPaid } from "../../shared/pricingFees";
 import {
+  AdminAiProductRecord,
   DirectAdminTarget,
   DossierFocusArea,
-  DossierSectionId
+  DossierSectionId,
+  PlatformHealthSummary,
+  TommzyActionRecord,
+  TommzyConversationTurn,
+  WebsiteHealthIssue
 } from "../../shared/adminIntelligenceFilter";
 import { cn } from "../lib/utils";
 
@@ -104,6 +117,9 @@ interface ChatTurn {
   isVoiceNote?: boolean;
   matchedUsers?: MatchedAiUser[];
   totalMatchCount?: number;
+  matchedProducts?: AdminAiProductRecord[];
+  websiteIssues?: WebsiteHealthIssue[];
+  executedActions?: TommzyActionRecord[];
   directTargets?: DirectAdminTarget[];
   followUpSuggestions?: string[];
   error?: boolean;
@@ -128,6 +144,7 @@ interface TommzyStatusSnapshot {
   primaryWhatsAppNumberDisplay: string;
   authorizedWhatsAppNumbers: string[];
   syncedUsersCount: number;
+  syncedProductsCount?: number;
   snapshotUpdatedAt: string | null;
   metaCloudConfigured: boolean;
   twilioConfigured: boolean;
@@ -170,6 +187,9 @@ interface AdminAiAssistantPanelProps {
   logisticsCompanies?: LogisticsCompany[];
   logisticsDefaults?: LogisticsDefaultRecord[];
   moderationLogs?: any[];
+  payouts?: any[];
+  supportTickets?: any[];
+  inboxMessages?: any[];
   onInspectUserById: (
     uid: string,
     options?: {
@@ -183,17 +203,17 @@ interface AdminAiAssistantPanelProps {
 }
 
 const SUGGESTED_PROMPTS = [
-  "Show users with no verification across buyers, sellers, and delivery",
-  "Find all users that are reported and list their reasons",
-  "Show buyers who put items on their wishlist",
-  "Show delivery companies missing verification or ₦5,000 deposit"
+  "What is our best product right now and is there any problem on the website?",
+  "Show reported or unverified sellers and check open disputes",
+  "Send a reminder email to users who haven't completed their profile",
+  "Delete a user account"
 ];
 
 function createWelcomeTurn(): ChatTurn {
   return {
     id: "welcome",
     role: "assistant",
-    text: "Hi, I'm Tommzy — your Shopiversity Intelligence assistant. Ask me by typing, tapping the voice note mic, calling Tommzy live, or messaging from your WhatsApp (08147204142). I will show the matching user(s) and give direct jump buttons straight to what you asked about. Every chat saves automatically and groups into a titled archive every 10 prompts.",
+    text: "Hey! I'm Tommzy — your executive partner across the Shopiversity Admin portal and WhatsApp (08147204142). Ask me multiple things at once, check your best-performing products, spot problems on the website, send automated emails, or manage accounts by chat, voice note, or live call.",
     followUpSuggestions: SUGGESTED_PROMPTS
   };
 }
@@ -207,6 +227,10 @@ function derivePreviewTitle(firstPrompt: string): string {
 function buildLocalGroupTitle(prompts: string[]): string {
   const joined = prompts.join(" ").toLowerCase();
   const topics: string[] = [];
+  if (/\bproduct|best|selling|revenue/.test(joined)) topics.push("Product Intelligence");
+  if (/\bwebsite|health|problem|issue|error/.test(joined)) topics.push("Site Diagnostics");
+  if (/\bemail|mail|remind/.test(joined)) topics.push("Email Automation");
+  if (/\bdelete|remove/.test(joined)) topics.push("Account Actions");
   if (/\breport/.test(joined)) topics.push("Reported Users");
   if (/\bverif|unverified/.test(joined)) topics.push("Verification Audit");
   if (/\bdeliver|logistics|courier|deposit/.test(joined)) topics.push("Logistics & Deposits");
@@ -220,7 +244,7 @@ function buildLocalGroupTitle(prompts: string[]): string {
 
 function sanitizeTurnForFirestore(turn: ChatTurn) {
   const sanitizedUsers = Array.isArray(turn.matchedUsers)
-    ? turn.matchedUsers.slice(0, 30).map((mu) => ({
+    ? turn.matchedUsers.slice(0, 24).map((mu) => ({
         uid: String(mu.uid || ""),
         userCode: String(mu.userCode || ""),
         displayName: String(mu.displayName || "Member").slice(0, 140),
@@ -248,6 +272,67 @@ function sanitizeTurnForFirestore(turn: ChatTurn) {
       }))
     : [];
 
+  const sanitizedProducts = Array.isArray(turn.matchedProducts)
+    ? turn.matchedProducts.slice(0, 8).map((p) => ({
+        id: String(p.id || ""),
+        name: String(p.name || "Product").slice(0, 140),
+        category: String(p.category || ""),
+        price: Number(p.price || 0),
+        stock: Number(p.stock || 0),
+        status: String(p.status || "active"),
+        sellerId: String(p.sellerId || ""),
+        sellerName: String(p.sellerName || "").slice(0, 100),
+        sellerCode: String(p.sellerCode || ""),
+        sellerVerified: Boolean(p.sellerVerified),
+        sellerActive: Boolean(p.sellerActive),
+        imageUrl: String(p.imageUrl || "").slice(0, 320),
+        rating: Number(p.rating || 0),
+        reviewCount: Number(p.reviewCount || 0),
+        viewCount: Number(p.viewCount || 0),
+        wishlistCount: Number(p.wishlistCount || 0),
+        cartCount: Number(p.cartCount || 0),
+        orderCount: Number(p.orderCount || 0),
+        unitsSold: Number(p.unitsSold || 0),
+        revenueNgn: Number(p.revenueNgn || 0),
+        issues: Array.isArray(p.issues) ? p.issues.slice(0, 4).map((x) => String(x)) : []
+      }))
+    : [];
+
+  const sanitizedIssues = Array.isArray(turn.websiteIssues)
+    ? turn.websiteIssues.slice(0, 10).map((iss) => ({
+        id: String(iss.id || ""),
+        severity: iss.severity || "info",
+        category: String(iss.category || ""),
+        title: String(iss.title || "").slice(0, 140),
+        detail: String(iss.detail || "").slice(0, 260),
+        target: {
+          type: iss.target?.type || "admin_tab",
+          label: String(iss.target?.label || "").slice(0, 120),
+          adminTab: String(iss.target?.adminTab || ""),
+          userCategoryFilter: String(iss.target?.userCategoryFilter || ""),
+          searchQuery: String(iss.target?.searchQuery || ""),
+          urlPath: String(iss.target?.urlPath || "")
+        }
+      }))
+    : [];
+
+  const sanitizedActions = Array.isArray(turn.executedActions)
+    ? turn.executedActions.slice(0, 6).map((act) => ({
+        actionId: String(act.actionId || ""),
+        type: act.type,
+        status: act.status,
+        title: String(act.title || "").slice(0, 140),
+        detail: String(act.detail || "").slice(0, 300),
+        targetUid: act.targetUid ? String(act.targetUid) : "",
+        targetUserCode: act.targetUserCode ? String(act.targetUserCode) : "",
+        targetName: act.targetName ? String(act.targetName).slice(0, 100) : "",
+        targetEmail: act.targetEmail ? String(act.targetEmail).slice(0, 160) : "",
+        targetRole: act.targetRole ? String(act.targetRole) : "",
+        recipientCount: typeof act.recipientCount === "number" ? act.recipientCount : 0,
+        urlPath: act.urlPath ? String(act.urlPath).slice(0, 220) : ""
+      }))
+    : [];
+
   const sanitizedTargets = Array.isArray(turn.directTargets)
     ? turn.directTargets.slice(0, 6).map((t) => ({
         type: t.type,
@@ -271,6 +356,9 @@ function sanitizeTurnForFirestore(turn: ChatTurn) {
     isVoiceNote: Boolean(turn.isVoiceNote),
     matchedUsers: sanitizedUsers,
     totalMatchCount: typeof turn.totalMatchCount === "number" ? turn.totalMatchCount : sanitizedUsers.length,
+    matchedProducts: sanitizedProducts,
+    websiteIssues: sanitizedIssues,
+    executedActions: sanitizedActions,
     directTargets: sanitizedTargets,
     followUpSuggestions: Array.isArray(turn.followUpSuggestions)
       ? turn.followUpSuggestions.slice(0, 5).map((s) => String(s))
@@ -325,6 +413,9 @@ export default function AdminAiAssistantPanel({
   logisticsCompanies = [],
   logisticsDefaults = [],
   moderationLogs = [],
+  payouts = [],
+  supportTickets = [],
+  inboxMessages = [],
   onInspectUserById,
   onNavigateAdminTarget,
   autoStartCall = false
@@ -352,6 +443,9 @@ export default function AdminAiAssistantPanel({
   const [callSeconds, setCallSeconds] = React.useState(0);
   const [callTranscriptLines, setCallTranscriptLines] = React.useState<Array<{ speaker: "You" | "Tommzy"; text: string }>>([]);
   const [callMatches, setCallMatches] = React.useState<MatchedAiUser[]>([]);
+  const [callProducts, setCallProducts] = React.useState<AdminAiProductRecord[]>([]);
+  const [callIssues, setCallIssues] = React.useState<WebsiteHealthIssue[]>([]);
+  const [callActions, setCallActions] = React.useState<TommzyActionRecord[]>([]);
   const [callDirectTargets, setCallDirectTargets] = React.useState<DirectAdminTarget[]>([]);
   const [callError, setCallError] = React.useState<string | null>(null);
 
@@ -1029,6 +1123,201 @@ export default function AdminAiAssistantPanel({
     moderationLogs
   ]);
 
+  const buildCompactProductContext = React.useCallback((): AdminAiProductRecord[] => {
+    const userById = new Map<string, UserProfile>();
+    users.forEach((u) => {
+      const uid = String(u.uid || u.id || "").trim();
+      if (uid) userById.set(uid, u);
+    });
+
+    const statsMap = new Map<
+      string,
+      { views: number; wishlists: number; carts: number; orders: number; units: number; revenue: number }
+    >();
+    const ensureStat = (pid: string) => {
+      let s = statsMap.get(pid);
+      if (!s) {
+        s = { views: 0, wishlists: 0, carts: 0, orders: 0, units: 0, revenue: 0 };
+        statsMap.set(pid, s);
+      }
+      return s;
+    };
+
+    orders.forEach((o: any) => {
+      const pid = String(o.productId || "").trim();
+      if (!pid) return;
+      const st = String(o.status || "").toLowerCase();
+      if (st === "cancelled" || st === "failed" || st === "refunded") return;
+      const s = ensureStat(pid);
+      s.orders += 1;
+      s.units += Math.max(1, Number(o.quantity || 1));
+      s.revenue += Number(o.totalPrice || o.itemSubtotal || 0);
+    });
+
+    userInteractions.forEach((ix) => {
+      const pid = String(ix.productId || "").trim();
+      if (!pid) return;
+      const s = ensureStat(pid);
+      if (ix.action === "view") s.views += 1;
+      else if (ix.action === "wishlist_add") s.wishlists += 1;
+      else if (ix.action === "cart_add") s.carts += 1;
+    });
+
+    const wishlistFieldCounts = new Map<string, number>();
+    users.forEach((u: any) => {
+      if (Array.isArray(u.wishlistProductIds)) {
+        u.wishlistProductIds.forEach((pid: string) => {
+          if (pid) wishlistFieldCounts.set(pid, (wishlistFieldCounts.get(pid) || 0) + 1);
+        });
+      }
+    });
+
+    return products.slice(0, 260).map((p) => {
+      const s = statsMap.get(p.id) || { views: 0, wishlists: 0, carts: 0, orders: 0, units: 0, revenue: 0 };
+      const seller = p.sellerId ? userById.get(p.sellerId) : undefined;
+      const sellerActive = Boolean(seller && !seller.isDeleted && !seller.isSuspended && seller.banType !== "permanent");
+      const sellerVerified = Boolean(seller?.isVerified);
+      const issues: string[] = [];
+      if (!p.isDeleted && !sellerActive) issues.push("Orphaned seller account");
+      if (!p.isDeleted && sellerActive && !sellerVerified) issues.push("Seller unverified");
+      if (!p.isDeleted && (!p.imageUrl || String(p.imageUrl).trim().length < 5)) issues.push("Missing product image");
+      if (!p.isDeleted && Number(p.stock ?? 1) <= 0) issues.push("Out of stock");
+
+      return {
+        id: p.id,
+        name: String(p.name || "Untitled Product"),
+        category: String(p.category || ""),
+        price: Number(p.price || 0),
+        stock: Number(p.stock ?? 1),
+        status: String(p.status || "active"),
+        isDeleted: Boolean(p.isDeleted),
+        isHibernated: Boolean(p.isHibernated),
+        isDraft: Boolean(p.isDraft || p.status === "draft"),
+        sellerId: String(p.sellerId || ""),
+        sellerName: String(p.sellerName || seller?.displayName || seller?.businessName || "Seller"),
+        sellerEmail: String(seller?.email || ""),
+        sellerCode: seller ? getUserTagCode(seller) : "",
+        sellerVerified,
+        sellerActive,
+        imageUrl: String(p.imageUrl || ""),
+        rating: Number((p as any).rating || (p as any).averageRating || 0),
+        reviewCount: Number((p as any).reviewCount || 0),
+        viewCount: Math.max(Number((p as any).views || 0), s.views),
+        wishlistCount: Math.max(s.wishlists, wishlistFieldCounts.get(p.id) || 0),
+        cartCount: s.carts,
+        orderCount: s.orders,
+        unitsSold: Math.max(Number((p as any).soldCount || 0), s.units),
+        revenueNgn: s.revenue,
+        issues,
+        createdAt: String(p.createdAt || "")
+      };
+    });
+  }, [products, orders, userInteractions, users]);
+
+  const buildPlatformHealthSummary = React.useCallback(
+    (userDataset: any[], productDataset: AdminAiProductRecord[]): PlatformHealthSummary => {
+      const pendingPays = payouts.filter((p: any) => String(p.status || "").toLowerCase() === "pending");
+      const openReports = reports.filter((r: any) => String(r.status || "").toLowerCase() !== "dismissed").length;
+      const openDisputes =
+        disputes.filter((d: any) => !["resolved", "closed", "dismissed"].includes(String(d.status || "").toLowerCase())).length +
+        orders.filter((o: any) => o.disputeStatus && o.disputeStatus !== "none" && o.disputeStatus !== "resolved").length;
+      const pendingComps = logisticsDefaults.filter(
+        (d: any) => d.sellerCompensationStatus === "pending_5_working_days"
+      ).length;
+      const openTickets = supportTickets.filter(
+        (t: any) => !["resolved", "closed"].includes(String(t.status || "").toLowerCase())
+      ).length;
+      const unreadInbox = inboxMessages.filter(
+        (m: any) => String(m.status || "open").toLowerCase() === "open"
+      ).length;
+
+      return {
+        totalUsers: userDataset.length,
+        totalProducts: productDataset.filter((p) => !p.isDeleted).length,
+        totalOrders: orders.length,
+        openReportsCount: openReports,
+        activeDisputesCount: openDisputes,
+        pendingPayoutsCount: pendingPays.length,
+        pendingPayoutsTotalNgn: pendingPays.reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0),
+        unverifiedSellersWithProducts: new Set(
+          productDataset.filter((p) => !p.isDeleted && p.sellerVerified === false).map((p) => p.sellerId)
+        ).size,
+        unverifiedCouriersCount: userDataset.filter(
+          (u) => !u.isDeleted && u.role === "logistics" && !u.isVerified
+        ).length,
+        couriersMissingDepositCount: userDataset.filter(
+          (u) => !u.isDeleted && u.role === "logistics" && !u.deliveryDepositPaid
+        ).length,
+        suspendedOrBannedCouriersCount: userDataset.filter(
+          (u) => !u.isDeleted && u.role === "logistics" && (u.isSuspended || u.isBanned)
+        ).length,
+        pendingSellerCompensationsCount: pendingComps,
+        outOfStockProductsCount: productDataset.filter((p) => !p.isDeleted && Number(p.stock || 0) <= 0).length,
+        missingImageProductsCount: productDataset.filter(
+          (p) => !p.isDeleted && (!p.imageUrl || p.imageUrl.trim().length < 5)
+        ).length,
+        orphanProductsCount: productDataset.filter((p) => !p.isDeleted && !p.sellerActive).length,
+        openSupportTicketsCount: openTickets,
+        unreadInboxCount: unreadInbox,
+        moderationBlocksCount: moderationLogs.length,
+        incompleteProfilesCount: userDataset.filter(
+          (u) => !u.isDeleted && u.role !== "admin" && u.isProfileComplete === false
+        ).length
+      };
+    },
+    [payouts, reports, disputes, orders, logisticsDefaults, supportTickets, inboxMessages, moderationLogs]
+  );
+
+  const executeClientSideActions = React.useCallback(
+    async (actions: TommzyActionRecord[], idToken: string | null): Promise<TommzyActionRecord[]> => {
+      if (!Array.isArray(actions) || actions.length === 0) return [];
+      const updated: TommzyActionRecord[] = [];
+      for (const act of actions) {
+        if (act.type === "delete_account_executed" && act.status === "ready_for_client" && act.targetUid) {
+          try {
+            await cascadeDeleteUserAccount(act.targetUid, undefined, {
+              skipOrderGuards: true,
+              skipAuthDelete: true,
+              skipEmail: false
+            });
+            if (idToken) {
+              await fetch("/api/admin/tommzy-action-ack", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${idToken}`
+                },
+                body: JSON.stringify({
+                  actionId: act.actionId,
+                  status: "completed",
+                  targetUid: act.targetUid,
+                  resultMessage: `${act.targetName || act.targetUid} permanently deleted.`
+                })
+              }).catch(() => {});
+            }
+            updated.push({
+              ...act,
+              status: "completed",
+              title: `Account Deleted: ${act.targetName || act.targetUid} (${act.targetUserCode || ""})`,
+              detail: `${act.targetName || act.targetUid} (${act.targetEmail || act.targetUserCode}) and their marketplace data have been permanently deleted.`
+            });
+          } catch (err: any) {
+            updated.push({
+              ...act,
+              status: "failed",
+              title: `Deletion Failed: ${act.targetName || act.targetUid}`,
+              detail: err?.message || "Could not complete client-side deletion."
+            });
+          }
+        } else {
+          updated.push(act);
+        }
+      }
+      return updated;
+    },
+    []
+  );
+
   // Keep server-side Tommzy snapshot warm so WhatsApp (+234 814 720 4142) & voice calls answer accurately
   React.useEffect(() => {
     if (!adminUid || users.length === 0) return;
@@ -1037,20 +1326,39 @@ export default function AdminAiAssistantPanel({
         const idToken = await auth.currentUser?.getIdToken().catch(() => null);
         if (!idToken) return;
         const dataset = buildCompactUserContext();
+        const prodDataset = buildCompactProductContext();
+        const healthSummary = buildPlatformHealthSummary(dataset, prodDataset);
         await fetch("/api/admin/tommzy-sync", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${idToken}`
           },
-          body: JSON.stringify({ usersContext: dataset })
+          body: JSON.stringify({
+            usersContext: dataset,
+            productsContext: prodDataset,
+            platformHealth: healthSummary
+          })
         });
       } catch {
         // Silent background sync
       }
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [adminUid, users.length, deletedArchives.length, reports.length, orders.length, buildCompactUserContext]);
+  }, [
+    adminUid,
+    users.length,
+    products.length,
+    deletedArchives.length,
+    reports.length,
+    orders.length,
+    payouts.length,
+    supportTickets.length,
+    inboxMessages.length,
+    buildCompactUserContext,
+    buildCompactProductContext,
+    buildPlatformHealthSummary
+  ]);
 
   const fetchWhatsAppStatus = React.useCallback(async () => {
     setWaLoading(true);
@@ -1437,6 +1745,12 @@ export default function AdminAiAssistantPanel({
     try {
       idToken = await auth.currentUser?.getIdToken().catch(() => null);
       const userDataset = buildCompactUserContext();
+      const prodDataset = buildCompactProductContext();
+      const healthSummary = buildPlatformHealthSummary(userDataset, prodDataset);
+      const conversationHistory: TommzyConversationTurn[] = currentNonWelcome
+        .filter((m) => !m.error && typeof m.text === "string" && m.text.trim())
+        .slice(-10)
+        .map((m) => ({ role: m.role, text: m.text }));
 
       const res = await fetch("/api/admin/ai-user-query", {
         method: "POST",
@@ -1446,7 +1760,10 @@ export default function AdminAiAssistantPanel({
         },
         body: JSON.stringify({
           prompt: cleanPrompt,
-          usersContext: userDataset
+          usersContext: userDataset,
+          productsContext: prodDataset,
+          platformHealth: healthSummary,
+          conversationHistory
         })
       });
 
@@ -1457,14 +1774,19 @@ export default function AdminAiAssistantPanel({
 
       resolvedMatches = Array.isArray(data.matchedUsers) ? data.matchedUsers : [];
       resolvedTargets = Array.isArray(data.directTargets) ? data.directTargets : [];
+      const rawActions: TommzyActionRecord[] = Array.isArray(data.executedActions) ? data.executedActions : [];
+      const resolvedActions = await executeClientSideActions(rawActions, idToken);
 
       finalizedTurn = {
         id: `a_${Date.now()}`,
         role: "assistant",
-        text: data.answer || "Here is what Tommzy found across your user records.",
+        text: data.answer || "Here is what I found across your Shopiversity operations.",
         matchedUsers: resolvedMatches,
         totalMatchCount:
           typeof data.totalMatchCount === "number" ? data.totalMatchCount : undefined,
+        matchedProducts: Array.isArray(data.matchedProducts) ? data.matchedProducts : [],
+        websiteIssues: Array.isArray(data.websiteIssues) ? data.websiteIssues : [],
+        executedActions: resolvedActions,
         directTargets: resolvedTargets,
         followUpSuggestions: Array.isArray(data.followUpSuggestions)
           ? data.followUpSuggestions
@@ -1596,6 +1918,12 @@ export default function AdminAiAssistantPanel({
         const audioBase64 = arrayBufferToBase64(new Uint8Array(buffer));
         const idToken = await auth.currentUser?.getIdToken().catch(() => null);
         const userDataset = buildCompactUserContext();
+        const prodDataset = buildCompactProductContext();
+        const healthSummary = buildPlatformHealthSummary(userDataset, prodDataset);
+        const currentNonWelcomeForHistory = messages.filter((m) => m.id !== "welcome" && !m.error);
+        const conversationHistory: TommzyConversationTurn[] = currentNonWelcomeForHistory
+          .slice(-10)
+          .map((m) => ({ role: m.role, text: m.text }));
 
         const res = await fetch("/api/admin/tommzy-voice-note", {
           method: "POST",
@@ -1607,6 +1935,9 @@ export default function AdminAiAssistantPanel({
             audioBase64,
             mimeType,
             usersContext: userDataset,
+            productsContext: prodDataset,
+            platformHealth: healthSummary,
+            conversationHistory,
             includeAudioReply: autoSpeakReplies
           })
         });
@@ -1644,14 +1975,21 @@ export default function AdminAiAssistantPanel({
         const resolvedTargets: DirectAdminTarget[] = Array.isArray(data.directTargets)
           ? data.directTargets
           : [];
+        const resolvedActions = await executeClientSideActions(
+          Array.isArray(data.executedActions) ? data.executedActions : [],
+          idToken
+        );
 
         const assistantTurn: ChatTurn = {
           id: `a_${Date.now() + 1}`,
           role: "assistant",
-          text: data.answer || "Here is what Tommzy found from your voice note.",
+          text: data.answer || "Here is what I found from your voice note.",
           matchedUsers: resolvedMatches,
           totalMatchCount:
             typeof data.totalMatchCount === "number" ? data.totalMatchCount : undefined,
+          matchedProducts: Array.isArray(data.matchedProducts) ? data.matchedProducts : [],
+          websiteIssues: Array.isArray(data.websiteIssues) ? data.websiteIssues : [],
+          executedActions: resolvedActions,
           directTargets: resolvedTargets,
           followUpSuggestions: Array.isArray(data.followUpSuggestions)
             ? data.followUpSuggestions
@@ -1773,6 +2111,9 @@ export default function AdminAiAssistantPanel({
     setCallState("connecting");
     setCallTranscriptLines([]);
     setCallMatches([]);
+    setCallProducts([]);
+    setCallIssues([]);
+    setCallActions([]);
     setCallDirectTargets([]);
 
     try {
@@ -1796,7 +2137,16 @@ export default function AdminAiAssistantPanel({
 
       ws.onopen = () => {
         const dataset = buildCompactUserContext();
-        ws.send(JSON.stringify({ type: "context", usersContext: dataset }));
+        const prodDataset = buildCompactProductContext();
+        const healthSummary = buildPlatformHealthSummary(dataset, prodDataset);
+        ws.send(
+          JSON.stringify({
+            type: "context",
+            usersContext: dataset,
+            productsContext: prodDataset,
+            platformHealth: healthSummary
+          })
+        );
 
         const source = inputCtx.createMediaStreamSource(micStream);
         const processor = inputCtx.createScriptProcessor(4096, 1, 1);
@@ -1839,6 +2189,9 @@ export default function AdminAiAssistantPanel({
             setCallTranscriptLines((prev) => [...prev.slice(-8), { speaker: "Tommzy", text: msg.text }]);
           } else if (msg.type === "intelligenceMatches") {
             if (Array.isArray(msg.matchedUsers)) setCallMatches(msg.matchedUsers);
+            if (Array.isArray(msg.matchedProducts)) setCallProducts(msg.matchedProducts);
+            if (Array.isArray(msg.websiteIssues)) setCallIssues(msg.websiteIssues);
+            if (Array.isArray(msg.executedActions)) setCallActions(msg.executedActions);
             if (Array.isArray(msg.directTargets)) setCallDirectTargets(msg.directTargets);
           } else if (msg.type === "error") {
             setCallError(msg.message || "Call ended unexpectedly.");
@@ -1859,7 +2212,13 @@ export default function AdminAiAssistantPanel({
       setCallError(err?.message || "Unable to start live voice call with Tommzy.");
       stopTommzyCall();
     }
-  }, [callState, buildCompactUserContext, stopTommzyCall]);
+  }, [
+    callState,
+    buildCompactUserContext,
+    buildCompactProductContext,
+    buildPlatformHealthSummary,
+    stopTommzyCall
+  ]);
 
   React.useEffect(() => {
     if (autoStartCall && !autoCallStartedRef.current && callState === "idle") {
@@ -1877,6 +2236,8 @@ export default function AdminAiAssistantPanel({
     try {
       const idToken = await auth.currentUser?.getIdToken().catch(() => null);
       const userDataset = buildCompactUserContext();
+      const prodDataset = buildCompactProductContext();
+      const healthSummary = buildPlatformHealthSummary(userDataset, prodDataset);
       const res = await fetch("/api/admin/tommzy-whatsapp-simulate", {
         method: "POST",
         headers: {
@@ -1886,6 +2247,8 @@ export default function AdminAiAssistantPanel({
         body: JSON.stringify({
           prompt: clean,
           usersContext: userDataset,
+          productsContext: prodDataset,
+          platformHealth: healthSummary,
           sendToRealWhatsApp: waSendReal
         })
       });
@@ -2097,8 +2460,24 @@ export default function AdminAiAssistantPanel({
             </div>
           )}
 
-          {(callDirectTargets.length > 0 || callMatches.length > 0) && (
+          {(callDirectTargets.length > 0 ||
+            callMatches.length > 0 ||
+            callProducts.length > 0 ||
+            callIssues.length > 0 ||
+            callActions.length > 0) && (
             <div className="space-y-2 pt-1">
+              {callActions.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {callActions.slice(0, 3).map((act) => (
+                    <span
+                      key={act.actionId}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold"
+                    >
+                      {act.title}
+                    </span>
+                  ))}
+                </div>
+              )}
               {callDirectTargets.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {callDirectTargets.slice(0, 4).map((t, i) => (
@@ -2110,6 +2489,46 @@ export default function AdminAiAssistantPanel({
                     >
                       <Navigation className="w-3.5 h-3.5" />
                       <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {callIssues.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {callIssues.slice(0, 4).map((iss) => (
+                    <button
+                      key={iss.id}
+                      type="button"
+                      onClick={() => handleExecuteDirectTarget(iss.target)}
+                      className="p-2 rounded-lg bg-amber-500/15 border border-amber-400/30 text-left text-xs text-amber-100 hover:bg-amber-500/25 cursor-pointer"
+                    >
+                      <span className="font-bold block truncate">[{iss.severity.toUpperCase()}] {iss.title}</span>
+                      <span className="text-[10px] text-amber-200">{iss.target.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {callProducts.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {callProducts.slice(0, 3).map((p) => (
+                    <button
+                      key={`call_prod_${p.id}`}
+                      type="button"
+                      onClick={() =>
+                        handleExecuteDirectTarget({
+                          type: "admin_tab",
+                          adminTab: "products",
+                          searchQuery: p.name,
+                          label: p.name,
+                          urlPath: `/?tab=admin&adminTab=products&q=${encodeURIComponent(p.name)}`
+                        })
+                      }
+                      className="p-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-left space-y-0.5 cursor-pointer"
+                    >
+                      <p className="text-xs font-bold text-white truncate">{p.name}</p>
+                      <p className="text-[10px] text-amber-300 tabular-nums">
+                        ₦{Number(p.price || 0).toLocaleString()} · {p.unitsSold} sold · {p.wishlistCount} wishlists
+                      </p>
                     </button>
                   ))}
                 </div>
@@ -2795,6 +3214,199 @@ export default function AdminAiAssistantPanel({
                         </div>
                       )}
 
+                      {/* Automated Actions Executed / Queued */}
+                      {turn.executedActions && turn.executedActions.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          {turn.executedActions.map((act) => {
+                            const isSuccess = act.status === "completed";
+                            const isWarn = act.status === "needs_confirmation" || act.status === "queued" || act.status === "ready_for_client";
+                            return (
+                              <div
+                                key={act.actionId}
+                                className={cn(
+                                  "p-3 rounded-lg border flex items-start justify-between gap-3 text-xs",
+                                  isSuccess
+                                    ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-900 dark:text-emerald-200"
+                                    : isWarn
+                                    ? "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200"
+                                    : "bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900 text-red-900 dark:text-red-200"
+                                )}
+                              >
+                                <div className="flex items-start gap-2 min-w-0">
+                                  {isSuccess ? (
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                                  ) : (
+                                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                  )}
+                                  <div className="space-y-0.5">
+                                    <p className="font-bold">{act.title}</p>
+                                    <p className="text-[11px] opacity-90">{act.detail}</p>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Website & Platform Health Diagnostic Alerts */}
+                      {turn.websiteIssues && turn.websiteIssues.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                            Website &amp; Operations Health ({turn.websiteIssues.length})
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {turn.websiteIssues.map((iss) => (
+                              <div
+                                key={`${turn.id}_iss_${iss.id}`}
+                                className={cn(
+                                  "p-3 rounded-lg border flex flex-col justify-between gap-2 bg-white dark:bg-zinc-900",
+                                  iss.severity === "critical"
+                                    ? "border-red-300 dark:border-red-900/70"
+                                    : iss.severity === "warning"
+                                    ? "border-amber-300 dark:border-amber-900/70"
+                                    : "border-slate-200 dark:border-zinc-700"
+                                )}
+                              >
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span
+                                      className={cn(
+                                        "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
+                                        iss.severity === "critical"
+                                          ? "bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300"
+                                          : iss.severity === "warning"
+                                          ? "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
+                                          : "bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300"
+                                      )}
+                                    >
+                                      {iss.severity}
+                                    </span>
+                                    <span className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400">
+                                      {iss.category}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                                    {iss.title}
+                                  </p>
+                                  <p className="text-[11px] text-slate-600 dark:text-zinc-400 leading-snug">
+                                    {iss.detail}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleExecuteDirectTarget(iss.target)}
+                                  className="w-full py-1.5 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Wrench className="w-3 h-3" />
+                                  <span>{iss.target.label}</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Product Catalog Intelligence Cards */}
+                      {turn.matchedProducts && turn.matchedProducts.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 block">
+                            Product Intelligence ({turn.matchedProducts.length})
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {turn.matchedProducts.map((prod) => (
+                              <div
+                                key={`${turn.id}_prod_${prod.id}`}
+                                className="p-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 flex flex-col justify-between gap-2.5"
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  <img
+                                    src={resolveSafeImageSrc(prod.imageUrl, "/placeholder-product.png")}
+                                    alt={prod.name}
+                                    className="w-12 h-12 rounded-lg object-cover bg-slate-100 dark:bg-zinc-800 shrink-0"
+                                    onError={(e) =>
+                                      handleSafeImageError(e, {
+                                        localFallback: "/placeholder-product.png",
+                                        fallbackLabel: prod.name
+                                      })
+                                    }
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                      {prod.name}
+                                    </p>
+                                    <p className="text-xs font-black text-orange-600 dark:text-orange-400 tabular-nums">
+                                      ₦{Number(prod.price || 0).toLocaleString()}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 dark:text-zinc-400 truncate">
+                                      {prod.sellerName || "Seller"} {prod.sellerCode ? `(${prod.sellerCode})` : ""}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-700 dark:text-zinc-300 tabular-nums">
+                                  <span className="inline-flex items-center gap-1">
+                                    <ShoppingBag className="w-3 h-3 text-emerald-600" />
+                                    {prod.unitsSold} sold (₦{Number(prod.revenueNgn || 0).toLocaleString()})
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Heart className="w-3 h-3 text-rose-500" />
+                                    {prod.wishlistCount}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Eye className="w-3 h-3 text-indigo-500" />
+                                    {prod.viewCount}
+                                  </span>
+                                </div>
+
+                                {prod.issues && prod.issues.length > 0 && (
+                                  <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                    Issues: {prod.issues.join(" · ")}
+                                  </p>
+                                )}
+
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleExecuteDirectTarget({
+                                        type: "admin_tab",
+                                        adminTab: "products",
+                                        searchQuery: prod.name,
+                                        label: `Open ${prod.name}`,
+                                        urlPath: `/?tab=admin&adminTab=products&q=${encodeURIComponent(prod.name)}`
+                                      })
+                                    }
+                                    className="py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                                  >
+                                    <Package className="w-3 h-3" />
+                                    <span>Catalog</span>
+                                  </button>
+                                  {prod.sellerId && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onInspectUserById(prod.sellerId, {
+                                          section: "sold",
+                                          search: prod.name,
+                                          focusArea: "activity"
+                                        })
+                                      }
+                                      className="py-1.5 px-2 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-200 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer hover:border-orange-500"
+                                    >
+                                      <UserCheck className="w-3 h-3" />
+                                      <span>Seller</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {turn.matchedUsers && turn.matchedUsers.length > 0 && (
                         <div className="space-y-2 pt-1">
                           {typeof turn.totalMatchCount === "number" &&
@@ -2923,7 +3535,7 @@ export default function AdminAiAssistantPanel({
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-400 px-2">
                 <Loader2 className="w-4 h-4 animate-spin text-orange-600" />
                 <span>
-                  Tommzy is searching user records, verification status, reports, wishlists, and direct links...
+                  Tommzy is checking live records and preparing your answer...
                 </span>
               </div>
             )}

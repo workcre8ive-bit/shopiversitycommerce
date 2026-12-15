@@ -41,11 +41,20 @@ import {
   addWorkingDaysIso
 } from "./shared/pricingFees.js";
 import {
+  AdminAiProductRecord,
   AdminAiUserRecord,
+  analyzeProductsCatalog,
   analyzeQueryAndFilterUsers,
+  collectWebsiteHealthIssues,
   DirectAdminTarget,
   formatMatchedUser,
-  serializeBoundedUsersJson
+  FormattedMatchedAiUser,
+  PlatformHealthSummary,
+  resolveAccountForAction,
+  serializeBoundedUsersJson,
+  TommzyActionRecord,
+  TommzyConversationTurn,
+  WebsiteHealthIssue
 } from "./shared/adminIntelligenceFilter.js";
 
 dotenv.config();
@@ -11327,6 +11336,8 @@ const FALLBACK_BANKS = [
   // =========================================================================
   const TOMMZY_SNAPSHOT_FILE = "/tmp/tommzy-snapshot.json";
   const TOMMZY_WHATSAPP_LOG_FILE = "/tmp/tommzy-whatsapp-log.json";
+  const TOMMZY_WA_MEMORY_FILE = "/tmp/tommzy-wa-memory.json";
+  const TOMMZY_PENDING_ACTIONS_FILE = "/tmp/tommzy-pending-actions.json";
 
   interface TommzyWhatsAppLogEntry {
     id: string;
@@ -11341,13 +11352,47 @@ const FALLBACK_BANKS = [
     createdAt: string;
   }
 
-  let tommzyCachedSnapshot: { updatedAt: string; syncedByEmail: string; users: AdminAiUserRecord[] } = {
+  interface TommzyChannelMemory {
+    turns: TommzyConversationTurn[];
+    awaitingDeleteDetails: boolean;
+    pendingDeleteReason?: string;
+    updatedAt: string;
+  }
+
+  interface PendingTommzyClientAction {
+    actionId: string;
+    type: "delete_account";
+    targetUid: string;
+    targetUserCode: string;
+    targetName: string;
+    targetEmail: string;
+    targetRole: string;
+    reason: string;
+    channel: string;
+    status: "pending" | "completed" | "failed";
+    resultMessage?: string;
+    createdAt: string;
+    updatedAt: string;
+  }
+
+  let tommzyCachedSnapshot: {
+    updatedAt: string;
+    syncedByEmail: string;
+    users: AdminAiUserRecord[];
+    products: AdminAiProductRecord[];
+    platformHealth: PlatformHealthSummary;
+  } = {
     updatedAt: "",
     syncedByEmail: "",
     users: [],
+    products: [],
+    platformHealth: {},
   };
 
   let tommzyWhatsAppLogs: TommzyWhatsAppLogEntry[] = [];
+  let tommzyChannelMemories: Record<string, TommzyChannelMemory> = {};
+  let tommzyPendingActions: PendingTommzyClientAction[] = [];
+  let lastAdminClientPollAt = 0;
 
   try {
     if (fs.existsSync(TOMMZY_SNAPSHOT_FILE)) {
@@ -11357,6 +11402,8 @@ const FALLBACK_BANKS = [
           updatedAt: String(parsed.updatedAt || ""),
           syncedByEmail: String(parsed.syncedByEmail || ""),
           users: parsed.users.slice(0, 600),
+          products: Array.isArray(parsed.products) ? parsed.products.slice(0, 300) : [],
+          platformHealth: parsed.platformHealth && typeof parsed.platformHealth === "object" ? parsed.platformHealth : {},
         };
       }
     }
@@ -11373,6 +11420,93 @@ const FALLBACK_BANKS = [
     }
   } catch {
     // Optional log cache
+  }
+
+  try {
+    if (fs.existsSync(TOMMZY_WA_MEMORY_FILE)) {
+      const parsedMem = JSON.parse(fs.readFileSync(TOMMZY_WA_MEMORY_FILE, "utf-8"));
+      if (parsedMem && typeof parsedMem === "object") {
+        tommzyChannelMemories = parsedMem;
+      }
+    }
+  } catch {
+    // Optional conversation memory cache
+  }
+
+  try {
+    if (fs.existsSync(TOMMZY_PENDING_ACTIONS_FILE)) {
+      const parsedActions = JSON.parse(fs.readFileSync(TOMMZY_PENDING_ACTIONS_FILE, "utf-8"));
+      if (Array.isArray(parsedActions)) {
+        tommzyPendingActions = parsedActions.slice(0, 40);
+      }
+    }
+  } catch {
+    // Optional pending action cache
+  }
+
+  function persistTommzySnapshot() {
+    try {
+      fs.writeFileSync(TOMMZY_SNAPSHOT_FILE, JSON.stringify(tommzyCachedSnapshot), "utf-8");
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function persistTommzyChannelMemories() {
+    try {
+      fs.writeFileSync(TOMMZY_WA_MEMORY_FILE, JSON.stringify(tommzyChannelMemories), "utf-8");
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function persistTommzyPendingActions() {
+    try {
+      fs.writeFileSync(TOMMZY_PENDING_ACTIONS_FILE, JSON.stringify(tommzyPendingActions.slice(0, 40)), "utf-8");
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function getChannelMemory(channelKey?: string): TommzyChannelMemory {
+    if (!channelKey) {
+      return { turns: [], awaitingDeleteDetails: false, updatedAt: new Date().toISOString() };
+    }
+    const existing = tommzyChannelMemories[channelKey];
+    if (existing && Array.isArray(existing.turns)) {
+      return existing;
+    }
+    const fresh: TommzyChannelMemory = {
+      turns: [],
+      awaitingDeleteDetails: false,
+      updatedAt: new Date().toISOString(),
+    };
+    tommzyChannelMemories[channelKey] = fresh;
+    return fresh;
+  }
+
+  function appendChannelTurn(
+    channelKey: string | undefined,
+    userText: string,
+    assistantText: string,
+    updates?: { awaitingDeleteDetails?: boolean; pendingDeleteReason?: string }
+  ) {
+    if (!channelKey) return;
+    const mem = getChannelMemory(channelKey);
+    mem.turns = [
+      ...mem.turns,
+      { role: "user" as const, text: userText.slice(0, 1200) },
+      { role: "assistant" as const, text: assistantText.slice(0, 2200) },
+    ].slice(-14);
+    if (updates && typeof updates.awaitingDeleteDetails === "boolean") {
+      mem.awaitingDeleteDetails = updates.awaitingDeleteDetails;
+    }
+    if (updates && updates.pendingDeleteReason !== undefined) {
+      mem.pendingDeleteReason = updates.pendingDeleteReason;
+    }
+    mem.updatedAt = new Date().toISOString();
+    tommzyChannelMemories[channelKey] = mem;
+    persistTommzyChannelMemories();
   }
 
   function recordTommzyWhatsAppLog(entry: TommzyWhatsAppLogEntry) {
@@ -11421,15 +11555,50 @@ const FALLBACK_BANKS = [
     return envUrl || DEFAULT_PUBLIC_WEBSITE_ORIGIN;
   }
 
-  async function resolveTommzyContextDataset(explicitContext?: any[]): Promise<AdminAiUserRecord[]> {
-    if (Array.isArray(explicitContext) && explicitContext.length > 0) {
-      return explicitContext.slice(0, 600);
-    }
-    if (tommzyCachedSnapshot.users.length > 0) {
-      return tommzyCachedSnapshot.users;
-    }
-    // Only query Firestore Admin SDK if user-provided service account granted IAM access
-    if (firebaseAdminDb && isAdminDbAuthorized) {
+  function getEnrichedPlatformHealth(explicitHealth?: PlatformHealthSummary): PlatformHealthSummary {
+    const base = {
+      ...(tommzyCachedSnapshot.platformHealth || {}),
+      ...(explicitHealth || {}),
+    };
+    const logFailedCount = emailAuditLogs.filter((l) => l.status === "failed").length;
+    const openInboxSrvCount = adminInboxLogs.filter((m) => m.status === "open").length;
+    const hasMetaWa = Boolean(
+      (process.env.WHATSAPP_ACCESS_TOKEN || "").trim() &&
+        (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim()
+    );
+    const hasTwilioWa = Boolean(
+      (process.env.TWILIO_ACCOUNT_SID || "").trim() &&
+        (process.env.TWILIO_AUTH_TOKEN || "").trim()
+    );
+
+    return {
+      ...base,
+      brevoConfigured: Boolean(getActiveBrevoKey()),
+      brevoLastError: lastBrevoError?.message || null,
+      failedEmailsCount: Math.max(Number(base.failedEmailsCount || 0), logFailedCount),
+      paystackConfigured: Boolean(PAYSTACK_SECRET_KEY && PAYSTACK_PUBLIC_KEY),
+      adminDbAuthorized: isAdminDbAuthorized,
+      whatsappConfigured: hasMetaWa || hasTwilioWa,
+      unreadInboxCount:
+        typeof base.unreadInboxCount === "number" ? base.unreadInboxCount : openInboxSrvCount,
+    };
+  }
+
+  async function resolveTommzyContextDataset(
+    explicitUsers?: any[],
+    explicitProducts?: any[],
+    explicitHealth?: PlatformHealthSummary
+  ): Promise<{
+    users: AdminAiUserRecord[];
+    products: AdminAiProductRecord[];
+    platformHealth: PlatformHealthSummary;
+  }> {
+    let resolvedUsers: AdminAiUserRecord[] = [];
+    if (Array.isArray(explicitUsers) && explicitUsers.length > 0) {
+      resolvedUsers = explicitUsers.slice(0, 600);
+    } else if (tommzyCachedSnapshot.users.length > 0) {
+      resolvedUsers = tommzyCachedSnapshot.users;
+    } else if (firebaseAdminDb && isAdminDbAuthorized) {
       try {
         const [usersSnap, archivesSnap, reportsSnap] = await Promise.all([
           firebaseAdminDb.collection("users").limit(250).get(),
@@ -11490,264 +11659,1188 @@ const FALLBACK_BANKS = [
           });
         });
         if (built.length > 0) {
-          tommzyCachedSnapshot = {
-            updatedAt: new Date().toISOString(),
-            syncedByEmail: SOLE_EXECUTIVE_ADMIN_EMAIL,
-            users: built,
-          };
-          return built;
+          resolvedUsers = built;
         }
       } catch (err: any) {
         console.warn("[TOMMZY ADMIN SNAPSHOT FALLBACK] Could not query Admin DB:", err?.message || err);
       }
     }
-    return [];
+
+    const resolvedProducts: AdminAiProductRecord[] =
+      Array.isArray(explicitProducts) && explicitProducts.length > 0
+        ? explicitProducts.slice(0, 300)
+        : tommzyCachedSnapshot.products;
+
+    const platformHealth = getEnrichedPlatformHealth(explicitHealth);
+
+    if (
+      (Array.isArray(explicitUsers) && explicitUsers.length > 0) ||
+      (Array.isArray(explicitProducts) && explicitProducts.length > 0) ||
+      (explicitHealth && Object.keys(explicitHealth).length > 0)
+    ) {
+      tommzyCachedSnapshot = {
+        updatedAt: new Date().toISOString(),
+        syncedByEmail: tommzyCachedSnapshot.syncedByEmail || SOLE_EXECUTIVE_ADMIN_EMAIL,
+        users: resolvedUsers.length > 0 ? resolvedUsers : tommzyCachedSnapshot.users,
+        products: resolvedProducts.length > 0 ? resolvedProducts : tommzyCachedSnapshot.products,
+        platformHealth,
+      };
+      persistTommzySnapshot();
+    }
+
+    return {
+      users: resolvedUsers,
+      products: resolvedProducts,
+      platformHealth,
+    };
   }
 
-  async function runTommzyQuery(cleanPrompt: string, contextList: AdminAiUserRecord[]) {
-    const analysis = analyzeQueryAndFilterUsers(cleanPrompt, contextList);
+  async function executeServerOrQueueAccountDeletion(
+    target: AdminAiUserRecord,
+    reason: string,
+    channel: string
+  ): Promise<TommzyActionRecord> {
+    const uid = String(target.uid || "").trim();
+    const userCode = String(target.userCode || `USR-${uid.slice(0, 6).toUpperCase()}`);
+    const displayName = String(target.displayName || target.businessName || "User");
+    const email = String(target.email || "").trim().toLowerCase();
+    const role = String(target.role || "buyer");
+    const actionId = `del_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
 
-    const buildFallbackPayload = () => ({
-      answer: analysis.answer,
-      matchedUsers: analysis.formattedMatches,
-      totalMatchCount: analysis.totalMatchCount,
-      followUpSuggestions: analysis.followUpSuggestions,
-      directTargets: analysis.directTargets,
-      provider: "local-index",
-    });
-
-    if (!sharedTommzyAi) {
-      return buildFallbackPayload();
+    if (
+      email === SOLE_EXECUTIVE_ADMIN_EMAIL ||
+      email === "tommzypolaris@gmail.com" ||
+      role === "admin"
+    ) {
+      return {
+        actionId,
+        type: "delete_account_blocked",
+        status: "blocked",
+        title: `Protected Admin Account (${displayName})`,
+        detail: "Executive administrator accounts cannot be deleted through Tommzy.",
+        targetUid: uid,
+        targetUserCode: userCode,
+        targetName: displayName,
+        targetEmail: email,
+        targetRole: role,
+      };
     }
 
-    if (analysis.strictFilterActive && analysis.totalMatchCount === 0) {
-      return { ...buildFallbackPayload(), provider: "strict-audit" };
-    }
-
-    try {
-      const candidatePool: AdminAiUserRecord[] =
-        analysis.strictFilterActive
-          ? analysis.matchedRecords.slice(0, 90)
-          : analysis.matchedRecords.length > 0
-            ? analysis.matchedRecords.slice(0, 80)
-            : [...contextList]
-                .sort(
-                  (a, b) =>
-                    Number(b.reportCount || 0) * 1000 +
-                    Number(b.totalSpent || 0) +
-                    Number(b.totalRevenue || 0) -
-                    (Number(a.reportCount || 0) * 1000 +
-                      Number(a.totalSpent || 0) +
-                      Number(a.totalRevenue || 0))
-                )
-                .slice(0, 80);
-
-      const slimCandidates = candidatePool.map((u) => ({
-        uid: u.uid,
-        userCode: u.userCode,
-        displayName: u.displayName,
-        businessName: u.businessName,
-        email: u.email,
-        role: u.role,
-        schoolName: u.schoolName,
-        state: u.state,
-        status: u.status,
-        isVerified: u.isVerified,
-        hasIdentityDocs: u.hasIdentityDocs,
-        isProfileComplete: u.isProfileComplete,
-        verificationStatus: u.verificationStatus,
-        missingVerificationFields: u.missingVerificationFields,
-        isSuspended: u.isSuspended,
-        isBanned: u.isBanned,
-        suspensionReason: u.suspensionReason,
-        isDeleted: u.isDeleted,
-        reportCount: u.reportCount,
-        activeReportCount: u.activeReportCount,
-        reportReasons: u.reportReasons,
-        disputeCount: u.disputeCount,
-        disputeReasons: u.disputeReasons,
-        strikeCount: u.strikeCount,
-        logisticsDefaultCount: u.logisticsDefaultCount,
-        logisticsDefaultReasons: u.logisticsDefaultReasons,
-        deliveryDepositPaid: u.deliveryDepositPaid,
-        deliveryDepositBalance: u.deliveryDepositBalance,
-        totalSpent: u.totalSpent,
-        totalRevenue: u.totalRevenue,
-        orderedCount: u.orderedCount,
-        soldCount: u.soldCount,
-        deliveredCount: u.deliveredCount,
-        cartCount: u.cartCount,
-        wishlistCount: u.wishlistCount,
-        viewCount: u.viewCount,
-        highestBoughtProduct: u.highestBoughtProduct,
-        highestSoldProduct: u.highestSoldProduct,
-        highestDeliveredProduct: u.highestDeliveredProduct,
-        ordered: (u.ordered || []).slice(0, 5),
-        sold: (u.sold || []).slice(0, 5),
-        delivered: (u.delivered || []).slice(0, 5),
-        carted: (u.carted || []).slice(0, 5),
-        viewed: (u.viewed || []).slice(0, 5),
-        wishlisted: (u.wishlisted || []).slice(0, 5),
-        deletedProducts: (u.deletedProducts || []).slice(0, 5),
-      }));
-
-      const boundedCandidatesJson = serializeBoundedUsersJson(slimCandidates, 58000);
-
-      const interaction = await sharedTommzyAi.interactions.create({
-        model: "gemini-4-hydrogen",
-        store: false,
-        system_instruction: `You are Tommzy, the Shopiversity Executive Admin User & Product Intelligence Engine.
-Analyze platform users (buyers, sellers, delivery partners/logistics, and deleted archives) using ONLY verified facts from the JSON provided.
-
-STRICT ACCURACY & DECISION RULES:
-1. Identify yourself naturally as Tommzy when appropriate and stay concise, factual, and action-oriented.
-2. NEVER include un-reported users when asked for reported users (reportCount > 0 or activeReportCount > 0 or logisticsDefaultCount > 0).
-3. NEVER include already-verified users (isVerified === true) when asked for unverified / no-verification users.
-4. Respect role scope accurately: "logistics" represents delivery partners/companies.
-5. For every matched user, copy exact "uid" and "userCode" from the record, provide a concise factual "reason", and set "highlightLabel" and "highlightValue".
-6. In "answer", state the exact match count, key breakdown across buyers/sellers/delivery, findings, and recommended next admin actions.`,
-        input: `Admin Query: "${cleanPrompt}"
-Detected Filter Criteria: ${analysis.intentSummary.join(" | ") || "general intelligence"}
-Exact Pre-Verified Match Count: ${analysis.strictFilterActive ? analysis.totalMatchCount : "open search"}
-
-Platform Summary Counts:
-${JSON.stringify(analysis.stats)}
-
-Candidate Users JSON (complete valid records):
-${boundedCandidatesJson}`,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              answer: { type: "string" },
-              matchedUsers: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    uid: { type: "string" },
-                    userCode: { type: "string" },
-                    displayName: { type: "string" },
-                    email: { type: "string" },
-                    role: { type: "string" },
-                    isDeleted: { type: "boolean" },
-                    reason: { type: "string" },
-                    highlightLabel: { type: "string" },
-                    highlightValue: { type: "string" },
-                    totalSpent: { type: "number" },
-                    totalRevenue: { type: "number" },
-                  },
-                  required: ["uid", "userCode", "displayName", "reason"],
-                },
-              },
-              followUpSuggestions: {
-                type: "array",
-                items: { type: "string" },
-              },
-            },
-            required: ["answer", "matchedUsers"],
-          },
-        },
-      });
-
-      const parsed = JSON.parse(String(interaction.output_text || "{}").trim() || "{}");
-
-      const byUid = new Map<string, AdminAiUserRecord>();
-      const byCode = new Map<string, AdminAiUserRecord>();
-      const byEmail = new Map<string, AdminAiUserRecord>();
-      contextList.forEach((u) => {
-        if (u.uid) byUid.set(String(u.uid), u);
-        if (u.userCode) byCode.set(String(u.userCode).toLowerCase(), u);
-        if (u.email) byEmail.set(String(u.email).toLowerCase(), u);
-      });
-
-      const verifiedMatches: any[] = [];
-      const seenUids = new Set<string>();
-      const rawMatched = Array.isArray(parsed.matchedUsers) ? parsed.matchedUsers : [];
-
-      for (const aiUser of rawMatched) {
-        const gt =
-          byUid.get(String(aiUser?.uid || "")) ||
-          byCode.get(String(aiUser?.userCode || "").toLowerCase()) ||
-          byEmail.get(String(aiUser?.email || "").toLowerCase());
-
-        if (!gt) continue;
-        const gtUid = String(gt.uid);
-        if (seenUids.has(gtUid)) continue;
-
-        if (analysis.strictFilterActive && !analysis.strictCandidateUids.has(gtUid)) {
-          continue;
+    if (firebaseAdminDb && isAdminDbAuthorized) {
+      try {
+        try {
+          await admin.auth().deleteUser(uid);
+        } catch {
+          // Auth user may already be removed
         }
 
-        seenUids.add(gtUid);
-        const fallbackFormatted = formatMatchedUser(gt, cleanPrompt);
-        verifiedMatches.push({
-          ...fallbackFormatted,
-          reason:
-            typeof aiUser?.reason === "string" && aiUser.reason.trim()
-              ? aiUser.reason.trim()
-              : fallbackFormatted.reason,
-          highlightLabel:
-            typeof aiUser?.highlightLabel === "string" && aiUser.highlightLabel.trim()
-              ? aiUser.highlightLabel.trim()
-              : fallbackFormatted.highlightLabel,
-          highlightValue:
-            typeof aiUser?.highlightValue === "string" && aiUser.highlightValue.trim()
-              ? aiUser.highlightValue.trim()
-              : fallbackFormatted.highlightValue,
-        });
-        if (verifiedMatches.length >= 30) break;
-      }
-
-      if (analysis.strictFilterActive && verifiedMatches.length < Math.min(30, analysis.formattedMatches.length)) {
-        for (const strictUser of analysis.formattedMatches) {
-          if (!seenUids.has(strictUser.uid)) {
-            seenUids.add(strictUser.uid);
-            verifiedMatches.push(strictUser);
-            if (verifiedMatches.length >= 30) break;
+        const archiveDoc = {
+          uid,
+          userCode,
+          displayName,
+          email,
+          role,
+          deletedAt: new Date().toISOString(),
+          deletedBy: SOLE_EXECUTIVE_ADMIN_EMAIL,
+          reason: reason || "Deleted by Admin via Tommzy",
+        };
+        await firebaseAdminDb.collection("deleted_user_archives").doc(uid).set(archiveDoc, { merge: true }).catch(() => {});
+        await firebaseAdminDb.collection("users").doc(uid).delete().catch(() => {});
+        if (role === "logistics") {
+          await firebaseAdminDb.collection("logistics_companies").doc(uid).delete().catch(() => {});
+        }
+        const prodsSnap = await firebaseAdminDb.collection("products").where("sellerId", "==", uid).get().catch(() => null);
+        if (prodsSnap) {
+          for (const pDoc of prodsSnap.docs) {
+            await pDoc.ref.delete().catch(() => {});
           }
         }
+
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === uid ? { ...u, isDeleted: true, status: "deleted_archived" } : u
+        );
+        tommzyCachedSnapshot.products = tommzyCachedSnapshot.products.filter((p) => p.sellerId !== uid);
+        persistTommzySnapshot();
+
+        if (email && email.includes("@")) {
+          const tmplId =
+            role === "logistics"
+              ? "logistics_account_deleted"
+              : role === "seller"
+                ? "seller_account_deleted"
+                : "buyer_account_deleted";
+          void dispatchTemplatedEmail({
+            templateId: tmplId,
+            recipientEmail: email,
+            recipientUserId: uid,
+            recipientRole: role === "logistics" ? "logistics" : role === "seller" ? "seller" : "buyer",
+            variables: {
+              buyer_name: displayName,
+              seller_name: displayName,
+              courier_name: displayName,
+              store_name: target.businessName || displayName,
+              recipient_email: email,
+              event_timestamp: new Date().toUTCString(),
+            },
+            idempotencyKey: `tommzy_deleted_${uid}`,
+          });
+        }
+
+        return {
+          actionId,
+          type: "delete_account_executed",
+          status: "completed",
+          title: `Account Deleted: ${displayName} (${userCode})`,
+          detail: `${displayName} (${email || userCode}) has been permanently removed from active accounts, products, and auth records.`,
+          targetUid: uid,
+          targetUserCode: userCode,
+          targetName: displayName,
+          targetEmail: email,
+          targetRole: role,
+          reason,
+        };
+      } catch (err: any) {
+        return {
+          actionId,
+          type: "delete_account_blocked",
+          status: "failed",
+          title: `Account Deletion Failed (${displayName})`,
+          detail: err?.message || "Server deletion failed.",
+          targetUid: uid,
+          targetUserCode: userCode,
+          targetName: displayName,
+          targetEmail: email,
+          targetRole: role,
+        };
+      }
+    }
+
+    // Client-governed Starter Tier mode
+    try {
+      await admin.auth().deleteUser(uid);
+    } catch {
+      // May not have Admin Auth permission or already deleted; client cascadeDeleteUserAccount handles Firestore
+    }
+
+    if (channel === "web") {
+      return {
+        actionId,
+        type: "delete_account_executed",
+        status: "ready_for_client",
+        title: `Deleting ${displayName} (${userCode})`,
+        detail: `Removing ${displayName} (${email || userCode}) and cleaning up associated products & records.`,
+        targetUid: uid,
+        targetUserCode: userCode,
+        targetName: displayName,
+        targetEmail: email,
+        targetRole: role,
+        reason,
+      };
+    }
+
+    // WhatsApp or Live Call -> Queue action for connected Admin Portal tab to execute cleanly
+    const pendingItem: PendingTommzyClientAction = {
+      actionId,
+      type: "delete_account",
+      targetUid: uid,
+      targetUserCode: userCode,
+      targetName: displayName,
+      targetEmail: email,
+      targetRole: role,
+      reason: reason || "Deleted via Tommzy WhatsApp command",
+      channel,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    tommzyPendingActions.unshift(pendingItem);
+    tommzyPendingActions = tommzyPendingActions.slice(0, 40);
+    persistTommzyPendingActions();
+
+    // If an Admin Portal tab is actively polling, wait up to 3.5s for real completion ack!
+    const isAdminTabAlive = Date.now() - lastAdminClientPollAt < 15000;
+    if (isAdminTabAlive) {
+      for (let waitStep = 0; waitStep < 14; waitStep++) {
+        await new Promise((r) => setTimeout(r, 250));
+        const current = tommzyPendingActions.find((a) => a.actionId === actionId);
+        if (current && current.status === "completed") {
+          return {
+            actionId,
+            type: "delete_account_executed",
+            status: "completed",
+            title: `Account Deleted: ${displayName} (${userCode})`,
+            detail:
+              current.resultMessage ||
+              `${displayName} (${email || userCode}) has been permanently deleted from Shopiversity.`,
+            targetUid: uid,
+            targetUserCode: userCode,
+            targetName: displayName,
+            targetEmail: email,
+            targetRole: role,
+            reason,
+          };
+        }
+        if (current && current.status === "failed") {
+          return {
+            actionId,
+            type: "delete_account_blocked",
+            status: "failed",
+            title: `Account Deletion Failed: ${displayName}`,
+            detail: current.resultMessage || "Admin dashboard could not complete deletion.",
+            targetUid: uid,
+            targetUserCode: userCode,
+            targetName: displayName,
+            targetEmail: email,
+            targetRole: role,
+          };
+        }
+      }
+    }
+
+    return {
+      actionId,
+      type: "delete_account_queued",
+      status: "queued",
+      title: `Deletion Queued: ${displayName} (${userCode})`,
+      detail: `${displayName} (${email || userCode}) is queued for deletion and will be removed as soon as your Admin Portal tab is open.`,
+      targetUid: uid,
+      targetUserCode: userCode,
+      targetName: displayName,
+      targetEmail: email,
+      targetRole: role,
+      reason,
+      urlPath: `/?tab=admin&dossier=${encodeURIComponent(uid)}`,
+    };
+  }
+
+  async function executeAutomatedEmailDispatch(args: {
+    targetType?: string;
+    identifier?: string;
+    subject?: string;
+    message?: string;
+    ctaLabel?: string;
+    ctaPath?: string;
+    contextList: AdminAiUserRecord[];
+    origin: string;
+  }): Promise<{
+    ok: boolean;
+    summary: string;
+    sentCount: number;
+    failedCount: number;
+    recipients: string[];
+    actionRecord: TommzyActionRecord;
+  }> {
+    const targetType = String(args.targetType || "single_user").toLowerCase();
+    const subject = String(args.subject || "Important Update from Shopiversity Admin").trim().slice(0, 140);
+    const message = String(args.message || "").trim().slice(0, 2500);
+    const actionId = `eml_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+
+    if (!message) {
+      return {
+        ok: false,
+        summary: "Cannot send email with an empty message body.",
+        sentCount: 0,
+        failedCount: 0,
+        recipients: [],
+        actionRecord: {
+          actionId,
+          type: "email_failed",
+          status: "failed",
+          title: "Email Not Sent",
+          detail: "No email message content was specified.",
+        },
+      };
+    }
+
+    let targets: AdminAiUserRecord[] = [];
+    if (targetType === "single_user" && args.identifier) {
+      const resolved = resolveAccountForAction(args.identifier, args.contextList);
+      if (resolved.status === "none") {
+        return {
+          ok: false,
+          summary: `I couldn't find an active account matching "${args.identifier}" to email.`,
+          sentCount: 0,
+          failedCount: 0,
+          recipients: [],
+          actionRecord: {
+            actionId,
+            type: "email_failed",
+            status: "failed",
+            title: "Recipient Not Found",
+            detail: `No active account matched "${args.identifier}".`,
+          },
+        };
+      }
+      if (resolved.status === "ambiguous") {
+        const list = resolved.matches.slice(0, 5).map((m) => `${m.displayName} (${m.email || m.userCode})`).join(", ");
+        return {
+          ok: false,
+          summary: `Multiple accounts matched "${args.identifier}": ${list}. Specify the exact email or USR code.`,
+          sentCount: 0,
+          failedCount: 0,
+          recipients: [],
+          actionRecord: {
+            actionId,
+            type: "email_failed",
+            status: "needs_confirmation",
+            title: "Multiple Matching Recipients",
+            detail: `Clarify which recipient: ${list}`,
+          },
+        };
+      }
+      targets = resolved.matches.filter((m) => Boolean(m.email && m.email.includes("@")));
+    } else if (targetType === "incomplete_profiles") {
+      targets = args.contextList.filter(
+        (u) => !u.isDeleted && u.role !== "admin" && u.isProfileComplete === false && u.email && u.email.includes("@")
+      );
+    } else if (targetType === "unverified_users") {
+      targets = args.contextList.filter(
+        (u) => !u.isDeleted && u.role !== "admin" && !u.isVerified && u.email && u.email.includes("@")
+      );
+    } else if (targetType === "logistics_missing_deposit") {
+      targets = args.contextList.filter(
+        (u) => !u.isDeleted && u.role === "logistics" && !u.deliveryDepositPaid && u.email && u.email.includes("@")
+      );
+    } else if (targetType === "reported_users") {
+      targets = args.contextList.filter(
+        (u) =>
+          !u.isDeleted &&
+          u.role !== "admin" &&
+          (Number(u.activeReportCount || 0) > 0 || Number(u.reportCount || 0) > 0) &&
+          u.email &&
+          u.email.includes("@")
+      );
+    } else if (args.identifier && args.identifier.includes("@")) {
+      targets = [
+        {
+          uid: `ext_${Date.now()}`,
+          userCode: "EXT",
+          displayName: args.identifier.split("@")[0],
+          email: args.identifier.trim(),
+          role: "buyer",
+          status: "active",
+          isVerified: true,
+          reportCount: 0,
+        },
+      ];
+    }
+
+    // Deduplicate emails and enforce batch safety cap
+    const seenEmails = new Set<string>();
+    const dedupedTargets = targets.filter((t) => {
+      const e = String(t.email || "").trim().toLowerCase();
+      if (!e || !e.includes("@") || seenEmails.has(e)) return false;
+      seenEmails.add(e);
+      return true;
+    });
+
+    const cappedTargets = dedupedTargets.slice(0, 40);
+    if (cappedTargets.length === 0) {
+      return {
+        ok: false,
+        summary: "No matching accounts with valid email addresses were found for that email task.",
+        sentCount: 0,
+        failedCount: 0,
+        recipients: [],
+        actionRecord: {
+          actionId,
+          type: "email_failed",
+          status: "failed",
+          title: "No Valid Email Recipients",
+          detail: "None of the matched accounts had a valid email address.",
+        },
+      };
+    }
+
+    const ctaLabel = String(args.ctaLabel || "Open Shopiversity").trim();
+    const rawPath = String(args.ctaPath || "/").trim();
+    const ctaUrl = rawPath.startsWith("http")
+      ? rawPath
+      : `${args.origin}${rawPath.startsWith("/") ? "" : "/"}${rawPath}`;
+
+    let sentCount = 0;
+    let failedCount = 0;
+    let lastErrorMsg = "";
+    const sentToList: string[] = [];
+
+    for (const recipient of cappedTargets) {
+      const safeName = escapeHtml(recipient.displayName || "Member");
+      const safeMsgHtml = escapeHtml(message).replace(/\n/g, "<br/>");
+      const htmlContent = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;color:#0f172a;"><div style="margin-bottom:16px;">${buildEmailBrandHeaderHtml({ logoUrl: `${args.origin}/favicon-192x192.png?v=2`, subtitle: "Official Shopiversity Notice" })}</div><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${escapeHtml(subject)}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${safeName},</p><div style="font-size:14px;line-height:1.65;color:#334155;">${safeMsgHtml}</div>${buildEmailCtaBlock(ctaLabel, ctaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Sent by Shopiversity Executive Operations.</p></div>`;
+
+      const sendRes = await sendBrevoOrFallbackEmail({
+        to: [{ email: recipient.email, name: recipient.displayName }],
+        subject,
+        htmlContent,
+        textContent: `Hello ${recipient.displayName},\n\n${message}\n\n${ctaLabel}: ${ctaUrl}`,
+        tags: ["tommzy-automation", targetType],
+      });
+
+      if (sendRes.success) {
+        sentCount += 1;
+        sentToList.push(recipient.email);
+      } else {
+        failedCount += 1;
+        lastErrorMsg = sendRes.error || "Delivery failed";
+      }
+
+      void recordEmailAuditLog({
+        id: `ELG_TOM_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        templateId: `tommzy_${targetType}`,
+        templateCode: "TOMMZY_AUTO",
+        templateName: `Tommzy Automated Email (${targetType})`,
+        recipientCategory:
+          recipient.role === "seller" || recipient.role === "logistics" ? recipient.role : "buyer",
+        classification: "transactional",
+        recipientEmail: recipient.email,
+        subject,
+        triggerEvent: "admin_tommzy_automation",
+        status: sendRes.success ? "sent" : "failed",
+        provider: sendRes.provider || "brevo",
+        error: sendRes.error,
+        retryCount: 0,
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    void recordAdminInboxEntry({
+      source: "email_dispatch",
+      fromName: "Tommzy Automation",
+      fromEmail: SOLE_EXECUTIVE_ADMIN_EMAIL,
+      toEmail: sentToList.slice(0, 5).join(", ") || cappedTargets[0].email,
+      subject,
+      message: `${message}\n\nDispatched to ${sentCount}/${cappedTargets.length} recipient(s).`,
+      status: "resolved",
+    });
+
+    const summary =
+      sentCount > 0
+        ? `Sent "${subject}" to ${sentCount} account(s)${failedCount > 0 ? ` (${failedCount} failed)` : ""}.`
+        : `Failed to send email(s): ${lastErrorMsg || "Check Brevo Email Engine configuration."}`;
+
+    return {
+      ok: sentCount > 0,
+      summary,
+      sentCount,
+      failedCount,
+      recipients: sentToList,
+      actionRecord: {
+        actionId,
+        type: sentCount > 0 ? "email_sent" : "email_failed",
+        status: sentCount > 0 ? "completed" : "failed",
+        title: sentCount > 0 ? `Dispatched ${sentCount} Email(s)` : "Email Dispatch Failed",
+        detail:
+          sentCount > 0
+            ? `Subject: "${subject}" — Delivered to ${sentToList.slice(0, 3).join(", ")}${sentToList.length > 3 ? ` +${sentToList.length - 3} more` : ""}`
+            : lastErrorMsg || "Unable to send emails. Check Brevo Email Engine.",
+        recipientCount: sentCount,
+        urlPath: "/?tab=admin&adminTab=email",
+      },
+    };
+  }
+
+  function buildConversationalFallback(
+    cleanPrompt: string,
+    contextList: AdminAiUserRecord[],
+    productsList: AdminAiProductRecord[],
+    platformHealth: PlatformHealthSummary
+  ) {
+    const clauses = cleanPrompt
+      .split(/\?+|;+|\band\b(?=\s+(?:what|which|who|show|find|list|tell|is|are|check|how|any|delete|send|email)\b)/i)
+      .map((c) => c.trim())
+      .filter((c) => c.length >= 3);
+    const activeClauses = clauses.length > 1 ? clauses : [cleanPrompt];
+
+    const matchedUsersMap = new Map<string, FormattedMatchedAiUser>();
+    const directTargetsMap = new Map<string, DirectAdminTarget>();
+    const matchedProductsMap = new Map<string, AdminAiProductRecord>();
+    let websiteIssues: WebsiteHealthIssue[] = [];
+    const answerSections: string[] = [];
+    const followUps = new Set<string>();
+    let totalUserMatches = 0;
+
+    const addTarget = (t: DirectAdminTarget) => {
+      if (t.urlPath && !directTargetsMap.has(t.urlPath)) {
+        directTargetsMap.set(t.urlPath, t);
+      }
+    };
+
+    for (const clause of activeClauses) {
+      const lc = clause.toLowerCase();
+      const wantsHealth = /\b(website|site|app|platform|problem|problems|issue|issues|error|errors|broken|bug|bugs|health|status|wrong)\b/.test(lc);
+      const wantsProduct = /\b(product|products|item|items|best selling|top selling|best product|catalog|merchandise|listing|listings)\b/.test(lc);
+
+      if (wantsHealth) {
+        websiteIssues = collectWebsiteHealthIssues(platformHealth, contextList, productsList);
+        websiteIssues.forEach((iss) => addTarget(iss.target));
+        if (websiteIssues.length === 0) {
+          answerSections.push("Website & Platform Health: Everything looks healthy right now — Brevo, Paystack, products, and logistics checks show no active alerts.");
+        } else {
+          const criticalCount = websiteIssues.filter((i) => i.severity === "critical").length;
+          const lines = websiteIssues
+            .slice(0, 5)
+            .map((iss) => `• [${iss.severity.toUpperCase()}] ${iss.title} — ${iss.detail}`);
+          answerSections.push(
+            `Website & Platform Health (${websiteIssues.length} finding${websiteIssues.length === 1 ? "" : "s"}${criticalCount ? `, ${criticalCount} critical` : ""}):\n${lines.join("\n")}`
+          );
+        }
+        followUps.add("Send reminder emails to incomplete profiles");
+      }
+
+      if (wantsProduct) {
+        const sortBy =
+          /\brevenue|earning|gross|money\b/.test(lc)
+            ? "revenue"
+            : /\bwishlist/.test(lc)
+              ? "wishlisted"
+              : /\bview|popular|traffic\b/.test(lc)
+                ? "viewed"
+                : /\brating|review\b/.test(lc)
+                  ? "rating"
+                  : /\bissue|broken|problem|stock|orphan\b/.test(lc)
+                    ? "issues"
+                    : "best_overall";
+        const prodRes = analyzeProductsCatalog(clause, productsList, { sortBy, limit: 6 });
+        prodRes.products.forEach((p) => matchedProductsMap.set(p.id, p));
+        prodRes.directTargets.forEach(addTarget);
+        answerSections.push(`Products Analysis:\n${prodRes.summary}`);
+        followUps.add("Show products with highest revenue or wishlists");
+      }
+
+      const wantsUsers =
+        !wantsHealth &&
+        !wantsProduct ||
+        /\b(user|users|buyer|buyers|seller|sellers|vendor|delivery|logistics|courier|reported|unverified|verified|wishlist|cart|bought|sold|delete|suspended|banned|profile|incomplete|someone)\b/.test(lc);
+
+      if (wantsUsers && !wantsProduct && !wantsHealth) {
+        const userRes = analyzeQueryAndFilterUsers(clause, contextList);
+        totalUserMatches = Math.max(totalUserMatches, userRes.totalMatchCount);
+        userRes.formattedMatches.forEach((u) => matchedUsersMap.set(u.uid, u));
+        userRes.directTargets.forEach(addTarget);
+        answerSections.push(userRes.answer);
+        userRes.followUpSuggestions.forEach((s) => followUps.add(s));
+      } else if (wantsUsers && (wantsProduct || wantsHealth)) {
+        const userRes = analyzeQueryAndFilterUsers(clause, contextList);
+        if (userRes.strictFilterActive || userRes.totalMatchCount > 0) {
+          totalUserMatches = Math.max(totalUserMatches, userRes.totalMatchCount);
+          userRes.formattedMatches.forEach((u) => matchedUsersMap.set(u.uid, u));
+          userRes.directTargets.forEach(addTarget);
+          answerSections.push(userRes.answer);
+        }
+      }
+    }
+
+    if (answerSections.length === 0) {
+      const fallbackUserRes = analyzeQueryAndFilterUsers(cleanPrompt, contextList);
+      totalUserMatches = fallbackUserRes.totalMatchCount;
+      fallbackUserRes.formattedMatches.forEach((u) => matchedUsersMap.set(u.uid, u));
+      fallbackUserRes.directTargets.forEach(addTarget);
+      answerSections.push(fallbackUserRes.answer);
+    }
+
+    const matchedUsers = Array.from(matchedUsersMap.values()).slice(0, 30);
+    return {
+      answer: answerSections.join("\n\n"),
+      matchedUsers,
+      totalMatchCount: Math.max(totalUserMatches, matchedUsers.length),
+      matchedProducts: Array.from(matchedProductsMap.values()).slice(0, 8),
+      websiteIssues,
+      executedActions: [] as TommzyActionRecord[],
+      followUpSuggestions: Array.from(followUps).slice(0, 4),
+      directTargets: Array.from(directTargetsMap.values()).slice(0, 6),
+      provider: "conversational-local",
+    };
+  }
+
+  async function runTommzyQuery(
+    cleanPrompt: string,
+    contextList: AdminAiUserRecord[],
+    options?: {
+      productsList?: AdminAiProductRecord[];
+      platformHealth?: PlatformHealthSummary;
+      history?: TommzyConversationTurn[];
+      channel?: "web" | "whatsapp" | "voice_note" | "voice_call";
+      channelKey?: string;
+      origin?: string;
+    }
+  ) {
+    const productsList = options?.productsList || tommzyCachedSnapshot.products || [];
+    const platformHealth = getEnrichedPlatformHealth(options?.platformHealth);
+    const origin = options?.origin || resolvePublicOrigin();
+    const channel = options?.channel || "web";
+    const channelMem = getChannelMemory(options?.channelKey);
+    const recentHistory =
+      options?.history && options.history.length > 0 ? options.history.slice(-10) : channelMem.turns.slice(-10);
+
+    // Quick safety handling for a direct account deletion prompt without AI or when following up "Which account?"
+    const lowerPrompt = cleanPrompt.toLowerCase().trim();
+    const looksLikeBareDelete =
+      /\b(delete|remove|terminate)\b.*\b(account|user|profile|seller|buyer|courier|logistics)\b/i.test(cleanPrompt) &&
+      !/@/.test(cleanPrompt) &&
+      !/\busr-[a-z0-9]{4,}\b/i.test(cleanPrompt) &&
+      cleanPrompt.trim().split(/\s+/).length <= 7 &&
+      !channelMem.awaitingDeleteDetails;
+
+    if (!sharedTommzyAi) {
+      if (looksLikeBareDelete) {
+        if (options?.channelKey) {
+          appendChannelTurn(
+            options.channelKey,
+            cleanPrompt,
+            "Sure — which specific account would you like me to delete? Please share their full name, email address, phone number, or USR code.",
+            { awaitingDeleteDetails: true, pendingDeleteReason: cleanPrompt }
+          );
+        }
+        return {
+          answer:
+            "Sure — which specific account would you like me to delete? Share their full name, email address, phone number, or USR code and I will pull up and delete that exact account.",
+          matchedUsers: [] as FormattedMatchedAiUser[],
+          totalMatchCount: 0,
+          matchedProducts: [] as AdminAiProductRecord[],
+          websiteIssues: [] as WebsiteHealthIssue[],
+          executedActions: [
+            {
+              actionId: `ask_del_${Date.now()}`,
+              type: "delete_account_confirm" as const,
+              status: "needs_confirmation" as const,
+              title: "Specify Account to Delete",
+              detail: "Reply with the user's name, email, phone number, or USR code.",
+            },
+          ],
+          followUpSuggestions: ["Delete account by email", "Show reported users first"],
+          directTargets: [] as DirectAdminTarget[],
+          provider: "local-index",
+        };
+      }
+
+      if (channelMem.awaitingDeleteDetails) {
+        const resAcc = resolveAccountForAction(cleanPrompt, contextList);
+        if (resAcc.status === "exact") {
+          const target = resAcc.matches[0];
+          const act = await executeServerOrQueueAccountDeletion(
+            target,
+            channelMem.pendingDeleteReason || "Admin requested via Tommzy",
+            channel
+          );
+          if (options?.channelKey) {
+            appendChannelTurn(options.channelKey, cleanPrompt, act.detail, { awaitingDeleteDetails: false });
+          }
+          return {
+            answer: act.detail,
+            matchedUsers: [formatMatchedUser(target, cleanPrompt)],
+            totalMatchCount: 1,
+            matchedProducts: [] as AdminAiProductRecord[],
+            websiteIssues: [] as WebsiteHealthIssue[],
+            executedActions: [act],
+            followUpSuggestions: ["Check website health", "Show remaining reported users"],
+            directTargets: [],
+            provider: "local-action",
+          };
+        }
+      }
+
+      const fallbackRes = buildConversationalFallback(cleanPrompt, contextList, productsList, platformHealth);
+      if (options?.channelKey) {
+        appendChannelTurn(options.channelKey, cleanPrompt, fallbackRes.answer);
+      }
+      return fallbackRes;
+    }
+
+    // Stateful Tool Accumulators across Gemini's function-call rounds
+    const collectedUsersMap = new Map<string, FormattedMatchedAiUser>();
+    const collectedProductsMap = new Map<string, AdminAiProductRecord>();
+    let collectedWebsiteIssues: WebsiteHealthIssue[] = [];
+    const collectedDirectTargetsMap = new Map<string, DirectAdminTarget>();
+    const executedActions: TommzyActionRecord[] = [];
+    let maxUserMatches = 0;
+
+    const addDirectTarget = (t?: DirectAdminTarget | null) => {
+      if (t && t.urlPath && !collectedDirectTargetsMap.has(t.urlPath)) {
+        collectedDirectTargetsMap.set(t.urlPath, t);
+      }
+    };
+
+    const tools = [
+      {
+        type: "function" as const,
+        name: "audit_users",
+        description:
+          "Search and filter Shopiversity buyers, sellers, delivery partners (logistics), suspended/banned users, verification status, reported accounts, disputes, wishlists, views, carts, orders, and deleted archives.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: {
+              type: "string",
+              description: "Specific user search or filter question (e.g., 'reported users', 'unverified sellers', 'buyers with wishlist items', or a specific name/email/USR code).",
+            },
+            limit: {
+              type: "number",
+              description: "Maximum number of matched user records to inspect (default 15, max 30).",
+            },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "analyze_products",
+        description:
+          "Inspect the Shopiversity product catalog to identify the best product overall, top revenue earners, most sold, most wishlisted, most viewed, highest rated, or listings with problems (orphans, out of stock, missing images).",
+        parameters: {
+          type: "object",
+          properties: {
+            query: {
+              type: "string",
+              description: "Product name, category, or filter phrase (optional).",
+            },
+            sortBy: {
+              type: "string",
+              description: "One of: overall, revenue, units_sold, wishlisted, viewed, rating, issues.",
+            },
+            limit: {
+              type: "number",
+              description: "Number of products to return (default 6).",
+            },
+          },
+          required: ["sortBy"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "diagnose_website_health",
+        description:
+          "Audit website & platform operational health: Brevo email gateway errors/failed dispatches, Paystack payments, open reports, escrow disputes, pending 5-working-day seller compensations, logistics couriers missing ₦5,000 bond, orphaned/missing-image products, unverified sellers with live items, pending payouts, and unread support inbox.",
+        parameters: {
+          type: "object",
+          properties: {
+            focusCategory: {
+              type: "string",
+              description: "Optional focus filter like Email, Payments, Logistics, Products, Reports & Disputes, Support, Users, or All.",
+            },
+          },
+        },
+      },
+      {
+        type: "function" as const,
+        name: "send_automated_email",
+        description:
+          "Send a real email via Shopiversity's Brevo email system to either a specific user or an automated target group (incomplete_profiles, unverified_users, logistics_missing_deposit, reported_users).",
+        parameters: {
+          type: "object",
+          properties: {
+            targetType: {
+              type: "string",
+              description: "One of: single_user, incomplete_profiles, unverified_users, logistics_missing_deposit, reported_users.",
+            },
+            identifier: {
+              type: "string",
+              description: "Required when targetType is single_user: user's email, USR code, UID, or exact display name.",
+            },
+            subject: {
+              type: "string",
+              description: "Email subject line.",
+            },
+            message: {
+              type: "string",
+              description: "Clear, polite email body text.",
+            },
+            ctaLabel: {
+              type: "string",
+              description: "Optional call-to-action button label.",
+            },
+            ctaPath: {
+              type: "string",
+              description: "Optional website relative path for CTA button (e.g. '/?tab=profile').",
+            },
+          },
+          required: ["targetType", "subject", "message"],
+        },
+      },
+      {
+        type: "function" as const,
+        name: "manage_account_deletion",
+        description:
+          "Handles deleting a user account. Call with action='request_details' when the admin says delete an account without naming who. Call with action='execute' ONLY once the admin has provided the identifying details (name, email, phone, or USR code) to locate and delete that account.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              description: "request_details | lookup | execute",
+            },
+            targetIdentifier: {
+              type: "string",
+              description: "Full name, email address, phone number, UID, or USR-... code of the account to inspect or delete.",
+            },
+            reason: {
+              type: "string",
+              description: "Brief reason for account deletion.",
+            },
+          },
+          required: ["action"],
+        },
+      },
+    ];
+
+    const historyTranscript =
+      recentHistory.length > 0
+        ? `Recent Conversation History:\n${recentHistory
+            .map((t) => `${t.role === "user" ? "Admin" : "Tommzy"}: ${t.text}`)
+            .join("\n")}\n\n`
+        : "";
+
+    const quickStats = {
+      totalUsersAndArchives: contextList.length,
+      buyers: contextList.filter((u) => !u.isDeleted && u.role === "buyer").length,
+      sellers: contextList.filter((u) => !u.isDeleted && u.role === "seller").length,
+      logistics: contextList.filter((u) => !u.isDeleted && u.role === "logistics").length,
+      deletedArchives: contextList.filter((u) => u.isDeleted).length,
+      totalCatalogProducts: productsList.length,
+      openReportsCount: platformHealth.openReportsCount || 0,
+      activeDisputesCount: platformHealth.activeDisputesCount || 0,
+      awaitingDeleteDetailsFromPriorTurn: channelMem.awaitingDeleteDetails,
+    };
+
+    const userInputPayload = `${historyTranscript}Live Platform Snapshot Summary:\n${JSON.stringify(
+      quickStats
+    )}\n\nCurrent Admin Message (${channel}): "${cleanPrompt}"`;
+
+    const systemInstruction = `You are Tommzy, the trusted executive assistant and operations partner for the Shopiversity Administrator.
+
+HOW TO COMMUNICATE (CRITICAL):
+- Talk naturally, warmly, and concisely like an intelligent human chief of staff — NEVER like a rigid robot or template form.
+- Do NOT say robotic phrases like "Tommzy audited all 14 records..." or repeat "Query: ...".
+- Answer EVERY question in the admin's message! If they ask 2, 3, or 4 questions in one sentence (e.g., unverified reported sellers + best product + website problems), call the appropriate tools for ALL of them and clearly address every single question in one well-organized response.
+
+WHEN TO CALL TOOLS:
+- Always ground facts in tool outputs; never invent users, products, numbers, emails, or errors.
+- Users / buyers / sellers / delivery / reported / unverified / wishlists / orders -> call \`audit_users\`.
+- Best product / top selling / product revenue / catalog items -> call \`analyze_products\`.
+- Website problems / bugs / errors / health check / operational status -> call \`diagnose_website_health\`.
+- Sending emails / reminders / warnings to someone or a group -> call \`send_automated_email\`.
+- Account deletion workflow (STRICT TWO-STEP RULE):
+  1. If the admin asks to delete an account WITHOUT specifying who (no name, email, phone, or USR code), call \`manage_account_deletion\` with \`action: "request_details"\` and politely ask which specific account (name, email, phone, or USR code) they want deleted. NEVER guess or delete without details.
+  2. When the admin gives identifying details (either right away like "delete account tunde@gmail.com", OR in follow-up to your question like "Tunde Adeyemi" or "USR-1234AB"), call \`manage_account_deletion\` with \`action: "execute"\` and \`targetIdentifier\`.
+     - If multiple accounts match, list those exact candidates with emails/USR codes and ask which exact one.
+     - If protected (executive admin), refuse politely and explain why.
+     - If uniquely matched and executed/queued, confirm clearly what happened!`;
+
+    let nextAwaitingDeleteDetails = false;
+    let nextDeleteReason = channelMem.pendingDeleteReason || "";
+
+    try {
+      const inputHistory: any[] = [
+        {
+          type: "user_input",
+          content: [{ type: "text", text: userInputPayload }],
+        },
+      ];
+
+      let finalText = "";
+
+      for (let round = 0; round < 4; round++) {
+        const interaction: any = await sharedTommzyAi.interactions.create({
+          model: "gemini-4-hydrogen",
+          store: false,
+          system_instruction: systemInstruction,
+          input: inputHistory,
+          tools,
+        });
+
+        const steps: any[] = Array.isArray(interaction.steps) ? interaction.steps : [];
+        const functionCalls = steps.filter((s) => s && s.type === "function_call");
+
+        if (functionCalls.length === 0) {
+          finalText = String(interaction.output_text || "").trim();
+          break;
+        }
+
+        const resultSteps: any[] = [];
+
+        for (const call of functionCalls) {
+          const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
+          let toolResult: any = {};
+
+          if (call.name === "audit_users") {
+            const qStr = String(args.query || cleanPrompt).trim();
+            const cap = Math.min(30, Math.max(5, Number(args.limit || 18)));
+            const res = analyzeQueryAndFilterUsers(qStr, contextList);
+            maxUserMatches = Math.max(maxUserMatches, res.totalMatchCount);
+            res.formattedMatches.slice(0, cap).forEach((m) => collectedUsersMap.set(m.uid, m));
+            res.directTargets.forEach(addDirectTarget);
+            toolResult = {
+              totalMatchCount: res.totalMatchCount,
+              summary: res.answer,
+              matchedUsers: res.formattedMatches.slice(0, cap).map((u) => ({
+                uid: u.uid,
+                userCode: u.userCode,
+                displayName: u.displayName,
+                email: u.email,
+                role: u.role,
+                isVerified: u.isVerified,
+                isProfileComplete: u.isProfileComplete,
+                isSuspended: u.isSuspended,
+                isBanned: u.isBanned,
+                isDeleted: u.isDeleted,
+                reportCount: u.reportCount,
+                activeReportCount: u.activeReportCount,
+                highlight: `${u.highlightLabel}: ${u.highlightValue}`,
+                reason: u.reason,
+              })),
+            };
+          } else if (call.name === "analyze_products") {
+            const qStr = String(args.query || "").trim();
+            const sortBy = String(args.sortBy || "overall") as any;
+            const limitNum = Math.min(12, Math.max(3, Number(args.limit || 6)));
+            const res = analyzeProductsCatalog(qStr, productsList, { sortBy, limit: limitNum });
+            res.products.forEach((p) => collectedProductsMap.set(p.id, p));
+            res.directTargets.forEach(addDirectTarget);
+            toolResult = {
+              totalMatchingProducts: res.totalCount,
+              summary: res.summary,
+              topProducts: res.products.map((p) => ({
+                id: p.id,
+                name: p.name,
+                category: p.category,
+                priceNgn: p.price,
+                stock: p.stock,
+                unitsSold: p.unitsSold,
+                revenueNgn: p.revenueNgn,
+                wishlistCount: p.wishlistCount,
+                viewCount: p.viewCount,
+                cartCount: p.cartCount,
+                rating: p.rating,
+                sellerName: p.sellerName,
+                sellerCode: p.sellerCode,
+                sellerVerified: p.sellerVerified,
+                issues: p.issues || [],
+              })),
+            };
+          } else if (call.name === "diagnose_website_health") {
+            const allIssues = collectWebsiteHealthIssues(platformHealth, contextList, productsList);
+            const focus = String(args.focusCategory || "").trim().toLowerCase();
+            const filtered =
+              focus && focus !== "all"
+                ? allIssues.filter(
+                    (i) =>
+                      i.category.toLowerCase().includes(focus) ||
+                      i.title.toLowerCase().includes(focus) ||
+                      i.detail.toLowerCase().includes(focus)
+                  )
+                : allIssues;
+            const selected = filtered.length > 0 ? filtered : allIssues;
+            collectedWebsiteIssues = selected;
+            selected.forEach((iss) => addDirectTarget(iss.target));
+            toolResult = {
+              totalIssuesFound: selected.length,
+              criticalCount: selected.filter((i) => i.severity === "critical").length,
+              warningCount: selected.filter((i) => i.severity === "warning").length,
+              healthChecks: {
+                brevoConfigured: platformHealth.brevoConfigured,
+                brevoLastError: platformHealth.brevoLastError,
+                paystackConfigured: platformHealth.paystackConfigured,
+                adminDbAuthorized: platformHealth.adminDbAuthorized,
+                whatsappConfigured: platformHealth.whatsappConfigured,
+              },
+              issues: selected.map((i) => ({
+                severity: i.severity,
+                category: i.category,
+                title: i.title,
+                detail: i.detail,
+                actionLabel: i.target.label,
+              })),
+            };
+          } else if (call.name === "send_automated_email") {
+            const dispatchRes = await executeAutomatedEmailDispatch({
+              targetType: args.targetType,
+              identifier: args.identifier,
+              subject: args.subject,
+              message: args.message,
+              ctaLabel: args.ctaLabel,
+              ctaPath: args.ctaPath,
+              contextList,
+              origin,
+            });
+            executedActions.push(dispatchRes.actionRecord);
+            toolResult = {
+              ok: dispatchRes.ok,
+              summary: dispatchRes.summary,
+              sentCount: dispatchRes.sentCount,
+              failedCount: dispatchRes.failedCount,
+              recipients: dispatchRes.recipients.slice(0, 10),
+            };
+          } else if (call.name === "manage_account_deletion") {
+            const action = String(args.action || "lookup").toLowerCase();
+            const ident = String(args.targetIdentifier || "").trim();
+            const delReason = String(args.reason || "Requested by Admin via Tommzy").trim();
+
+            if (action === "request_details" || !ident) {
+              nextAwaitingDeleteDetails = true;
+              nextDeleteReason = delReason;
+              executedActions.push({
+                actionId: `ask_del_${Date.now()}`,
+                type: "delete_account_confirm",
+                status: "needs_confirmation",
+                title: "Specify Account to Delete",
+                detail: "Waiting for user name, email, phone number, or USR code.",
+              });
+              toolResult = {
+                status: "needs_details",
+                instruction:
+                  "Ask the admin politely which specific account they want deleted (full name, email address, phone number, or USR code).",
+              };
+            } else {
+              const resolved = resolveAccountForAction(ident, contextList);
+              if (resolved.status === "none") {
+                nextAwaitingDeleteDetails = true;
+                toolResult = {
+                  status: "not_found",
+                  instruction: `No active user matched "${ident}". Ask the admin to verify the email, full name, or USR code.`,
+                };
+              } else if (resolved.status === "protected") {
+                const blockedTarget = resolved.matches[0];
+                const act = await executeServerOrQueueAccountDeletion(blockedTarget, delReason, channel);
+                executedActions.push(act);
+                toolResult = { status: "blocked", message: act.detail };
+              } else if (resolved.status === "ambiguous") {
+                nextAwaitingDeleteDetails = true;
+                resolved.matches.slice(0, 5).forEach((m) => {
+                  const fmt = formatMatchedUser(m, ident);
+                  collectedUsersMap.set(fmt.uid, fmt);
+                });
+                toolResult = {
+                  status: "ambiguous",
+                  candidates: resolved.matches.slice(0, 5).map((m) => ({
+                    displayName: m.displayName,
+                    email: m.email,
+                    userCode: m.userCode,
+                    role: m.role,
+                  })),
+                  instruction: "List these matching accounts and ask the admin which exact email or USR code should be deleted.",
+                };
+              } else {
+                const target = resolved.matches[0];
+                const act = await executeServerOrQueueAccountDeletion(target, delReason, channel);
+                executedActions.push(act);
+                const fmt = formatMatchedUser(target, ident);
+                collectedUsersMap.set(fmt.uid, fmt);
+                nextAwaitingDeleteDetails = false;
+                toolResult = {
+                  status: act.status,
+                  deletedAccount: {
+                    uid: target.uid,
+                    displayName: target.displayName,
+                    email: target.email,
+                    userCode: target.userCode,
+                    role: target.role,
+                  },
+                  message: act.detail,
+                };
+              }
+            }
+          }
+
+          resultSteps.push({
+            type: "function_result" as const,
+            call_id: call.id,
+            name: call.name,
+            result: JSON.stringify(toolResult),
+          });
+        }
+
+        inputHistory.push(...steps, ...resultSteps);
+      }
+
+      if (!finalText) {
+        const fb = buildConversationalFallback(cleanPrompt, contextList, productsList, platformHealth);
+        finalText = fb.answer;
+      }
+
+      const matchedUsers = Array.from(collectedUsersMap.values()).slice(0, 30);
+      const matchedProducts = Array.from(collectedProductsMap.values()).slice(0, 8);
+      const directTargets = Array.from(collectedDirectTargetsMap.values()).slice(0, 6);
+
+      const followUpSuggestions: string[] = [];
+      if (collectedWebsiteIssues.some((i) => i.id === "user_incomplete_profiles")) {
+        followUpSuggestions.push("Send reminder emails to all incomplete profiles");
+      }
+      if (matchedProducts.length > 0) {
+        followUpSuggestions.push("Show products with highest revenue or wishlists");
+      }
+      if (matchedUsers.some((u) => !u.isVerified)) {
+        followUpSuggestions.push("Inspect unverified sellers with live items");
+      }
+      if (followUpSuggestions.length < 3) {
+        followUpSuggestions.push("Is there any other problem on the website?");
+      }
+
+      if (options?.channelKey) {
+        appendChannelTurn(options.channelKey, cleanPrompt, finalText, {
+          awaitingDeleteDetails: nextAwaitingDeleteDetails,
+          pendingDeleteReason: nextDeleteReason,
+        });
       }
 
       return {
-        answer:
-          typeof parsed.answer === "string" && parsed.answer.trim()
-            ? parsed.answer.trim()
-            : analysis.answer,
-        matchedUsers: verifiedMatches,
-        totalMatchCount: analysis.strictFilterActive
-          ? analysis.totalMatchCount
-          : Math.max(verifiedMatches.length, analysis.totalMatchCount),
-        followUpSuggestions:
-          Array.isArray(parsed.followUpSuggestions) && parsed.followUpSuggestions.length > 0
-            ? parsed.followUpSuggestions
-            : analysis.followUpSuggestions,
-        directTargets: analysis.directTargets,
+        answer: finalText,
+        matchedUsers,
+        totalMatchCount: Math.max(maxUserMatches, matchedUsers.length),
+        matchedProducts,
+        websiteIssues: collectedWebsiteIssues,
+        executedActions,
+        followUpSuggestions: followUpSuggestions.slice(0, 4),
+        directTargets,
         provider: "gemini-4-hydrogen",
       };
     } catch (aiErr: any) {
-      console.warn("[TOMMZY QUERY] Falling back to strict local index:", aiErr?.message || aiErr);
-      return buildFallbackPayload();
+      console.warn("[TOMMZY AGENT] Falling back to conversational local analyzer:", aiErr?.message || aiErr);
+      const fb = buildConversationalFallback(cleanPrompt, contextList, productsList, platformHealth);
+      if (options?.channelKey) {
+        appendChannelTurn(options.channelKey, cleanPrompt, fb.answer);
+      }
+      return fb;
     }
   }
 
   function formatWhatsAppTommzyReply(
-    promptText: string,
+    _promptText: string,
     result: Awaited<ReturnType<typeof runTommzyQuery>>,
     origin: string
   ): string {
     const lines: string[] = [];
-    lines.push(`*Tommzy · Shopiversity Admin Intelligence*`);
-    lines.push(`Query: _"${promptText.slice(0, 140)}"_`);
-    lines.push("");
     lines.push(result.answer);
+
+    if (result.executedActions && result.executedActions.length > 0) {
+      lines.push("");
+      lines.push("*Actions:*");
+      result.executedActions.slice(0, 3).forEach((act) => {
+        lines.push(`• ${act.title}: ${act.detail}`);
+      });
+    }
+
+    if (result.matchedProducts && result.matchedProducts.length > 0) {
+      lines.push("");
+      lines.push("*Top Products:*");
+      result.matchedProducts.slice(0, 3).forEach((p, i) => {
+        lines.push(
+          `${i + 1}. *${p.name}* (₦${Number(p.price || 0).toLocaleString()}) · ${p.unitsSold} sold · ${p.wishlistCount} wishlists`
+        );
+      });
+    }
+
+    if (result.websiteIssues && result.websiteIssues.length > 0) {
+      lines.push("");
+      lines.push("*Website Alerts:*");
+      result.websiteIssues.slice(0, 3).forEach((iss) => {
+        lines.push(`• [${iss.severity.toUpperCase()}] ${iss.title} -> ${origin}${iss.target.urlPath}`);
+      });
+    }
 
     if (result.matchedUsers.length > 0) {
       lines.push("");
-      lines.push(`*Matched Users (${result.totalMatchCount}):*`);
-      result.matchedUsers.slice(0, 5).forEach((u, i) => {
+      lines.push(`*Matching Accounts (${result.totalMatchCount}):*`);
+      result.matchedUsers.slice(0, 4).forEach((u, i) => {
         const directUrl = `${origin}${u.directUrlPath || `/?tab=admin&dossier=${encodeURIComponent(u.uid)}`}`;
         lines.push(
           `${i + 1}. *${u.displayName}* (${u.userCode || u.uid}) · ${u.role}\n   ${u.highlightLabel}: ${u.highlightValue}\n   Open ${u.directSectionLabel}: ${directUrl}`
@@ -11756,9 +12849,9 @@ ${boundedCandidatesJson}`,
     }
 
     const tabTargets = (result.directTargets || []).filter((t) => t.type === "admin_tab").slice(0, 2);
-    if (tabTargets.length > 0) {
+    if (tabTargets.length > 0 && (!result.websiteIssues || result.websiteIssues.length === 0)) {
       lines.push("");
-      lines.push(`*Direct Admin Jump Links:*`);
+      lines.push(`*Quick Jump Links:*`);
       tabTargets.forEach((t) => {
         lines.push(`• ${t.label}: ${origin}${t.urlPath}`);
       });
@@ -11801,7 +12894,7 @@ ${boundedCandidatesJson}`,
             annotations: [
               {
                 type: "speech_metadata",
-                style: "Clear, helpful, authoritative executive intelligence assistant named Tommzy",
+                style: "Warm, sharp, natural human-sounding executive assistant named Tommzy",
               },
             ],
           },
@@ -11894,7 +12987,7 @@ ${boundedCandidatesJson}`,
     if ("error" in authCheck) {
       return res.status(authCheck.status).json({ error: authCheck.error });
     }
-    const { usersContext } = req.body || {};
+    const { usersContext, productsContext, platformHealth } = req.body || {};
     if (!Array.isArray(usersContext)) {
       return res.status(400).json({ error: "usersContext array is required." });
     }
@@ -11902,17 +12995,66 @@ ${boundedCandidatesJson}`,
       updatedAt: new Date().toISOString(),
       syncedByEmail: authCheck.email,
       users: usersContext.slice(0, 600),
+      products: Array.isArray(productsContext) ? productsContext.slice(0, 300) : tommzyCachedSnapshot.products,
+      platformHealth: getEnrichedPlatformHealth(platformHealth),
     };
-    try {
-      fs.writeFileSync(TOMMZY_SNAPSHOT_FILE, JSON.stringify(tommzyCachedSnapshot), "utf-8");
-    } catch {
-      // Non-fatal
-    }
+    persistTommzySnapshot();
     return res.status(200).json({
       success: true,
       syncedCount: tommzyCachedSnapshot.users.length,
+      syncedProductsCount: tommzyCachedSnapshot.products.length,
       updatedAt: tommzyCachedSnapshot.updatedAt,
     });
+  });
+
+  app.get("/api/admin/tommzy-pending-actions", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    lastAdminClientPollAt = Date.now();
+    const pending = tommzyPendingActions.filter((a) => a.status === "pending");
+    return res.status(200).json({
+      success: true,
+      actions: pending,
+    });
+  });
+
+  app.post("/api/admin/tommzy-action-ack", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { actionId, status, resultMessage, targetUid } = req.body || {};
+    const cleanId = String(actionId || "").trim();
+    const cleanStatus = status === "failed" ? "failed" : "completed";
+    if (!cleanId) {
+      return res.status(400).json({ error: "actionId is required." });
+    }
+
+    const idx = tommzyPendingActions.findIndex((a) => a.actionId === cleanId);
+    if (idx !== -1) {
+      tommzyPendingActions[idx] = {
+        ...tommzyPendingActions[idx],
+        status: cleanStatus,
+        resultMessage: String(resultMessage || ""),
+        updatedAt: new Date().toISOString(),
+      };
+      persistTommzyPendingActions();
+    }
+
+    const resolvedUid = String(targetUid || tommzyPendingActions[idx]?.targetUid || "").trim();
+    if (cleanStatus === "completed" && resolvedUid) {
+      tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+        u.uid === resolvedUid ? { ...u, isDeleted: true, status: "deleted_archived" } : u
+      );
+      tommzyCachedSnapshot.products = tommzyCachedSnapshot.products.filter(
+        (p) => p.sellerId !== resolvedUid
+      );
+      persistTommzySnapshot();
+    }
+
+    return res.status(200).json({ success: true });
   });
 
   app.get("/api/admin/tommzy-status", async (req, res) => {
@@ -11928,6 +13070,7 @@ ${boundedCandidatesJson}`,
       authorizedWhatsAppNumbers: authorizedNumbers,
       primaryWhatsAppNumberDisplay: "+234 814 720 4142",
       syncedUsersCount: tommzyCachedSnapshot.users.length,
+      syncedProductsCount: tommzyCachedSnapshot.products.length,
       snapshotUpdatedAt: tommzyCachedSnapshot.updatedAt || null,
       metaCloudConfigured: Boolean(
         (process.env.WHATSAPP_ACCESS_TOKEN || "").trim() &&
@@ -11959,22 +13102,27 @@ ${boundedCandidatesJson}`,
     if ("error" in authCheck) {
       return res.status(authCheck.status).json({ error: authCheck.error });
     }
-    const { prompt, usersContext } = req.body || {};
+    const { prompt, usersContext, productsContext, platformHealth, conversationHistory } = req.body || {};
     const cleanPrompt = String(prompt || "").trim();
     if (!cleanPrompt) {
       return res.status(400).json({ error: "Query prompt is required." });
     }
 
-    const contextList = await resolveTommzyContextDataset(usersContext);
-    if (Array.isArray(usersContext) && usersContext.length > 0) {
-      tommzyCachedSnapshot = {
-        updatedAt: new Date().toISOString(),
-        syncedByEmail: authCheck.email,
-        users: contextList,
-      };
-    }
+    const origin = resolvePublicOrigin(req);
+    const dataset = await resolveTommzyContextDataset(usersContext, productsContext, platformHealth);
+    const history: TommzyConversationTurn[] = Array.isArray(conversationHistory)
+      ? conversationHistory
+          .filter((h: any) => h && (h.role === "user" || h.role === "assistant") && typeof h.text === "string")
+          .slice(-10)
+      : [];
 
-    const result = await runTommzyQuery(cleanPrompt, contextList);
+    const result = await runTommzyQuery(cleanPrompt, dataset.users, {
+      productsList: dataset.products,
+      platformHealth: dataset.platformHealth,
+      history,
+      channel: "web",
+      origin,
+    });
     return res.status(200).json({ success: true, ...result });
   });
 
@@ -11983,19 +13131,39 @@ ${boundedCandidatesJson}`,
     if ("error" in authCheck) {
       return res.status(authCheck.status).json({ error: authCheck.error });
     }
-    const { audioBase64, mimeType, usersContext, includeAudioReply } = req.body || {};
+    const {
+      audioBase64,
+      mimeType,
+      usersContext,
+      productsContext,
+      platformHealth,
+      conversationHistory,
+      includeAudioReply,
+    } = req.body || {};
     const cleanAudio = String(audioBase64 || "").trim();
     if (!cleanAudio) {
       return res.status(400).json({ error: "Audio voice note data is required." });
     }
 
     try {
+      const origin = resolvePublicOrigin(req);
       const transcript = await transcribeAudioWithTommzy(cleanAudio, String(mimeType || "audio/webm"));
       if (!transcript) {
         return res.status(422).json({ error: "Could not detect speech in the voice note. Please try again." });
       }
-      const contextList = await resolveTommzyContextDataset(usersContext);
-      const result = await runTommzyQuery(transcript, contextList);
+      const dataset = await resolveTommzyContextDataset(usersContext, productsContext, platformHealth);
+      const history: TommzyConversationTurn[] = Array.isArray(conversationHistory)
+        ? conversationHistory
+            .filter((h: any) => h && (h.role === "user" || h.role === "assistant") && typeof h.text === "string")
+            .slice(-10)
+        : [];
+      const result = await runTommzyQuery(transcript, dataset.users, {
+        productsList: dataset.products,
+        platformHealth: dataset.platformHealth,
+        history,
+        channel: "voice_note",
+        origin,
+      });
       const replyAudioBase64 = includeAudioReply
         ? await synthesizeTommzySpeechWav(result.answer)
         : null;
@@ -12037,7 +13205,15 @@ ${boundedCandidatesJson}`,
     if ("error" in authCheck) {
       return res.status(authCheck.status).json({ error: authCheck.error });
     }
-    const { prompt, audioBase64, mimeType, usersContext, sendToRealWhatsApp } = req.body || {};
+    const {
+      prompt,
+      audioBase64,
+      mimeType,
+      usersContext,
+      productsContext,
+      platformHealth,
+      sendToRealWhatsApp,
+    } = req.body || {};
     const origin = resolvePublicOrigin(req);
     let finalPrompt = String(prompt || "").trim();
     let inputType: "text" | "voice_note" = "text";
@@ -12050,8 +13226,14 @@ ${boundedCandidatesJson}`,
       if (!finalPrompt) {
         return res.status(400).json({ error: "Enter a message or record a voice note to ask Tommzy." });
       }
-      const contextList = await resolveTommzyContextDataset(usersContext);
-      const result = await runTommzyQuery(finalPrompt, contextList);
+      const dataset = await resolveTommzyContextDataset(usersContext, productsContext, platformHealth);
+      const result = await runTommzyQuery(finalPrompt, dataset.users, {
+        productsList: dataset.products,
+        platformHealth: dataset.platformHealth,
+        channel: "whatsapp",
+        channelKey: "wa_2348147204142",
+        origin,
+      });
       const formattedMessage = formatWhatsAppTommzyReply(finalPrompt, result, origin);
 
       let dispatchStatus: { sent: boolean; reason?: string } = { sent: false };
@@ -12166,25 +13348,30 @@ ${boundedCandidatesJson}`,
             if (!promptText) {
               await sendMetaWhatsAppReply(
                 fromDigits,
-                "Hi! I am Tommzy. Send me a text question or tap the mic to send a voice note about any Shopiversity user, report, verification, wishlist, or order."
+                "Hey! Tommzy here. Ask me anything by text or voice note — users, best products, website health issues, sending emails, or managing accounts."
               );
               continue;
             }
 
-            // If user asks to call Tommzy inside WhatsApp, provide direct live call web link + voice reply
             const wantsLiveCallLink = /^(call|call tommzy|voice call|ring me)\b/i.test(promptText);
             if (wantsLiveCallLink) {
               const callUrl = `${origin}/?tab=admin&adminTab=ai-assistant&tommzyCall=1`;
               await sendMetaWhatsAppReply(
                 fromDigits,
-                `Tap here to start a live voice call with Tommzy right now: ${callUrl}\n\nOr tap & hold the WhatsApp mic icon to send me a voice note directly here!`,
-                await synthesizeTommzySpeechWav("Hello! This is Tommzy. Tap the link I sent to talk live, or send me a voice note right here on WhatsApp and I will answer immediately.")
+                `Tap here to talk live with me right now: ${callUrl}\n\nOr tap & hold the WhatsApp mic icon to send me a voice note directly here!`,
+                await synthesizeTommzySpeechWav("Hey! This is Tommzy. Tap the link I sent to talk live, or send me a voice note right here on WhatsApp.")
               );
               continue;
             }
 
-            const contextList = await resolveTommzyContextDataset();
-            const result = await runTommzyQuery(promptText, contextList);
+            const dataset = await resolveTommzyContextDataset();
+            const result = await runTommzyQuery(promptText, dataset.users, {
+              productsList: dataset.products,
+              platformHealth: dataset.platformHealth,
+              channel: "whatsapp",
+              channelKey: `wa_${fromDigits}`,
+              origin,
+            });
             const replyText = formatWhatsAppTommzyReply(promptText, result, origin);
             const replyAudio = inputType === "voice_note" ? await synthesizeTommzySpeechWav(result.answer) : null;
 
@@ -12261,11 +13448,17 @@ ${boundedCandidatesJson}`,
         return res
           .status(200)
           .type("text/xml")
-          .send("<Response><Message>Hi! Tommzy is ready. Ask a question by text or voice note.</Message></Response>");
+          .send("<Response><Message>Hey! Tommzy is ready. Ask me anything by text or voice note.</Message></Response>");
       }
 
-      const contextList = await resolveTommzyContextDataset();
-      const result = await runTommzyQuery(promptText, contextList);
+      const dataset = await resolveTommzyContextDataset();
+      const result = await runTommzyQuery(promptText, dataset.users, {
+        productsList: dataset.products,
+        platformHealth: dataset.platformHealth,
+        channel: "whatsapp",
+        channelKey: `wa_${fromDigits}`,
+        origin,
+      });
       const replyText = formatWhatsAppTommzyReply(promptText, result, origin);
 
       recordTommzyWhatsAppLog({
@@ -12313,7 +13506,7 @@ ${boundedCandidatesJson}`,
       .status(200)
       .type("text/xml")
       .send(
-        `<Response><Gather input="speech" action="${escapeHtml(origin)}/api/voice/twilio-gather" method="POST" speechTimeout="auto"><Say>Hello, this is Tommzy, your Shopiversity Admin assistant. Ask me anything about users, reports, verification, or deliveries.</Say></Gather><Say>I did not catch that. Goodbye.</Say></Response>`
+        `<Response><Gather input="speech" action="${escapeHtml(origin)}/api/voice/twilio-gather" method="POST" speechTimeout="auto"><Say>Hello, this is Tommzy. Ask me anything about users, best products, website health issues, sending emails, or managing accounts.</Say></Gather><Say>I did not catch that. Goodbye.</Say></Response>`
       );
   });
 
@@ -12330,9 +13523,15 @@ ${boundedCandidatesJson}`,
         .send('<Response><Say>I did not hear a question. Please call back anytime.</Say><Hangup/></Response>');
     }
     const origin = resolvePublicOrigin(req);
-    const contextList = await resolveTommzyContextDataset();
-    const result = await runTommzyQuery(speechPrompt, contextList);
-    const spoken = result.answer.slice(0, 700);
+    const dataset = await resolveTommzyContextDataset();
+    const result = await runTommzyQuery(speechPrompt, dataset.users, {
+      productsList: dataset.products,
+      platformHealth: dataset.platformHealth,
+      channel: "voice_call",
+      channelKey: `call_${fromDigits}`,
+      origin,
+    });
+    const spoken = result.answer.slice(0, 750);
     recordTommzyWhatsAppLog({
       id: `wa_call_${Date.now()}`,
       channel: "twilio_call",
@@ -12355,7 +13554,7 @@ ${boundedCandidatesJson}`,
       .status(200)
       .type("text/xml")
       .send(
-        `<Response><Gather input="speech" action="${escapeHtml(origin)}/api/voice/twilio-gather" method="POST" speechTimeout="auto"><Say>${escapeHtml(spoken)} Ask another question or hang up when ready.</Say></Gather><Hangup/></Response>`
+        `<Response><Gather input="speech" action="${escapeHtml(origin)}/api/voice/twilio-gather" method="POST" speechTimeout="auto"><Say>${escapeHtml(spoken)} Anything else?</Say></Gather><Hangup/></Response>`
       );
   });
 
@@ -12577,6 +13776,8 @@ ${boundedCandidatesJson}`,
     tommzyWss.on("connection", async (clientWs: WebSocket, req: http.IncomingMessage) => {
       let liveSession: any = null;
       let sessionUsersContext: AdminAiUserRecord[] = [];
+      let sessionProductsContext: AdminAiProductRecord[] = [];
+      let sessionPlatformHealth: PlatformHealthSummary = {};
 
       const safeSend = (obj: any) => {
         if (clientWs.readyState === WebSocket.OPEN) {
@@ -12605,7 +13806,10 @@ ${boundedCandidatesJson}`,
         return;
       }
 
-      sessionUsersContext = await resolveTommzyContextDataset();
+      const initialDataset = await resolveTommzyContextDataset();
+      sessionUsersContext = initialDataset.users;
+      sessionProductsContext = initialDataset.products;
+      sessionPlatformHealth = initialDataset.platformHealth;
 
       if (!liveAi) {
         safeSend({ type: "error", message: "Tommzy Live Voice engine is not configured." });
@@ -12613,22 +13817,78 @@ ${boundedCandidatesJson}`,
         return;
       }
 
-      const searchTool: FunctionDeclaration = {
-        name: "searchShopiversityUsers",
-        description:
-          "Searches Shopiversity buyers, sellers, delivery companies, deleted archives, reports, verification statuses, wishlists, orders, and views, returning exact matching accounts and direct navigation links.",
-        behavior: Behavior.NON_BLOCKING,
-        parameters: {
-          type: Type.OBJECT,
-          properties: {
-            query: {
-              type: Type.STRING,
-              description: "The user question or filter criteria (e.g., reported users, unverified sellers, buyers who wishlisted sneakers, courier defaults).",
+      const liveTools: FunctionDeclaration[] = [
+        {
+          name: "searchShopiversityUsers",
+          description:
+            "Searches Shopiversity buyers, sellers, delivery companies, deleted archives, reports, verification statuses, wishlists, orders, and views.",
+          behavior: Behavior.NON_BLOCKING,
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              query: { type: Type.STRING, description: "User question or filter criteria." },
+            },
+            required: ["query"],
+          },
+        },
+        {
+          name: "analyzeProducts",
+          description:
+            "Analyzes the Shopiversity catalog for best product, revenue, units sold, wishlists, views, ratings, or listing problems.",
+          behavior: Behavior.NON_BLOCKING,
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              query: { type: Type.STRING, description: "Optional product search term." },
+              sortBy: { type: Type.STRING, description: "overall | revenue | units_sold | wishlisted | viewed | rating | issues" },
+            },
+            required: ["sortBy"],
+          },
+        },
+        {
+          name: "diagnoseWebsiteHealth",
+          description:
+            "Checks Shopiversity website & operational issues: Brevo email errors, Paystack status, open reports, disputes, courier deposit alerts, orphaned products, and payouts.",
+          behavior: Behavior.NON_BLOCKING,
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              focusCategory: { type: Type.STRING, description: "Optional category like Email, Payments, Logistics, Products, All." },
             },
           },
-          required: ["query"],
         },
-      };
+        {
+          name: "sendAutomatedEmail",
+          description:
+            "Sends a real email to a specific user or automated group (incomplete_profiles, unverified_users, logistics_missing_deposit, reported_users).",
+          behavior: Behavior.NON_BLOCKING,
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              targetType: { type: Type.STRING, description: "single_user | incomplete_profiles | unverified_users | logistics_missing_deposit | reported_users" },
+              identifier: { type: Type.STRING, description: "Recipient email, USR code, or name if single_user." },
+              subject: { type: Type.STRING, description: "Email subject line." },
+              message: { type: Type.STRING, description: "Email body message." },
+            },
+            required: ["targetType", "subject", "message"],
+          },
+        },
+        {
+          name: "manageAccountDeletion",
+          description:
+            "Deletes a specific user account once the admin gives identifying details (email, name, phone, or USR code). Ask for details first if missing.",
+          behavior: Behavior.NON_BLOCKING,
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              action: { type: Type.STRING, description: "request_details | execute" },
+              targetIdentifier: { type: Type.STRING, description: "Name, email, phone, or USR code." },
+              reason: { type: Type.STRING, description: "Reason for deletion." },
+            },
+            required: ["action"],
+          },
+        },
+      ];
 
       try {
         liveSession = await liveAi.live.connect({
@@ -12645,9 +13905,9 @@ ${boundedCandidatesJson}`,
                 prebuiltVoiceConfig: { voiceName: "Puck" },
               },
             },
-            tools: [{ functionDeclarations: [searchTool] }],
+            tools: [{ functionDeclarations: liveTools }],
             systemInstruction:
-              "You are Tommzy, the Shopiversity Executive Admin voice assistant. Whenever the administrator asks about users, buyers, sellers, delivery couriers, verification status, reports, disputes, wishlists, views, cart items, orders, or deleted archives, ALWAYS invoke searchShopiversityUsers with their exact question so you speak verified facts AND push clickable user cards and direct navigation links onto their screen. Keep spoken answers crisp, helpful, and natural.",
+              "You are Tommzy, Shopiversity's sharp, warm executive assistant on a live call with the Admin. Speak naturally like a real person (never robotic). When the Admin asks multiple questions at once, call each relevant tool (users, products, website health, email automation, account deletion) and answer all parts clearly. Never delete an account until you have identifying account details.",
           },
           callbacks: {
             onopen: () => {
@@ -12670,13 +13930,19 @@ ${boundedCandidatesJson}`,
                 safeSend({ type: "interrupted" });
               }
               for (const call of message.toolCall?.functionCalls ?? []) {
+                const args = (call.args as any) || {};
+                const dataset =
+                  sessionUsersContext.length > 0
+                    ? {
+                        users: sessionUsersContext,
+                        products: sessionProductsContext,
+                        platformHealth: getEnrichedPlatformHealth(sessionPlatformHealth),
+                      }
+                    : await resolveTommzyContextDataset();
+
                 if (call.name === "searchShopiversityUsers") {
-                  const qArg = String((call.args as any)?.query || "").trim();
-                  const dataset =
-                    sessionUsersContext.length > 0
-                      ? sessionUsersContext
-                      : await resolveTommzyContextDataset();
-                  const result = analyzeQueryAndFilterUsers(qArg, dataset);
+                  const qArg = String(args.query || "").trim();
+                  const result = analyzeQueryAndFilterUsers(qArg, dataset.users);
                   safeSend({
                     type: "intelligenceMatches",
                     query: qArg,
@@ -12704,6 +13970,103 @@ ${boundedCandidatesJson}`,
                       },
                     ],
                   });
+                } else if (call.name === "analyzeProducts") {
+                  const resProd = analyzeProductsCatalog(String(args.query || ""), dataset.products, {
+                    sortBy: String(args.sortBy || "overall") as any,
+                    limit: 6,
+                  });
+                  safeSend({
+                    type: "intelligenceMatches",
+                    matchedProducts: resProd.products,
+                    directTargets: resProd.directTargets,
+                  });
+                  liveSession?.sendToolResponse({
+                    functionResponses: [
+                      {
+                        id: call.id,
+                        name: call.name,
+                        response: { summary: resProd.summary, products: resProd.products.slice(0, 5) },
+                      },
+                    ],
+                  });
+                } else if (call.name === "diagnoseWebsiteHealth") {
+                  const issues = collectWebsiteHealthIssues(dataset.platformHealth, dataset.users, dataset.products);
+                  safeSend({
+                    type: "intelligenceMatches",
+                    websiteIssues: issues,
+                    directTargets: issues.slice(0, 4).map((i) => i.target),
+                  });
+                  liveSession?.sendToolResponse({
+                    functionResponses: [
+                      {
+                        id: call.id,
+                        name: call.name,
+                        response: { totalIssues: issues.length, issues: issues.slice(0, 6) },
+                      },
+                    ],
+                  });
+                } else if (call.name === "sendAutomatedEmail") {
+                  const dispatchRes = await executeAutomatedEmailDispatch({
+                    targetType: args.targetType,
+                    identifier: args.identifier,
+                    subject: args.subject,
+                    message: args.message,
+                    contextList: dataset.users,
+                    origin: resolvePublicOrigin(),
+                  });
+                  safeSend({
+                    type: "intelligenceMatches",
+                    executedActions: [dispatchRes.actionRecord],
+                  });
+                  liveSession?.sendToolResponse({
+                    functionResponses: [
+                      {
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: dispatchRes.ok, summary: dispatchRes.summary, sentCount: dispatchRes.sentCount },
+                      },
+                    ],
+                  });
+                } else if (call.name === "manageAccountDeletion") {
+                  const action = String(args.action || "request_details").toLowerCase();
+                  const ident = String(args.targetIdentifier || "").trim();
+                  if (action === "request_details" || !ident) {
+                    liveSession?.sendToolResponse({
+                      functionResponses: [
+                        {
+                          id: call.id,
+                          name: call.name,
+                          response: { status: "needs_details", message: "Ask for the exact name, email, or USR code." },
+                        },
+                      ],
+                    });
+                  } else {
+                    const resolved = resolveAccountForAction(ident, dataset.users);
+                    if (resolved.status === "exact") {
+                      const act = await executeServerOrQueueAccountDeletion(
+                        resolved.matches[0],
+                        String(args.reason || "Live voice call command"),
+                        "voice_call"
+                      );
+                      safeSend({
+                        type: "intelligenceMatches",
+                        executedActions: [act],
+                      });
+                      liveSession?.sendToolResponse({
+                        functionResponses: [{ id: call.id, name: call.name, response: act }],
+                      });
+                    } else {
+                      liveSession?.sendToolResponse({
+                        functionResponses: [
+                          {
+                            id: call.id,
+                            name: call.name,
+                            response: { status: resolved.status, candidates: resolved.matches.slice(0, 4) },
+                          },
+                        ],
+                      });
+                    }
+                  }
                 }
               }
             },
@@ -12724,8 +14087,12 @@ ${boundedCandidatesJson}`,
       clientWs.on("message", (raw: any) => {
         try {
           const msg = JSON.parse(raw.toString());
-          if (msg.type === "context" && Array.isArray(msg.usersContext)) {
-            sessionUsersContext = msg.usersContext.slice(0, 600);
+          if (msg.type === "context") {
+            if (Array.isArray(msg.usersContext)) sessionUsersContext = msg.usersContext.slice(0, 600);
+            if (Array.isArray(msg.productsContext)) sessionProductsContext = msg.productsContext.slice(0, 300);
+            if (msg.platformHealth && typeof msg.platformHealth === "object") {
+              sessionPlatformHealth = msg.platformHealth;
+            }
           } else if (msg.type === "audio" && typeof msg.data === "string" && liveSession) {
             liveSession.sendRealtimeInput({
               audio: { data: msg.data, mimeType: "audio/pcm;rate=16000" },

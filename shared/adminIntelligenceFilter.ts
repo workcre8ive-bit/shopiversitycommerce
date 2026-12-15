@@ -117,6 +117,94 @@ export interface FormattedMatchedAiUser {
   directUrlPath?: string;
 }
 
+export interface AdminAiProductRecord {
+  id: string;
+  name: string;
+  category?: string;
+  price: number;
+  stock: number;
+  status: string;
+  isDeleted?: boolean;
+  isHibernated?: boolean;
+  isDraft?: boolean;
+  sellerId: string;
+  sellerName?: string;
+  sellerEmail?: string;
+  sellerCode?: string;
+  sellerVerified?: boolean;
+  sellerActive?: boolean;
+  imageUrl?: string;
+  rating?: number;
+  reviewCount?: number;
+  viewCount: number;
+  wishlistCount: number;
+  cartCount: number;
+  orderCount: number;
+  unitsSold: number;
+  revenueNgn: number;
+  issues?: string[];
+  createdAt?: string;
+}
+
+export interface PlatformHealthSummary {
+  totalUsers?: number;
+  totalProducts?: number;
+  totalOrders?: number;
+  openReportsCount?: number;
+  activeDisputesCount?: number;
+  pendingPayoutsCount?: number;
+  pendingPayoutsTotalNgn?: number;
+  unverifiedSellersWithProducts?: number;
+  unverifiedCouriersCount?: number;
+  couriersMissingDepositCount?: number;
+  suspendedOrBannedCouriersCount?: number;
+  pendingSellerCompensationsCount?: number;
+  outOfStockProductsCount?: number;
+  missingImageProductsCount?: number;
+  orphanProductsCount?: number;
+  openSupportTicketsCount?: number;
+  unreadInboxCount?: number;
+  moderationBlocksCount?: number;
+  incompleteProfilesCount?: number;
+  stalledOrdersCount?: number;
+  brevoConfigured?: boolean;
+  brevoLastError?: string | null;
+  failedEmailsCount?: number;
+  paystackConfigured?: boolean;
+  adminDbAuthorized?: boolean;
+  whatsappConfigured?: boolean;
+}
+
+export interface WebsiteHealthIssue {
+  id: string;
+  severity: "critical" | "warning" | "info";
+  category: string;
+  title: string;
+  detail: string;
+  target: DirectAdminTarget;
+}
+
+export interface TommzyActionRecord {
+  actionId: string;
+  type: "email_sent" | "email_failed" | "delete_account_confirm" | "delete_account_executed" | "delete_account_queued" | "delete_account_blocked";
+  status: "completed" | "needs_confirmation" | "ready_for_client" | "queued" | "failed" | "blocked";
+  title: string;
+  detail: string;
+  targetUid?: string;
+  targetUserCode?: string;
+  targetName?: string;
+  targetEmail?: string;
+  targetRole?: string;
+  reason?: string;
+  recipientCount?: number;
+  urlPath?: string;
+}
+
+export interface TommzyConversationTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
 export interface QueryAnalysisResult {
   strictFilterActive: boolean;
   strictCandidateUids: Set<string>;
@@ -128,20 +216,25 @@ export interface QueryAnalysisResult {
   intentSummary: string[];
   stats: Record<string, any>;
   directTargets: DirectAdminTarget[];
+  matchedProducts?: AdminAiProductRecord[];
+  websiteIssues?: WebsiteHealthIssue[];
+  executedActions?: TommzyActionRecord[];
 }
 
 const STOP_AND_META_WORDS = new Set([
   "a", "an", "and", "are", "as", "at", "be", "been", "bring", "brings", "by",
-  "can", "check", "could", "decisions", "do", "does", "either", "every", "find",
-  "for", "from", "get", "give", "go", "going", "has", "have", "having", "how",
-  "in", "info", "information", "is", "it", "list", "make", "many", "me", "my",
-  "no", "not", "of", "on", "one", "only", "or", "our", "out", "platform",
-  "please", "really", "right", "search", "show", "smart", "some", "someone",
-  "still", "tell", "that", "the", "their", "them", "there", "these", "they",
-  "this", "those", "through", "to", "us", "user", "users", "account", "accounts",
-  "member", "members", "person", "people", "was", "were", "what", "which", "who",
-  "whom", "whose", "why", "will", "with", "without", "would", "you", "your",
-  // Filter terms handled explicitly as predicates rather than free-text substrings:
+  "can", "check", "could", "currently", "decisions", "do", "does", "either", "else",
+  "every", "everything", "find", "for", "from", "get", "give", "go", "going", "has",
+  "have", "having", "hello", "help", "hey", "hi", "how", "in", "info", "information",
+  "is", "it", "list", "make", "many", "me", "my", "no", "not", "now", "of", "on",
+  "one", "only", "or", "our", "out", "overview", "platform", "please", "really",
+  "rest", "right", "search", "show", "smart", "some", "someone", "still", "summary",
+  "tell", "that", "the", "their", "them", "there", "these", "they", "thing", "things",
+  "this", "those", "through", "to", "today", "tommzy", "us", "user", "users",
+  "account", "accounts", "member", "members", "person", "people", "was", "were",
+  "what", "which", "who", "whom", "whose", "why", "will", "with", "without", "would",
+  "you", "your",
+  // Operational & health keywords handled explicitly:
   "reported", "report", "reports", "unreported", "flagged", "complaint", "complaints",
   "verification", "verified", "unverified", "verify", "profile", "profiles",
   "complete", "incomplete", "completed", "pending", "missing", "buyer", "buyers",
@@ -150,7 +243,10 @@ const STOP_AND_META_WORDS = new Set([
   "company", "companies", "admin", "admins", "deleted", "archived", "active",
   "suspended", "banned", "hibernated", "restricted", "blocked", "strike", "strikes",
   "violation", "violations", "default", "defaults", "defaulted", "dispute", "disputes",
-  "disputed", "top", "highest", "most", "best", "worst", "all", "any", "across"
+  "disputed", "top", "highest", "most", "best", "worst", "all", "any", "across",
+  "website", "site", "app", "problem", "problems", "issue", "issues", "error", "errors",
+  "broken", "bug", "bugs", "health", "status", "email", "emails", "mail", "send",
+  "delete", "remove", "automate", "automation", "product", "products"
 ]);
 
 function normalizeRole(u: AdminAiUserRecord): "buyer" | "seller" | "logistics" | "admin" {
@@ -1005,4 +1101,410 @@ export function serializeBoundedUsersJson(records: any[], maxChars = 58000): str
     currentLength = nextLength;
   }
   return JSON.stringify(safeSlice);
+}
+
+const PROTECTED_ADMIN_EMAILS = new Set([
+  "fashinaayomide2005@gmail.com",
+  "tommzypolaris@gmail.com"
+]);
+
+/**
+ * Ranks & filters products cleanly across sales, revenue, wishlist demand, views, ratings, and problems.
+ */
+export function analyzeProductsCatalog(
+  queryStr: string,
+  products: AdminAiProductRecord[] = [],
+  options?: {
+    sortBy?: "best_overall" | "units_sold" | "revenue" | "wishlisted" | "viewed" | "rating" | "issues";
+    limit?: number;
+    includeDeleted?: boolean;
+  }
+): {
+  products: AdminAiProductRecord[];
+  totalCount: number;
+  summary: string;
+  directTargets: DirectAdminTarget[];
+} {
+  const q = String(queryStr || "").toLowerCase().trim();
+  const limitNum = Math.min(20, Math.max(1, options?.limit || 6));
+  const includeDeleted = Boolean(options?.includeDeleted);
+
+  const tokens = q
+    .replace(/[^\w\s-]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !STOP_AND_META_WORDS.has(t) && !/^(selling|sold|popular|favorite|favourite|performing|performer|performance|revenue|views|view|rating|rated|stock|out)$/i.test(t));
+
+  let sortMode = options?.sortBy || "best_overall";
+  if (!options?.sortBy) {
+    if (/\b(problem|issue|broken|out of stock|stockout|orphan|missing image|hibernated)\b/i.test(q)) sortMode = "issues";
+    else if (/\brevenue|earning|highest gross|most money\b/i.test(q)) sortMode = "revenue";
+    else if (/\bmost sold|units sold|best selling|bestselling|most bought|most ordered\b/i.test(q)) sortMode = "units_sold";
+    else if (/\bwishlist|wishlisted|saved|favorite|favourite\b/i.test(q)) sortMode = "wishlisted";
+    else if (/\bmost viewed|views|trending|visited\b/i.test(q)) sortMode = "viewed";
+    else if (/\brating|rated|stars|reviewed\b/i.test(q)) sortMode = "rating";
+  }
+
+  let pool = products.filter((p) => includeDeleted || !p.isDeleted);
+  if (tokens.length > 0) {
+    const tokenFiltered = pool.filter((p) => {
+      const hay = `${p.name} ${p.category || ""} ${p.sellerName || ""} ${p.sellerCode || ""} ${(p.issues || []).join(" ")}`.toLowerCase();
+      return tokens.some((tk) => hay.includes(tk));
+    });
+    if (tokenFiltered.length > 0) {
+      pool = tokenFiltered;
+    }
+  }
+
+  if (sortMode === "issues") {
+    pool = pool.filter((p) => (p.issues && p.issues.length > 0) || Number(p.stock || 0) <= 0 || !p.sellerActive || !p.imageUrl);
+  }
+
+  const scoreOverall = (p: AdminAiProductRecord) =>
+    Number(p.unitsSold || 0) * 60 +
+    Number(p.revenueNgn || 0) / 400 +
+    Number(p.orderCount || 0) * 35 +
+    Number(p.wishlistCount || 0) * 14 +
+    Number(p.cartCount || 0) * 8 +
+    Number(p.viewCount || 0) * 2 +
+    Number(p.rating || 0) * 25 +
+    Number(p.reviewCount || 0) * 10;
+
+  const sorted = [...pool].sort((a, b) => {
+    if (sortMode === "revenue") return Number(b.revenueNgn || 0) - Number(a.revenueNgn || 0) || scoreOverall(b) - scoreOverall(a);
+    if (sortMode === "units_sold") return Number(b.unitsSold || 0) - Number(a.unitsSold || 0) || Number(b.orderCount || 0) - Number(a.orderCount || 0) || scoreOverall(b) - scoreOverall(a);
+    if (sortMode === "wishlisted") return Number(b.wishlistCount || 0) - Number(a.wishlistCount || 0) || scoreOverall(b) - scoreOverall(a);
+    if (sortMode === "viewed") return Number(b.viewCount || 0) - Number(a.viewCount || 0) || scoreOverall(b) - scoreOverall(a);
+    if (sortMode === "rating") return Number(b.rating || 0) - Number(a.rating || 0) || Number(b.reviewCount || 0) - Number(a.reviewCount || 0) || scoreOverall(b) - scoreOverall(a);
+    if (sortMode === "issues") return Number((b.issues || []).length) - Number((a.issues || []).length);
+    return scoreOverall(b) - scoreOverall(a);
+  });
+
+  const top = sorted.slice(0, limitNum);
+  const directTargets: DirectAdminTarget[] = [];
+  if (top.length > 0) {
+    const best = top[0];
+    if (best.sellerId) {
+      directTargets.push({
+        type: "dossier",
+        label: `Inspect Seller of ${best.name}: ${best.sellerName || best.sellerCode || "Seller"}`,
+        uid: best.sellerId,
+        userCode: best.sellerCode || "",
+        displayName: best.sellerName || "Seller",
+        section: "sold",
+        focusArea: "activity",
+        searchQuery: best.name,
+        urlPath: buildDossierDeepLinkPath(best.sellerId, "sold", "activity", best.name)
+      });
+    }
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "products",
+      label: `Open Products Catalog (${best.name})`,
+      searchQuery: best.name,
+      urlPath: `/?tab=admin&adminTab=products&q=${encodeURIComponent(best.name)}`
+    });
+  } else {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "products",
+      label: "Open Products Catalog",
+      urlPath: "/?tab=admin&adminTab=products"
+    });
+  }
+
+  let summary = "";
+  if (top.length === 0) {
+    summary = products.length === 0
+      ? "No products are loaded in the catalog snapshot right now."
+      : "No matching products were found for that filter.";
+  } else {
+    const b = top[0];
+    summary = `Top product right now is ${b.name} (₦${Number(b.price || 0).toLocaleString()}) by ${b.sellerName || "Seller"} — ${b.unitsSold} unit(s) sold (₦${Number(b.revenueNgn || 0).toLocaleString()} revenue), ${b.wishlistCount} wishlists, ${b.viewCount} views, rating ${Number(b.rating || 0).toFixed(1)}★.`;
+  }
+
+  return {
+    products: top,
+    totalCount: sorted.length,
+    summary,
+    directTargets
+  };
+}
+
+/**
+ * Inspects platform-wide signals (payments, email gateway, products, courier deposits, reports, disputes, payouts)
+ * and surfaces concrete issues with one-click deep links to fix them.
+ */
+export function collectWebsiteHealthIssues(
+  health: PlatformHealthSummary = {},
+  users: AdminAiUserRecord[] = [],
+  products: AdminAiProductRecord[] = []
+): WebsiteHealthIssue[] {
+  const issues: WebsiteHealthIssue[] = [];
+  const tabUrl = (tab: string, extra?: Record<string, string>) => {
+    const p = new URLSearchParams({ tab: "admin", adminTab: tab, ...(extra || {}) });
+    return `/?${p.toString()}`;
+  };
+
+  if (health.brevoConfigured === false) {
+    issues.push({
+      id: "sys_brevo_unconfigured",
+      severity: "critical",
+      category: "Email",
+      title: "Brevo Email Engine Not Configured",
+      detail: "No active Brevo REST/SMTP key is connected, so automated verification, receipts, and reminder emails cannot be delivered.",
+      target: { type: "admin_tab", adminTab: "email", label: "Configure Brevo Email Engine", urlPath: tabUrl("email") }
+    });
+  } else if (health.brevoLastError) {
+    issues.push({
+      id: "sys_brevo_error",
+      severity: "critical",
+      category: "Email",
+      title: "Recent Email Delivery Error Detected",
+      detail: health.brevoLastError,
+      target: { type: "admin_tab", adminTab: "email", label: "Fix Email Delivery Settings", urlPath: tabUrl("email") }
+    });
+  }
+
+  if (Number(health.failedEmailsCount || 0) > 0) {
+    issues.push({
+      id: "sys_failed_emails",
+      severity: "warning",
+      category: "Email",
+      title: `${health.failedEmailsCount} Failed Email Dispatch(es) in Logs`,
+      detail: "Check Brevo sender domain verification or recipient deliverability inside Email Engine logs.",
+      target: { type: "admin_tab", adminTab: "email", label: "Open Email Audit Logs", urlPath: tabUrl("email") }
+    });
+  }
+
+  if (health.paystackConfigured === false) {
+    issues.push({
+      id: "sys_paystack_missing",
+      severity: "critical",
+      category: "Payments",
+      title: "Paystack Keys Missing on Server",
+      detail: "Online checkout initialization and verification will fail until PAYSTACK_SECRET_KEY / public key are configured.",
+      target: { type: "admin_tab", adminTab: "escrowpay", label: "Open EscrowPay Ledger", urlPath: tabUrl("escrowpay") }
+    });
+  }
+
+  const openReports = Number(health.openReportsCount ?? users.reduce((s, u) => s + (Number(u.activeReportCount || 0) > 0 ? 1 : 0), 0));
+  if (openReports > 0) {
+    issues.push({
+      id: "ops_open_reports",
+      severity: "warning",
+      category: "Reports & Disputes",
+      title: `${openReports} Active User Report(s) Pending Review`,
+      detail: "Reported sellers, buyers, or couriers need moderation review or dismissal.",
+      target: { type: "admin_tab", adminTab: "reports", label: "Review Reports Queue", urlPath: tabUrl("reports") }
+    });
+  }
+
+  const activeDisputes = Number(health.activeDisputesCount ?? users.reduce((s, u) => s + (Number(u.disputeCount || 0) > 0 ? 1 : 0), 0));
+  if (activeDisputes > 0) {
+    issues.push({
+      id: "ops_active_disputes",
+      severity: "critical",
+      category: "Reports & Disputes",
+      title: `${activeDisputes} Open Order / Escrow Dispute(s)`,
+      detail: "Buyers or sellers have open disputes that require escrow review or resolution.",
+      target: { type: "admin_tab", adminTab: "escrowpay", label: "Inspect Disputed Orders", urlPath: tabUrl("escrowpay") }
+    });
+  }
+
+  const pendingComp = Number(health.pendingSellerCompensationsCount || 0);
+  if (pendingComp > 0) {
+    issues.push({
+      id: "log_pending_comp",
+      severity: "critical",
+      category: "Logistics",
+      title: `${pendingComp} Pending 5-Working-Day Seller Refund(s)`,
+      detail: "Courier non-delivery forfeiture refunds are due to sellers within 5 working days.",
+      target: { type: "admin_tab", adminTab: "logistics-defaults", label: "Open Courier Defaults", urlPath: tabUrl("logistics-defaults") }
+    });
+  }
+
+  const missingDepositCount = Number(
+    health.couriersMissingDepositCount ??
+      users.filter((u) => !u.isDeleted && normalizeRole(u) === "logistics" && !u.deliveryDepositPaid).length
+  );
+  if (missingDepositCount > 0) {
+    issues.push({
+      id: "log_missing_deposit",
+      severity: "warning",
+      category: "Logistics",
+      title: `${missingDepositCount} Delivery Partner(s) Missing ₦5,000 Bond`,
+      detail: "These logistics companies cannot accept deliveries until their ₦5,000 default collateral deposit is funded.",
+      target: { type: "admin_tab", adminTab: "logistics-defaults", label: "Check Courier Standing", urlPath: tabUrl("logistics-defaults") }
+    });
+  }
+
+  const orphanProds = Number(
+    health.orphanProductsCount ??
+      products.filter((p) => !p.isDeleted && !p.sellerActive).length
+  );
+  if (orphanProds > 0) {
+    issues.push({
+      id: "prod_orphans",
+      severity: "critical",
+      category: "Products",
+      title: `${orphanProds} Orphaned Marketplace Listing(s)`,
+      detail: "Listings exist whose seller account is missing, deleted, or banned. Purge them from Catalog.",
+      target: { type: "admin_tab", adminTab: "products", label: "Clean Up Catalog", urlPath: tabUrl("products") }
+    });
+  }
+
+  const brokenImgProds = Number(
+    health.missingImageProductsCount ??
+      products.filter((p) => !p.isDeleted && (!p.imageUrl || p.imageUrl.trim().length < 5)).length
+  );
+  if (brokenImgProds > 0) {
+    issues.push({
+      id: "prod_missing_images",
+      severity: "warning",
+      category: "Products",
+      title: `${brokenImgProds} Product(s) Missing Valid Images`,
+      detail: "Products without valid image URLs hurt conversion across Edge/Chrome browsers.",
+      target: { type: "admin_tab", adminTab: "products", label: "Inspect Product Images", urlPath: tabUrl("products") }
+    });
+  }
+
+  const unverifiedSellersWithItems = Number(
+    health.unverifiedSellersWithProducts ??
+      new Set(products.filter((p) => !p.isDeleted && p.sellerVerified === false).map((p) => p.sellerId)).size
+  );
+  if (unverifiedSellersWithItems > 0) {
+    issues.push({
+      id: "user_unverified_sellers",
+      severity: "warning",
+      category: "Users",
+      title: `${unverifiedSellersWithItems} Unverified Seller(s) Have Live Products`,
+      detail: "Sellers are listing items before admin KYC verification is approved.",
+      target: { type: "admin_tab", adminTab: "users", userCategoryFilter: "seller", label: "Verify Pending Sellers", urlPath: tabUrl("users", { userFilter: "seller" }) }
+    });
+  }
+
+  const pendingPayouts = Number(health.pendingPayoutsCount || 0);
+  if (pendingPayouts > 0) {
+    issues.push({
+      id: "pay_pending_payouts",
+      severity: "info",
+      category: "Payments",
+      title: `${pendingPayouts} Pending Seller Payout Request(s) (₦${Number(health.pendingPayoutsTotalNgn || 0).toLocaleString()})`,
+      detail: "Seller withdrawal requests are waiting for admin approval and transfer.",
+      target: { type: "admin_tab", adminTab: "payouts", label: "Process Payouts", urlPath: tabUrl("payouts") }
+    });
+  }
+
+  const openTickets = Number(health.openSupportTicketsCount || 0) + Number(health.unreadInboxCount || 0);
+  if (openTickets > 0) {
+    issues.push({
+      id: "sup_open_inbox",
+      severity: "info",
+      category: "Support",
+      title: `${openTickets} Unresolved Support Ticket(s) / Inbox Message(s)`,
+      detail: "Students or partners are waiting for a response in Admin Mail Inbox.",
+      target: { type: "admin_tab", adminTab: "inbox", label: "Open Support Inbox", urlPath: tabUrl("inbox") }
+    });
+  }
+
+  const incompleteCount = Number(
+    health.incompleteProfilesCount ??
+      users.filter((u) => !u.isDeleted && u.role !== "admin" && u.isProfileComplete === false).length
+  );
+  if (incompleteCount > 0) {
+    issues.push({
+      id: "user_incomplete_profiles",
+      severity: "info",
+      category: "Users",
+      title: `${incompleteCount} Account(s) Have Incomplete Profiles`,
+      detail: "You can ask Tommzy to send them a reminder email right away.",
+      target: { type: "admin_tab", adminTab: "users", label: "View Incomplete Accounts", urlPath: tabUrl("users") }
+    });
+  }
+
+  return issues.sort((a, b) => {
+    const rank = { critical: 0, warning: 1, info: 2 };
+    return rank[a.severity] - rank[b.severity];
+  });
+}
+
+/**
+ * Safely finds user candidates matching a name, email, USR code, UID, or phone for Admin actions
+ * while strictly protecting executive administrator accounts from deletion.
+ */
+export function resolveAccountForAction(
+  identifier: string,
+  users: AdminAiUserRecord[]
+): {
+  status: "none" | "exact" | "ambiguous" | "protected";
+  matches: AdminAiUserRecord[];
+  matchedByUniqueId: boolean;
+} {
+  const clean = String(identifier || "").trim();
+  if (!clean) return { status: "none", matches: [], matchedByUniqueId: false };
+  const lower = clean.toLowerCase();
+  const digits = clean.replace(/\D/g, "");
+
+  const nonDeleted = users.filter((u) => !u.isDeleted);
+
+  // Check exact unique identifier first (UID, USR code, email, phone)
+  const exactUnique = nonDeleted.filter((u) => {
+    const uEmail = String(u.email || "").trim().toLowerCase();
+    const uCode = String(u.userCode || "").trim().toLowerCase();
+    const uId = String(u.uid || "").trim().toLowerCase();
+    const uPhone = String(u.phoneNumber || "").replace(/\D/g, "");
+    return (
+      uId === lower ||
+      (uCode && uCode === lower) ||
+      (uEmail && lower.includes(uEmail)) ||
+      (digits.length >= 8 && uPhone && uPhone.endsWith(digits.slice(-9)))
+    );
+  });
+
+  if (exactUnique.length === 1) {
+    const target = exactUnique[0];
+    if (PROTECTED_ADMIN_EMAILS.has(String(target.email || "").trim().toLowerCase()) || target.role === "admin") {
+      return { status: "protected", matches: [target], matchedByUniqueId: true };
+    }
+    return { status: "exact", matches: [target], matchedByUniqueId: true };
+  }
+  if (exactUnique.length > 1) {
+    return { status: "ambiguous", matches: exactUnique.slice(0, 8), matchedByUniqueId: false };
+  }
+
+  // Fallback to exact/partial name, business name, or username matching
+  const nameMatches = nonDeleted.filter((u) => {
+    const names = [u.displayName, u.businessName, u.username, u.email, u.userCode]
+      .filter(Boolean)
+      .map((s) => String(s).toLowerCase().trim());
+    return names.some((n) => n === lower || (lower.length >= 3 && n.includes(lower)));
+  });
+
+  if (nameMatches.length === 0) {
+    return { status: "none", matches: [], matchedByUniqueId: false };
+  }
+  if (nameMatches.length === 1) {
+    const target = nameMatches[0];
+    if (PROTECTED_ADMIN_EMAILS.has(String(target.email || "").trim().toLowerCase()) || target.role === "admin") {
+      return { status: "protected", matches: [target], matchedByUniqueId: false };
+    }
+    return { status: "exact", matches: [target], matchedByUniqueId: false };
+  }
+
+  // Prefer exact full displayName/businessName match if unique
+  const strictName = nameMatches.filter(
+    (u) =>
+      String(u.displayName || "").toLowerCase().trim() === lower ||
+      String(u.businessName || "").toLowerCase().trim() === lower
+  );
+  if (strictName.length === 1) {
+    const target = strictName[0];
+    if (PROTECTED_ADMIN_EMAILS.has(String(target.email || "").trim().toLowerCase()) || target.role === "admin") {
+      return { status: "protected", matches: [target], matchedByUniqueId: false };
+    }
+    return { status: "exact", matches: [target], matchedByUniqueId: false };
+  }
+
+  return { status: "ambiguous", matches: nameMatches.slice(0, 8), matchedByUniqueId: false };
 }

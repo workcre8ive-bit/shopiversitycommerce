@@ -45,7 +45,7 @@ import {
   where,
   limit
 } from "firebase/firestore";
-import { db } from "../firebase";
+import { auth, db } from "../firebase";
 import {
   AdminInboxMessage,
   DeletedUserArchive,
@@ -165,6 +165,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     "all" | "buyer" | "seller" | "logistics" | "admin" | "deleted"
   >("all");
   const [userSearchQuery, setUserSearchQuery] = useState("");
+  const [productSearchQuery, setProductSearchQuery] = useState("");
   const [userSortOrder, setUserSortOrder] = useState<"asc" | "desc" | "recent">("asc");
   const [selectedUserDetailId, setSelectedUserDetailId] = useState<string | null>(null);
   const [fetchedDossierUser, setFetchedDossierUser] = useState<UserProfile | null>(null);
@@ -353,6 +354,79 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       unsubLogs();
       unsubLogisticsCompanies();
       unsubLogisticsDefaults();
+    };
+  }, []);
+
+  // Poll & execute any pending Tommzy client-side account deletion actions (e.g. triggered via WhatsApp 08147204142 or Live Call)
+  const executedTommzyActionIdsRef = React.useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let active = true;
+    const pollPendingActions = async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken().catch(() => null);
+        if (!token || !active) return;
+        const res = await fetch("/api/admin/tommzy-pending-actions", {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const data = await res.json().catch(() => null);
+        if (!active || !res.ok || !Array.isArray(data?.actions) || data.actions.length === 0) {
+          return;
+        }
+        for (const act of data.actions) {
+          if (!act?.actionId || executedTommzyActionIdsRef.current.has(act.actionId)) continue;
+          executedTommzyActionIdsRef.current.add(act.actionId);
+          if (act.type === "delete_account" && act.targetUid) {
+            try {
+              await cascadeDeleteUserAccount(act.targetUid, undefined, {
+                skipOrderGuards: true,
+                skipAuthDelete: true,
+                skipEmail: false
+              });
+              await fetch("/api/admin/tommzy-action-ack", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                  actionId: act.actionId,
+                  status: "completed",
+                  targetUid: act.targetUid,
+                  resultMessage: `${act.targetName || act.targetUid} (${act.targetUserCode || act.targetUid}) has been permanently deleted.`
+                })
+              });
+              if (active) {
+                setActionSuccessMessage(
+                  `Tommzy deleted account ${act.targetName || act.targetUid} (${act.targetUserCode || act.targetUid}).`
+                );
+              }
+            } catch (delErr: any) {
+              await fetch("/api/admin/tommzy-action-ack", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                  actionId: act.actionId,
+                  status: "failed",
+                  targetUid: act.targetUid,
+                  resultMessage: delErr?.message || "Client deletion failed."
+                })
+              }).catch(() => {});
+            }
+          }
+        }
+      } catch {
+        // Non-fatal background bridge poll
+      }
+    };
+
+    void pollPendingActions();
+    const intervalId = window.setInterval(pollPendingActions, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
     };
   }, []);
 
@@ -896,6 +970,8 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         if (target.searchQuery !== undefined) {
           setUserSearchQuery(target.searchQuery);
         }
+      } else if (validTab === "products") {
+        setProductSearchQuery(target.searchQuery || "");
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -1622,6 +1698,9 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           logisticsCompanies={logisticsCompanies}
           logisticsDefaults={logisticsDefaults}
           moderationLogs={moderationLogs}
+          payouts={payouts}
+          supportTickets={supportTickets}
+          inboxMessages={inboxMessages}
           onInspectUserById={openUserDossier}
           onNavigateAdminTarget={handleNavigateAdminTarget}
           autoStartCall={autoStartTommzyCall}
@@ -2069,8 +2148,36 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       )}
 
       {/* TAB: PRODUCTS */}
-      {activeTab === "products" && (
+      {activeTab === "products" && (() => {
+        const cleanProdQ = productSearchQuery.trim().toLowerCase();
+        const filteredCatalogProducts = cleanProdQ
+          ? allProducts.filter((p) => {
+              const hay = `${p.name || ""} ${p.category || ""} ${p.sellerName || ""} ${p.id || ""}`.toLowerCase();
+              return hay.includes(cleanProdQ);
+            })
+          : allProducts;
+        return (
         <div className="space-y-4">
+          <div className="bg-white dark:bg-zinc-900 p-3.5 rounded-2xl border border-slate-200 dark:border-zinc-800 flex items-center gap-2.5">
+            <Search className="w-4 h-4 text-slate-400 shrink-0" />
+            <input
+              type="text"
+              value={productSearchQuery}
+              onChange={(e) => setProductSearchQuery(e.target.value)}
+              placeholder="Search catalog products by name, category, or seller..."
+              className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none"
+            />
+            {productSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setProductSearchQuery("")}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
           {invalidMarketplaceProducts.length > 0 && (
             <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5">
@@ -2102,7 +2209,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
 
           {/* Mobile Cards (< md) */}
           <div className="md:hidden space-y-3">
-            {allProducts.map((p, idx) => {
+            {filteredCatalogProducts.map((p, idx) => {
               const sellerObj = p.sellerId ? usersById.get(p.sellerId) : undefined;
               const sellerTag = formatEntityTag(
                 p.sellerId,
@@ -2169,7 +2276,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-sm">
-                  {allProducts.map((p, pIdx) => {
+                  {filteredCatalogProducts.map((p, pIdx) => {
                     const sellerObj =
                       users.length > 0 && p.sellerId ? usersById.get(p.sellerId) : undefined;
                     const sellerTag = formatEntityTag(
@@ -2230,7 +2337,8 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB: PAYOUTS */}
       {activeTab === "payouts" && (
