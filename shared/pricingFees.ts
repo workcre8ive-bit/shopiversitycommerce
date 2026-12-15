@@ -4,7 +4,9 @@ export const PAYSTACK_FLAT_FEE_THRESHOLD = 2500;
 export const PAYSTACK_FEE_CAP = 2000; // Paystack NGN local transaction fee cap
 
 export const DELIVERY_COMMISSION_RATE = 0.025; // 2.5% Shopiversity commission on delivery fees
-export const LOGISTICS_REQUIRED_DEPOSIT_NGN = 5000; // Mandatory NGN 5,000 security deposit
+export const LOGISTICS_REQUIRED_DEPOSIT_NGN = 5000; // Mandatory NGN 5,000 non-refundable default security deposit
+export const LOGISTICS_NON_COLLECTION_PENALTY_NGN = 1000; // NGN 1,000 deducted from default deposit for non-collection from seller
+export const SELLER_COMPENSATION_WORKING_DAYS = 5; // Full website product price paid to seller within 5 working days on courier non-delivery
 export const MAX_REGION_FEE_DIFFERENCE_NGN = 500; // Max NGN 500 difference above regional base rate
 
 /**
@@ -161,9 +163,183 @@ export function resolveOrderPayableBreakdown(
   };
 }
 
+export function getLogisticsDepositBalance(company: Record<string, any> | null | undefined): number {
+  if (!company) return 0;
+  if (company.depositForfeited === true) return 0;
+  if (company.depositBalance !== undefined && company.depositBalance !== null && Number.isFinite(Number(company.depositBalance))) {
+    return Math.max(0, Number(company.depositBalance));
+  }
+  if (company.depositPaid === true) {
+    return Math.max(0, Number(company.depositAmount || LOGISTICS_REQUIRED_DEPOSIT_NGN) || 0);
+  }
+  return 0;
+}
+
 export function isLogisticsDepositPaid(company: Record<string, any> | null | undefined): boolean {
   if (!company) return false;
-  return Boolean(company.depositPaid === true && Number(company.depositAmount || 0) >= LOGISTICS_REQUIRED_DEPOSIT_NGN);
+  if (
+    company.isSuspended === true ||
+    company.isBanned === true ||
+    company.banType === "permanent" ||
+    company.depositForfeited === true
+  ) {
+    return false;
+  }
+  const hasInitialDeposit = Boolean(
+    company.depositPaid === true && Number(company.depositAmount || 0) >= LOGISTICS_REQUIRED_DEPOSIT_NGN
+  );
+  if (!hasInitialDeposit) return false;
+  if (company.depositBalance !== undefined && company.depositBalance !== null) {
+    return Number(company.depositBalance) > 0;
+  }
+  return true;
+}
+
+export function getLogisticsStrikeOutcome(strikeCount: number): "clear" | "warning" | "suspended" | "banned" {
+  const cleanCount = Math.max(0, Math.floor(Number(strikeCount) || 0));
+  if (cleanCount <= 0) return "clear";
+  if (cleanCount === 1) return "warning";
+  if (cleanCount === 2) return "suspended";
+  return "banned";
+}
+
+export function addWorkingDaysIso(startInput?: string | Date, workingDays = SELLER_COMPENSATION_WORKING_DAYS): string {
+  const date = startInput ? new Date(startInput) : new Date();
+  if (Number.isNaN(date.getTime())) {
+    return new Date(Date.now() + workingDays * 24 * 60 * 60 * 1000).toISOString();
+  }
+  let added = 0;
+  while (added < Math.max(1, workingDays)) {
+    date.setDate(date.getDate() + 1);
+    const day = date.getDay();
+    if (day !== 0 && day !== 6) {
+      added += 1;
+    }
+  }
+  return date.toISOString();
+}
+
+export function calculateNonCollectionReassignment(params: {
+  originalDeliveryFee: number;
+  newDeliveryFee: number;
+  currentDepositBalance: number;
+  buyerAlreadyPaid: boolean;
+}): {
+  penaltyDeducted: number;
+  remainingDepositBalance: number;
+  feeDifference: number;
+  coveredFromPenalty: number;
+  excessAbovePenalty: number;
+  lowerFeeSurplusRetained: number;
+  platformNetFromPenalty: number;
+  effectiveBuyerDeliveryFee: number;
+} {
+  const fee1 = Math.max(0, Number(params.originalDeliveryFee) || 0);
+  const fee2 = Math.max(0, Number(params.newDeliveryFee) || 0);
+  const currentBal = Math.max(0, Number(params.currentDepositBalance) || 0);
+  const penaltyDeducted = Math.min(currentBal, LOGISTICS_NON_COLLECTION_PENALTY_NGN);
+  const remainingDepositBalance = Math.max(0, currentBal - penaltyDeducted);
+  const feeDifference = fee2 - fee1;
+
+  if (feeDifference > 0) {
+    const coveredFromPenalty = Math.min(LOGISTICS_NON_COLLECTION_PENALTY_NGN, feeDifference);
+    const excessAbovePenalty = Math.max(0, feeDifference - coveredFromPenalty);
+    const platformNetFromPenalty = Math.max(0, penaltyDeducted - coveredFromPenalty);
+    const effectiveBuyerDeliveryFee = params.buyerAlreadyPaid
+      ? fee1
+      : Math.max(fee1, fee2 - coveredFromPenalty);
+    return {
+      penaltyDeducted,
+      remainingDepositBalance,
+      feeDifference,
+      coveredFromPenalty,
+      excessAbovePenalty,
+      lowerFeeSurplusRetained: 0,
+      platformNetFromPenalty,
+      effectiveBuyerDeliveryFee
+    };
+  }
+
+  if (feeDifference < 0) {
+    const lowerFeeSurplusRetained = params.buyerAlreadyPaid ? Math.abs(feeDifference) : 0;
+    return {
+      penaltyDeducted,
+      remainingDepositBalance,
+      feeDifference,
+      coveredFromPenalty: 0,
+      excessAbovePenalty: 0,
+      lowerFeeSurplusRetained,
+      platformNetFromPenalty: penaltyDeducted,
+      effectiveBuyerDeliveryFee: params.buyerAlreadyPaid ? fee1 : fee2
+    };
+  }
+
+  return {
+    penaltyDeducted,
+    remainingDepositBalance,
+    feeDifference: 0,
+    coveredFromPenalty: 0,
+    excessAbovePenalty: 0,
+    lowerFeeSurplusRetained: 0,
+    platformNetFromPenalty: penaltyDeducted,
+    effectiveBuyerDeliveryFee: fee2
+  };
+}
+
+/**
+ * Calculates buyer refund amount strictly excluding non-refundable Paystack processing fees.
+ * Shopiversity charges zero refund fee; Paystack's transaction fee cannot be refunded once paid.
+ */
+export function calculateBuyerRefundExcludingPaystack(params: {
+  orderTotal: number;
+  itemSubtotal?: number;
+  deliveryFee?: number;
+  paystackFee?: number;
+  requestedAmount?: number;
+  paymentMethod?: string;
+  paymentStatus?: string;
+}): {
+  orderTotal: number;
+  nonRefundablePaystackFee: number;
+  maxRefundableAmount: number;
+  requestedRefundAmount: number;
+  netRefundToBuyer: number;
+} {
+  const orderTotal = Math.max(0, Number(params.orderTotal) || 0);
+  const explicitPaystackFee = Math.max(0, Number(params.paystackFee) || 0);
+  let nonRefundablePaystackFee = explicitPaystackFee;
+
+  if (nonRefundablePaystackFee <= 0 && orderTotal > 0) {
+    const baseItem = Math.max(0, Number(params.itemSubtotal) || 0);
+    const baseDelivery = Math.max(0, Number(params.deliveryFee) || 0);
+    const baseSum = baseItem + baseDelivery;
+    if (baseSum > 0 && orderTotal > baseSum) {
+      nonRefundablePaystackFee = Math.max(0, orderTotal - baseSum);
+    } else if (
+      String(params.paymentMethod || "").toLowerCase() === "online" ||
+      String(params.paymentStatus || "").toLowerCase() === "paid"
+    ) {
+      // Backfill exact Paystack fee deducted from total if legacy order omitted paystackFee
+      const approxBase = Math.round(orderTotal / (1 + PAYSTACK_FEE_RATE));
+      nonRefundablePaystackFee = Math.min(orderTotal, calculatePaystackFee(approxBase));
+    }
+  }
+
+  nonRefundablePaystackFee = Math.min(orderTotal, nonRefundablePaystackFee);
+  const maxRefundableAmount = Math.max(0, orderTotal - nonRefundablePaystackFee);
+  const cleanRequested =
+    params.requestedAmount !== undefined && Number.isFinite(Number(params.requestedAmount))
+      ? Math.max(0, Number(params.requestedAmount))
+      : maxRefundableAmount;
+  const cappedRequested = Math.min(cleanRequested, maxRefundableAmount);
+
+  return {
+    orderTotal,
+    nonRefundablePaystackFee,
+    maxRefundableAmount,
+    requestedRefundAmount: cappedRequested,
+    netRefundToBuyer: cappedRequested
+  };
 }
 
 export interface RegionalFeeViolation {

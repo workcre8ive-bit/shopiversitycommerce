@@ -472,7 +472,11 @@ service cloud.firestore {
             'buyerDeliveryConfirmed', 'buyerDeliveryConfirmedAt', 'deliveryOtp', 'pickupOtp', 'handoverCode',
             'deliveryPin', 'deliveryPinSent', 'deliveryPinSentAt', 'deliveryPinVerified', 'deliveryPinVerifiedAt',
             'sellerHandoverPin', 'sellerHandoverOtp', 'sellerHandoverVerified', 'sellerHandoverVerifiedAt',
-            'payoutStatus', 'deliveryAttemptStatus', 'deliveredWorkFileUrl', 'logisticsEmail', 'sellerAddress', 'pickupAddress'
+            'payoutStatus', 'deliveryAttemptStatus', 'deliveredWorkFileUrl', 'logisticsEmail', 'sellerAddress', 'pickupAddress',
+            'nonCollectionPenaltyApplied', 'previousLogisticsId', 'previousLogisticsName', 'previousDeliveryFee',
+            'penaltyDeductedAmount', 'penaltyCoveredDeliveryDiff', 'lowerDeliverySurplusRetained', 'platformNetRetainedFromPenalty',
+            'courierNonDeliveryForfeited', 'nonDeliveryReportedAt', 'nonDeliveryReportReason',
+            'sellerCompensationStatus', 'sellerCompensationAmount', 'sellerCompensationDueAt', 'sellerCompensationPaidAt', 'sellerCompensationReference'
           ]) &&
           request.resource.data.buyerId == resource.data.buyerId &&
           request.resource.data.sellerId == resource.data.sellerId &&
@@ -678,6 +682,22 @@ service cloud.firestore {
       request.resource.data.message is string && request.resource.data.message.size() <= 10000 &&
       request.resource.data.status in ['unread', 'open', 'replied', 'resolved'] &&
       isValidDateString(request.resource.data.createdAt);
+    }
+
+    match /logistics_defaults/{defaultId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        request.auth.uid == resource.data.logisticsId ||
+        request.auth.uid == resource.data.sellerId
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /order_audit_trail/{trailId} {
+      allow read, list, create: if isAuthenticated();
+      allow update, delete: if isAdmin();
     }
 
     match /test/{testId} {

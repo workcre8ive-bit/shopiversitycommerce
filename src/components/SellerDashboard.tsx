@@ -28,9 +28,14 @@ import {
 } from "../utils/logisticsDeduplication";
 import {
   calculateCombinedOrderPricing,
+  calculateDeliveryCommission,
+  calculateNonCollectionReassignment,
+  getLogisticsDepositBalance,
+  getLogisticsStrikeOutcome,
   isLogisticsDepositPaid,
   evaluateRegionalFeeCompliance,
-  LOGISTICS_REQUIRED_DEPOSIT_NGN
+  LOGISTICS_REQUIRED_DEPOSIT_NGN,
+  LOGISTICS_NON_COLLECTION_PENALTY_NGN
 } from "../../shared/pricingFees";
 import { calculateVendorProfileProgress } from "../utils/vendorVerification";
 import {
@@ -2801,6 +2806,11 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
   const [isHiring, setIsHiring] = React.useState(false);
   const [logisticsModalError, setLogisticsModalError] = React.useState<string | null>(null);
   const [courierActionFeedback, setCourierActionFeedback] = React.useState<string | null>(null);
+  const [reportNonCollectionDefault, setReportNonCollectionDefault] = React.useState(false);
+  const [nonCollectionReason, setNonCollectionReason] = React.useState("");
+  const [showNonDeliveryBox, setShowNonDeliveryBox] = React.useState(false);
+  const [nonDeliveryReason, setNonDeliveryReason] = React.useState("");
+  const [reportingNonDelivery, setReportingNonDelivery] = React.useState(false);
 
   // Fetch campus logistics partners
   const fetchCampusLogisticsPartners = async () => {
@@ -2923,13 +2933,146 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
       const previousLogisticsId = String(order.logisticsId || "").trim();
       const previousLogisticsName = String(order.logisticsName || "").trim();
       const isChangingCourier = Boolean(previousLogisticsId && previousLogisticsId !== partnerId);
+      const alreadyHandedOver = Boolean(order.productHandedOver || order.sellerHandoverVerified || order.pickedUpAt || order.handedOverBySellerAt);
+      const applyingNonCollectionPenalty = Boolean(
+        isChangingCourier &&
+        reportNonCollectionDefault &&
+        previousLogisticsId !== "outsourced" &&
+        !alreadyHandedOver
+      );
 
-      // 1. Update authoritative order record first
+      let reassignAuditFields: Record<string, any> = {};
+      let effectiveBuyerDeliveryFee = logisticsPrice;
+
+      if (applyingNonCollectionPenalty) {
+        const fee1 = Math.max(0, Number(order.deliveryFee || order.logisticsDeliveryPrice || 0) || 0);
+        const prevSnap = await getDoc(doc(db, "logistics_companies", previousLogisticsId)).catch(() => null);
+        const prevData: Record<string, any> = prevSnap && prevSnap.exists() ? (prevSnap.data() as any) : {};
+        const balBefore = getLogisticsDepositBalance(prevData);
+        const reassignCalc = calculateNonCollectionReassignment({
+          originalDeliveryFee: fee1,
+          newDeliveryFee: logisticsPrice,
+          currentDepositBalance: balBefore,
+          buyerAlreadyPaid: order.paymentStatus === "paid"
+        });
+        const nextStrikeCount = Number(prevData.defaultStrikeCount || 0) + 1;
+        const strikeOutcome = getLogisticsStrikeOutcome(nextStrikeCount);
+        const courierPatch: Record<string, any> = {
+          depositBalance: reassignCalc.remainingDepositBalance,
+          depositRefundable: false,
+          defaultStrikeCount: nextStrikeCount,
+          defaultStatus: strikeOutcome === "warning" ? "warned" : strikeOutcome,
+          updatedAt: nowIso
+        };
+        if (strikeOutcome === "suspended") {
+          courierPatch.isSuspended = true;
+          courierPatch.isActive = false;
+          courierPatch.suspendedAt = nowIso;
+          courierPatch.suspensionReason = "2nd logistics default: failure to collect order from seller";
+        } else if (strikeOutcome === "banned") {
+          courierPatch.isSuspended = true;
+          courierPatch.isBanned = true;
+          courierPatch.banType = "permanent";
+          courierPatch.isActive = false;
+          courierPatch.bannedAt = nowIso;
+          courierPatch.banReason = "3rd logistics default without restitution";
+        }
+        await setDoc(doc(db, "logistics_companies", previousLogisticsId), courierPatch, { merge: true }).catch(() => {});
+        await updateDoc(doc(db, "users", previousLogisticsId), {
+          depositBalance: reassignCalc.remainingDepositBalance,
+          defaultStrikeCount: nextStrikeCount,
+          ...(strikeOutcome === "suspended" ? { isSuspended: true, suspensionReason: courierPatch.suspensionReason } : {}),
+          ...(strikeOutcome === "banned" ? { isSuspended: true, banType: "permanent", bannedAt: nowIso } : {}),
+          updatedAt: nowIso
+        }).catch(() => {});
+
+        const defaultDocId = `LOG_DEF_${Date.now()}_${order.id.slice(-6)}`;
+        const defaultReason = nonCollectionReason.trim() || `Courier (${previousLogisticsName || previousLogisticsId}) did not collect package from seller; reassigned to ${partnerCompanyName}.`;
+        await setDoc(doc(db, "logistics_defaults", defaultDocId), {
+          id: defaultDocId,
+          orderId: order.id,
+          logisticsId: previousLogisticsId,
+          logisticsName: previousLogisticsName || String(prevData.companyName || "Logistics Partner"),
+          logisticsEmail: String(prevData.email || order.logisticsEmail || ""),
+          sellerId: String(order.sellerId || auth.currentUser.uid),
+          sellerName: String(order.sellerName || currentUser?.displayName || "Seller"),
+          buyerId: String(order.buyerId || ""),
+          buyerName: String(order.buyerName || "Buyer"),
+          productName: String(order.productName || "Product"),
+          defaultType: "non_collection_from_seller",
+          reportedByRole: "seller",
+          reportedById: auth.currentUser.uid,
+          status: "penalized",
+          penaltyAmount: reassignCalc.penaltyDeducted,
+          depositBalanceBefore: balBefore,
+          depositBalanceAfter: reassignCalc.remainingDepositBalance,
+          strikeNumber: nextStrikeCount,
+          accountActionTaken: strikeOutcome,
+          originalDeliveryFee: fee1,
+          newDeliveryFee: logisticsPrice,
+          coveredFromPenalty: reassignCalc.coveredFromPenalty,
+          lowerFeeSurplusRetained: reassignCalc.lowerFeeSurplusRetained,
+          platformNetFromPenalty: reassignCalc.platformNetFromPenalty,
+          reason: defaultReason,
+          appealStatus: "none",
+          createdAt: nowIso,
+          updatedAt: nowIso
+        }).catch(() => {});
+
+        void fetch("/api/logistics/report-default", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            defaultId: defaultDocId,
+            orderId: order.id,
+            logisticsId: previousLogisticsId,
+            logisticsName: previousLogisticsName || String(prevData.companyName || "Logistics Partner"),
+            logisticsEmail: String(prevData.email || order.logisticsEmail || ""),
+            sellerId: String(order.sellerId || auth.currentUser.uid),
+            sellerName: String(order.sellerName || currentUser?.displayName || "Seller"),
+            buyerId: String(order.buyerId || ""),
+            buyerName: String(order.buyerName || "Buyer"),
+            productName: String(order.productName || "Product"),
+            defaultType: "non_collection_from_seller",
+            strikeNumber: nextStrikeCount,
+            accountActionTaken: strikeOutcome,
+            penaltyAmount: reassignCalc.penaltyDeducted,
+            depositBalanceAfter: reassignCalc.remainingDepositBalance,
+            originalDeliveryFee: fee1,
+            newDeliveryFee: logisticsPrice,
+            coveredFromPenalty: reassignCalc.coveredFromPenalty,
+            lowerFeeSurplusRetained: reassignCalc.lowerFeeSurplusRetained,
+            platformNetFromPenalty: reassignCalc.platformNetFromPenalty,
+            reason: defaultReason
+          })
+        }).catch(() => {});
+
+        effectiveBuyerDeliveryFee = reassignCalc.effectiveBuyerDeliveryFee;
+        reassignAuditFields = {
+          nonCollectionPenaltyApplied: true,
+          previousLogisticsId,
+          previousLogisticsName: previousLogisticsName || "Previous Courier",
+          previousDeliveryFee: fee1,
+          penaltyDeductedAmount: reassignCalc.penaltyDeducted,
+          penaltyCoveredDeliveryDiff: reassignCalc.coveredFromPenalty,
+          lowerDeliverySurplusRetained: reassignCalc.lowerFeeSurplusRetained,
+          platformNetRetainedFromPenalty: reassignCalc.platformNetFromPenalty
+        };
+      }
+
+      const buyerPricing = calculateCombinedOrderPricing({
+        itemSubtotal,
+        deliveryFee: effectiveBuyerDeliveryFee,
+        includePaystackFee: needsBuyerOnlinePayment,
+        sellerCommissionRate: order.type === "service" ? 0.06 : 0.05
+      });
+
+      // 1. Update authoritative order record first (online payment stays locked in logistics_pending until courier accepts)
       try {
         await updateDoc(doc(db, "orders", order.id), {
           deliveryType: "delivery",
-          status: needsBuyerOnlinePayment ? "awaiting_payment" : "accepted",
-          awaitingLogisticsBeforePayment: false,
+          status: needsBuyerOnlinePayment ? "logistics_pending" : "accepted",
+          awaitingLogisticsBeforePayment: needsBuyerOnlinePayment,
           logisticsOfferStatus: "pending",
           deliveryStatus: null,
           logisticsStatus: null,
@@ -2941,16 +3084,18 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           sellerAddress: pickupAddr,
           pickupAddress: pickupAddr,
           logisticsDeliveryPrice: logisticsPrice,
-          deliveryFee: logisticsPrice,
-          deliveryPrice: logisticsPrice,
+          deliveryFee: effectiveBuyerDeliveryFee,
+          deliveryPrice: effectiveBuyerDeliveryFee,
           deliveryCommissionRate: pricing.deliveryCommissionRate,
           deliveryCommissionAmount: pricing.deliveryCommissionAmount,
           courierNetEarnings: pricing.courierNetEarnings,
-          paystackFee: needsBuyerOnlinePayment ? pricing.paystackFee : Number(order.paystackFee || 0),
+          paystackFee: needsBuyerOnlinePayment ? buyerPricing.paystackFee : Number(order.paystackFee || 0),
           itemSubtotal: pricing.itemSubtotal,
           commissionAmount: Number(order.commissionAmount) > 0 ? Number(order.commissionAmount) : pricing.sellerCommissionAmount,
           sellerEarnings: Number(order.sellerEarnings) > 0 ? Number(order.sellerEarnings) : pricing.sellerEarnings,
-          totalPrice: needsBuyerOnlinePayment ? pricing.totalPayable : pricing.itemSubtotal + pricing.deliveryFee,
+          totalPrice: order.paymentStatus === "paid"
+            ? Number(order.totalPrice || buyerPricing.totalPayable)
+            : (needsBuyerOnlinePayment ? buyerPricing.totalPayable : pricing.itemSubtotal + effectiveBuyerDeliveryFee),
           ...(resolvedDeliveryTime !== undefined && resolvedDeliveryTime !== null ? { deliveryTime: Number(resolvedDeliveryTime) } : {}),
           ...(resolvedDeliveryTimeUnit ? { deliveryTimeUnit: resolvedDeliveryTimeUnit } : {}),
           logisticsEstimatedDeliveryTimeline: logisticsTimeline,
@@ -2958,6 +3103,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           kwikRiderId: `CAMPUS-${partnerCompanyName.toUpperCase().replace(/\s+/g, "-")}`,
           kwikTrackingUrl: "local_logistics",
           deliveredWorkNotes: `Requested Campus Logistics: ${partnerCompanyName} (${partnerPhone || "No phone"}) - Delivery Day (Set by Seller): ${logisticsTimeline} (Delivery Fee: ₦${logisticsPrice.toLocaleString()})`,
+          ...reassignAuditFields,
           updatedAt: nowIso
         });
       } catch (orderErr) {
@@ -3074,6 +3220,8 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
         sellerName: currentUser?.displayName || order.sellerName
       });
 
+      setReportNonCollectionDefault(false);
+      setNonCollectionReason("");
       setCourierActionFeedback(
         isChangingCourier
           ? `Switched courier from ${previousLogisticsName || "previous courier"} to ${partnerCompanyName}. Order is now awaiting delivery service.`
@@ -3086,6 +3234,78 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
       setLogisticsModalError(`Failed to assign local logistics: ${getFirestoreErrorMessage(err)}`);
     } finally {
       setIsHiring(false);
+    }
+  };
+
+  const handleReportNonDelivery = async () => {
+    if (!auth.currentUser || !order.logisticsId || order.logisticsId === "outsourced") return;
+    setReportingNonDelivery(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const defaultDocId = `LOG_ND_${Date.now()}_${order.id.slice(-6)}`;
+      const itemSubtotal = Number(
+        order.itemSubtotal ?? Math.max(0, Number(order.totalPrice || 0) - Number(order.deliveryFee || 0) - Number(order.paystackFee || 0))
+      );
+      const reason = nonDeliveryReason.trim() || `Seller reported ${order.logisticsName || "courier"} collected item but failed to deliver to buyer.`;
+      await setDoc(doc(db, "logistics_defaults", defaultDocId), {
+        id: defaultDocId,
+        orderId: order.id,
+        logisticsId: String(order.logisticsId),
+        logisticsName: String(order.logisticsName || "Logistics Partner"),
+        logisticsEmail: String(order.logisticsEmail || ""),
+        sellerId: String(order.sellerId || auth.currentUser.uid),
+        sellerName: String(order.sellerName || currentUser?.displayName || "Seller"),
+        buyerId: String(order.buyerId || ""),
+        buyerName: String(order.buyerName || "Buyer"),
+        productName: String(order.productName || "Product"),
+        defaultType: "non_delivery_to_buyer",
+        reportedByRole: "seller",
+        reportedById: auth.currentUser.uid,
+        status: "pending_review",
+        penaltyAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        depositBalanceBefore: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        depositBalanceAfter: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        strikeNumber: 0,
+        accountActionTaken: "pending",
+        productPrice: itemSubtotal,
+        sellerCompensationStatus: "pending_5_working_days",
+        reason,
+        appealStatus: "none",
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+      await updateDoc(doc(db, "orders", order.id), {
+        nonDeliveryReportedAt: nowIso,
+        updatedAt: nowIso
+      });
+      void fetch("/api/logistics/report-default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          defaultId: defaultDocId,
+          orderId: order.id,
+          logisticsId: String(order.logisticsId),
+          logisticsName: String(order.logisticsName || "Logistics Partner"),
+          logisticsEmail: String(order.logisticsEmail || ""),
+          sellerId: String(order.sellerId || auth.currentUser.uid),
+          sellerName: String(order.sellerName || currentUser?.displayName || "Seller"),
+          buyerId: String(order.buyerId || ""),
+          buyerName: String(order.buyerName || "Buyer"),
+          productName: String(order.productName || "Product"),
+          defaultType: "non_delivery_to_buyer",
+          pendingReviewOnly: true,
+          productPrice: itemSubtotal,
+          reason
+        })
+      }).catch(() => {});
+      setShowNonDeliveryBox(false);
+      setNonDeliveryReason("");
+      setCourierActionFeedback("Non-delivery escalation submitted to Shopiversity Admin for ₦5,000 deposit forfeiture & 5-working-day full seller compensation.");
+      setTimeout(() => setCourierActionFeedback(null), 7000);
+    } catch (err: any) {
+      setCourierActionFeedback(`Could not submit non-delivery report: ${getFirestoreErrorMessage(err)}`);
+    } finally {
+      setReportingNonDelivery(false);
     }
   };
 
@@ -4319,19 +4539,37 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                 Order Completed • Escrow Released
               </span>
             </div>
-          ) : effectiveStatus === "out_for_delivery" ? (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-orange-600 dark:text-orange-400 flex items-center gap-1.5 bg-orange-50 dark:bg-orange-950/20 px-3 py-1.5 rounded-xl border border-orange-200 dark:border-orange-800 shadow-xs">
-                <MapPin className="w-3.5 h-3.5" />
-                Out for Delivery • Courier en route to Buyer
+          ) : (effectiveStatus === "out_for_delivery" || effectiveStatus === "transit") ? (
+            <div className="flex flex-col items-stretch sm:items-end gap-2">
+              <span className={cn(
+                "text-xs font-bold flex items-center gap-1.5 px-3 py-1.5 rounded-xl border shadow-xs",
+                effectiveStatus === "out_for_delivery"
+                  ? "text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/20 border-orange-200 dark:border-orange-800"
+                  : "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/20 border-indigo-100/30 dark:border-indigo-900/40"
+              )}>
+                {effectiveStatus === "out_for_delivery" ? <MapPin className="w-3.5 h-3.5" /> : <Truck className="w-3.5 h-3.5" />}
+                {effectiveStatus === "out_for_delivery"
+                  ? "Out for Delivery • Courier en route to Buyer"
+                  : `In Transit (${order.logisticsName || "Courier Dispatch"})`}
               </span>
-            </div>
-          ) : effectiveStatus === "transit" ? (
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/20 px-3 py-1.5 rounded-xl border border-indigo-100/30 dark:border-indigo-900/40 shadow-xs">
-                <Truck className="w-3.5 h-3.5" />
-                In Transit ({order.logisticsName || "Courier Dispatch"})
-              </span>
+              {order.logisticsId && order.logisticsId !== "outsourced" && !order.courierNonDeliveryForfeited && !order.nonDeliveryReportedAt && (
+                <button
+                  type="button"
+                  onClick={() => setShowNonDeliveryBox((prev) => !prev)}
+                  className="text-[11px] font-bold px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 cursor-pointer"
+                >
+                  Report Courier Non-Delivery
+                </button>
+              )}
+              {order.nonDeliveryReportedAt && (
+                <span className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300">
+                  {order.sellerCompensationStatus === "paid"
+                    ? "Seller Product Refund Paid"
+                    : order.sellerCompensationStatus === "pending_5_working_days"
+                      ? "5-Working-Day Seller Refund Scheduled"
+                      : "Non-Delivery Escalated to Admin"}
+                </span>
+              )}
             </div>
           ) : ((order.deliveryType || "").toLowerCase() === "pickup" && (effectiveStatus === "ready_for_pickup" || order.status === "Ready For Pickup")) ? (
             <div className="flex items-center gap-2">
@@ -4358,6 +4596,41 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
           )}
         </div>
       </div>
+
+      {showNonDeliveryBox && (
+        <div className="mt-3 p-4 bg-rose-50 dark:bg-rose-950/25 rounded-2xl border border-rose-200 dark:border-rose-800/60 space-y-2.5 text-left">
+          <p className="text-xs font-black text-rose-800 dark:text-rose-200 uppercase tracking-wider">
+            Report Courier Failure to Deliver to Buyer
+          </p>
+          <p className="text-[11px] text-rose-700 dark:text-rose-300">
+            Shopiversity will investigate and may forfeit the courier&apos;s ₦5,000 non-refundable default deposit and refund your full listed product price within 5 working days.
+          </p>
+          <textarea
+            value={nonDeliveryReason}
+            onChange={(e) => setNonDeliveryReason(e.target.value)}
+            rows={2}
+            placeholder="Describe what happened (e.g. rider collected package and buyer never received it)..."
+            className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-xs outline-none"
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={reportingNonDelivery}
+              onClick={handleReportNonDelivery}
+              className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer border-none disabled:opacity-50"
+            >
+              {reportingNonDelivery ? "Submitting..." : "Submit Non-Delivery Escalation"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNonDeliveryBox(false)}
+              className="px-3 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold cursor-pointer border border-slate-200 dark:border-slate-700"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
 
       {showProofUpload && (
         <motion.div 
@@ -4510,19 +4783,46 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                   ) : (
                     <div className="space-y-3">
                       {hasHiredCourier && (
-                        <div className="p-3 bg-blue-50 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/60 rounded-2xl text-left flex items-start gap-2.5">
-                          <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                          <div className="text-xs text-blue-900 dark:text-blue-200 space-y-0.5">
-                            <p className="font-bold">
-                              Currently Hired: {assignedCourierName || "Logistics Partner"}{" "}
-                              <span className="font-semibold text-blue-700 dark:text-blue-300">
-                                ({order.logisticsOfferStatus === "accepted" ? "Accepted — Awaiting Pickup" : "Awaiting Delivery Service Acceptance"})
-                              </span>
-                            </p>
-                            <p className="text-[11px] text-blue-700/90 dark:text-blue-300/90">
-                              Select any other courier service below to switch your delivery assignment.
-                            </p>
+                        <div className="p-3.5 bg-blue-50 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/60 rounded-2xl text-left space-y-2.5">
+                          <div className="flex items-start gap-2.5">
+                            <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                            <div className="text-xs text-blue-900 dark:text-blue-200 space-y-0.5">
+                              <p className="font-bold">
+                                Currently Hired: {assignedCourierName || "Logistics Partner"}{" "}
+                                <span className="font-semibold text-blue-700 dark:text-blue-300">
+                                  ({order.logisticsOfferStatus === "accepted" ? "Accepted — Awaiting Pickup" : "Awaiting Delivery Service Acceptance"})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-blue-700/90 dark:text-blue-300/90">
+                                Select any other courier service below to switch your delivery assignment.
+                              </p>
+                            </div>
                           </div>
+
+                          {!isCourierHandedOver && order.logisticsId && order.logisticsId !== "outsourced" && (
+                            <div className="pt-2 border-t border-blue-200/70 dark:border-blue-800/50 space-y-2">
+                              <label className="flex items-start gap-2 cursor-pointer text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                                <input
+                                  type="checkbox"
+                                  checked={reportNonCollectionDefault}
+                                  onChange={(e) => setReportNonCollectionDefault(e.target.checked)}
+                                  className="mt-0.5 accent-rose-600"
+                                />
+                                <span>
+                                  Report {assignedCourierName || "current courier"} defaulted (failed to collect order from seller) — Deducts ₦{LOGISTICS_NON_COLLECTION_PENALTY_NGN.toLocaleString()} from their ₦5,000 default deposit &amp; issues a strike
+                                </span>
+                              </label>
+                              {reportNonCollectionDefault && (
+                                <input
+                                  type="text"
+                                  value={nonCollectionReason}
+                                  onChange={(e) => setNonCollectionReason(e.target.value)}
+                                  placeholder="Optional reason (e.g. rider never showed up for pickup)"
+                                  className="w-full h-9 px-3 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-xs outline-none"
+                                />
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                       <p className="text-xs text-slate-500 dark:text-slate-200 font-bold uppercase tracking-wider">Available Riders on your Campus</p>
@@ -4533,6 +4833,9 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                           const regionalOk = !partner._regionalCompliance || partner._regionalCompliance.valid;
                           const canHirePartner = partnerComplete && depositPaid && regionalOk;
                           const isPartnerVerified = canHirePartner && partner.isVerified !== false;
+                          const fee1 = Number(order.deliveryFee || order.logisticsDeliveryPrice || 0);
+                          const fee2 = Number(partner.baseDeliveryPrice || 0);
+                          const feeDiff = fee1 > 0 && fee2 > 0 ? fee2 - fee1 : 0;
                           const isCurrentPartner =
                             hasHiredCourier &&
                             ((order.logisticsId && (partner.id === order.logisticsId || partner.userId === order.logisticsId)) ||
@@ -4565,7 +4868,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                 )}
                                 {depositPaid ? (
                                   <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
-                                    ₦5,000 Deposit Verified
+                                    ₦{getLogisticsDepositBalance(partner).toLocaleString()} Default Bond
                                   </span>
                                 ) : (
                                   <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300">
@@ -4588,6 +4891,13 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                                   📅 <span className="text-slate-500 font-medium">Delivery Day:</span> {listingDeliverySchedule} (Set on Listing)
                                 </span>
                               </div>
+                              {!isCurrentPartner && reportNonCollectionDefault && feeDiff !== 0 && (
+                                <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                  {feeDiff > 0
+                                    ? `New fee is ₦${feeDiff.toLocaleString()} higher — covered out of defaulting courier's ₦1,000 penalty.`
+                                    : `New fee is ₦${Math.abs(feeDiff).toLocaleString()} lower — buyer's prior excess payment stays with Shopiversity.`}
+                                </p>
+                              )}
                               {!partnerComplete && (
                                 <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
                                   This delivery company has not finished filling out its Fleet Profile (fee, covered campuses, vehicles, and bank details).
@@ -4595,7 +4905,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
                               )}
                               {!depositPaid && (
                                 <p className="text-[11px] text-red-700 dark:text-red-300 font-medium">
-                                  This courier must pay the mandatory ₦5,000 refundable security deposit before accepting deliveries.
+                                  This courier must pay the mandatory ₦5,000 non-refundable default security deposit before accepting deliveries.
                                 </p>
                               )}
                               {!regionalOk && partner._regionalCompliance?.violations?.[0] && (

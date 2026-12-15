@@ -22,7 +22,11 @@ import {
 } from "./shared/emailTemplates.js";
 import {
   calculateDeliveryCommission,
-  LOGISTICS_REQUIRED_DEPOSIT_NGN
+  calculateBuyerRefundExcludingPaystack,
+  LOGISTICS_REQUIRED_DEPOSIT_NGN,
+  LOGISTICS_NON_COLLECTION_PENALTY_NGN,
+  SELLER_COMPENSATION_WORKING_DAYS,
+  addWorkingDaysIso
 } from "./shared/pricingFees.js";
 
 dotenv.config();
@@ -5253,6 +5257,15 @@ Return ONLY a JSON object:
             {
               depositPaid: true,
               depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+              depositBalance: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+              depositRefundable: false,
+              depositForfeited: false,
+              depositForfeitedAmount: 0,
+              defaultStrikeCount: 0,
+              defaultStatus: "clear",
+              isSuspended: false,
+              isBanned: false,
+              banType: null,
               depositPaidAmount: paidAmountNgn,
               depositReference: String(reference),
               depositPaidAt: paidAt,
@@ -5264,6 +5277,11 @@ Return ONLY a JSON object:
             {
               depositPaid: true,
               depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+              depositBalance: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+              depositRefundable: false,
+              depositForfeited: false,
+              defaultStrikeCount: 0,
+              defaultStatus: "clear",
               depositReference: String(reference),
               depositPaidAt: paidAt,
               updatedAt: new Date().toISOString(),
@@ -5279,12 +5297,284 @@ Return ONLY a JSON object:
         success: true,
         verifiedAmount: paidAmountNgn,
         depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        depositBalance: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        depositRefundable: false,
         reference: String(reference),
         paidAt,
       });
     } catch (error: any) {
       console.error("Paystack logistics deposit verify error:", error.response?.data || error.message);
       return res.status(500).json({ error: error.response?.data?.message || "Failed to verify security deposit on Paystack" });
+    }
+  });
+
+  // Helper to resolve email safely across Admin DB & public Firestore docs
+  async function resolveLogisticsOrUserEmail(uid?: string, explicitEmail?: string): Promise<string> {
+    const cleanExplicit = String(explicitEmail || "").trim().toLowerCase();
+    if (cleanExplicit && cleanExplicit.includes("@")) return cleanExplicit;
+    const cleanUid = String(uid || "").trim();
+    if (!cleanUid) return "";
+    if (firebaseAdminDb && isAdminDbAuthorized) {
+      try {
+        const lSnap = await firebaseAdminDb.collection("logistics_companies").doc(cleanUid).get();
+        const lData = lSnap.exists ? lSnap.data() : null;
+        const lEmail = String(lData?.email || lData?.companyEmail || lData?.contactEmail || "").trim().toLowerCase();
+        if (lEmail && lEmail.includes("@")) return lEmail;
+      } catch {}
+      try {
+        const uSnap = await firebaseAdminDb.collection("users").doc(cleanUid).get();
+        const uEmail = uSnap.exists ? String(uSnap.data()?.email || "").trim().toLowerCase() : "";
+        if (uEmail && uEmail.includes("@")) return uEmail;
+      } catch {}
+    }
+    const pubLog = await fetchPublicFirestoreDocEmail("logistics_companies", cleanUid);
+    if (pubLog) return pubLog;
+    const pubUser = await fetchPublicFirestoreDocEmail("users", cleanUid);
+    return pubUser || "";
+  }
+
+  // Logistics Default Reporting (1st Strike Warning, 2nd Strike Suspension, 3rd Strike Ban, Non-Delivery Forfeiture)
+  app.post("/api/logistics/report-default", async (req, res) => {
+    try {
+      const {
+        orderId,
+        logisticsId,
+        logisticsName,
+        logisticsEmail,
+        sellerId,
+        sellerName,
+        sellerEmail,
+        buyerName,
+        buyerEmail,
+        productName,
+        productValueNgn,
+        defaultType,
+        reason,
+        strikeCount = 1,
+        deductedAmountNgn = 0,
+        remainingDepositBalance = 0,
+        coveredFromPenalty = 0,
+        lowerFeeSurplusRetained = 0,
+        sellerCompensationAmount = 0,
+        sellerCompensationDueAt,
+        pendingReviewOnly = false
+      } = req.body || {};
+
+      const origin = resolveRequestOrigin(req);
+      const courierAddr = await resolveLogisticsOrUserEmail(logisticsId, logisticsEmail);
+      const sellerAddr = await resolveLogisticsOrUserEmail(sellerId, sellerEmail);
+      const cleanStrike = Number(strikeCount) || 1;
+      const orderRef = orderId ? `#${String(orderId).slice(-6).toUpperCase()}` : "Order";
+
+      if (defaultType === "non_collection_from_seller") {
+        const strikeStatusLabel =
+          cleanStrike >= 3
+            ? "STRIKE 3 — ACCOUNT BANNED 🚫 (Unless Restitution Appeal Approved)"
+            : cleanStrike === 2
+              ? "STRIKE 2 — ACCOUNT SUSPENDED"
+              : "STRIKE 1 — OFFICIAL DEFAULT WARNING";
+
+        if (courierAddr) {
+          const subject =
+            cleanStrike >= 3
+              ? `[Shopiversity] Strike 3 Ban Notice: ${logisticsName || "Logistics Partner"} (${orderRef})`
+              : cleanStrike === 2
+                ? `[Shopiversity] Strike 2 Account Suspended: ${logisticsName || "Logistics Partner"} (${orderRef})`
+                : `[Shopiversity] Strike 1 Default Warning & ₦${LOGISTICS_NON_COLLECTION_PENALTY_NGN.toLocaleString()} Deduction (${orderRef})`;
+
+          const bodyHtml = `
+            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Logistics Collateral Enforcement" })}
+            <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
+              <h2 style="margin:0 0 10px;color:#0f172a;">${escapeHtml(strikeStatusLabel)}</h2>
+              <p style="color:#475569;font-size:14px;line-height:1.6;">
+                Hello <strong>${escapeHtml(String(logisticsName || "Logistics Partner"))}</strong>,<br/>
+                You failed to collect order <strong>${escapeHtml(orderRef)}</strong> (${escapeHtml(String(productName || "Campus Order"))}) from seller <strong>${escapeHtml(String(sellerName || "Merchant"))}</strong>.
+              </p>
+              <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:14px;margin:16px 0;font-size:13px;color:#9a3412;">
+                <div><strong>Collateral Deducted:</strong> ₦${Number(deductedAmountNgn || LOGISTICS_NON_COLLECTION_PENALTY_NGN).toLocaleString()} (from your ₦5,000 non-refundable default deposit)</div>
+                <div><strong>Remaining Default Bond Balance:</strong> ₦${Number(remainingDepositBalance).toLocaleString()}</div>
+                <div><strong>Reassignment Coverage:</strong> ₦${Number(coveredFromPenalty).toLocaleString()} allocated to replacement fee diff${Number(lowerFeeSurplusRetained) > 0 ? ` • ₦${Number(lowerFeeSurplusRetained).toLocaleString()} retained by Shopiversity` : ""}</div>
+                <div><strong>Strike Count:</strong> ${cleanStrike} of 3</div>
+              </div>
+              <p style="color:#334155;font-size:13px;line-height:1.6;">
+                <strong>Policy Reminder:</strong> Strike 1 = Warning Email; Strike 2 = Account Suspended; Strike 3 = Account Banned 🚫 unless you provide a reasonable cause AND either return full payment for the product or return the product in its exact original condition inside your Logistics Hub Default & Appeals tab.
+              </p>
+            </div>
+          `;
+          await sendBrevoOrFallbackEmail({ to: courierAddr, subject, htmlContent: bodyHtml }).catch(() => {});
+        }
+      } else if (defaultType === "non_delivery_to_buyer") {
+        if (pendingReviewOnly) {
+          await sendBrevoOrFallbackEmail({
+            to: SOLE_EXECUTIVE_ADMIN_EMAIL,
+            subject: `[Admin Escalation] Courier Non-Delivery Reported (${orderRef})`,
+            htmlContent: `
+              ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Urgent Non-Delivery Escalation" })}
+              <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #fecdd3;border-radius:16px;padding:24px;">
+                <h2 style="margin:0 0 10px;color:#be123c;">Courier Failed Delivery Reported</h2>
+                <p style="font-size:14px;color:#334155;">Order <strong>${escapeHtml(orderRef)}</strong> (${escapeHtml(String(productName || "Item"))}) assigned to <strong>${escapeHtml(String(logisticsName || "Courier"))}</strong> was reported as non-delivered.</p>
+                <p style="font-size:13px;color:#475569;"><strong>Reason:</strong> ${escapeHtml(String(reason || "Not provided"))}</p>
+                <p style="font-size:13px;color:#475569;">Open Admin Dashboard → Courier Defaults, Bond Forfeitures &amp; Appeals to forfeit the courier's ₦5,000 deposit and schedule the seller's full ₦${Number(productValueNgn || 0).toLocaleString()} product price compensation within ${SELLER_COMPENSATION_WORKING_DAYS} working days.</p>
+              </div>
+            `
+          }).catch(() => {});
+        } else {
+          const dueLabel = sellerCompensationDueAt ? new Date(sellerCompensationDueAt).toLocaleDateString("en-NG", { dateStyle: "medium" }) : `within ${SELLER_COMPENSATION_WORKING_DAYS} working days`;
+          if (courierAddr) {
+            await sendBrevoOrFallbackEmail({
+              to: courierAddr,
+              subject: `[Shopiversity] ₦5,000 Default Deposit Forfeited & Account Banned 🚫 (${orderRef})`,
+              htmlContent: `
+                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "₦5,000 Default Collateral Forfeited" })}
+                <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #fecdd3;border-radius:16px;padding:24px;">
+                  <h2 style="margin:0 0 10px;color:#be123c;">Non-Delivery Forfeiture &amp; Account Ban 🚫</h2>
+                  <p style="font-size:14px;color:#334155;line-height:1.6;">
+                    Due to non-delivery of order <strong>${escapeHtml(orderRef)}</strong> (${escapeHtml(String(productName || "Product"))}) to buyer <strong>${escapeHtml(String(buyerName || "Student"))}</strong>, Shopiversity has exercised permission under our Terms &amp; Conditions to forfeit your full <strong>₦5,000 non-refundable default deposit</strong> and ban your courier account.
+                  </p>
+                  <p style="font-size:13px;color:#475569;">You may still submit a formal restitution appeal if you provide a reasonable cause AND either return full payment of ₦${Number(sellerCompensationAmount || productValueNgn || 0).toLocaleString()} for the product or return the product intact in its original condition.</p>
+                </div>
+              `
+            }).catch(() => {});
+          }
+          if (sellerAddr) {
+            await sendBrevoOrFallbackEmail({
+              to: sellerAddr,
+              subject: `[Shopiversity] Full Seller Product Price Refund Scheduled (${orderRef})`,
+              htmlContent: `
+                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "5-Working-Day Seller Compensation" })}
+                <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d1fae5;border-radius:16px;padding:24px;">
+                  <h2 style="margin:0 0 10px;color:#065f46;">Full Website Product Price Compensation Scheduled</h2>
+                  <p style="font-size:14px;color:#334155;line-height:1.6;">
+                    Hello <strong>${escapeHtml(String(sellerName || "Merchant"))}</strong>,<br/>
+                    Because courier <strong>${escapeHtml(String(logisticsName || "Courier"))}</strong> failed to deliver order <strong>${escapeHtml(orderRef)}</strong> (${escapeHtml(String(productName || "Item"))}), Shopiversity has forfeited their ₦5,000 default collateral and scheduled your full listed product refund of <strong>₦${Number(sellerCompensationAmount || productValueNgn || 0).toLocaleString()}</strong> to be paid within <strong>${SELLER_COMPENSATION_WORKING_DAYS} working days</strong> (Target by ${escapeHtml(dueLabel)}).
+                  </p>
+                </div>
+              `
+            }).catch(() => {});
+          }
+          if (buyerEmail) {
+            await sendBrevoOrFallbackEmail({
+              to: String(buyerEmail).trim(),
+              subject: `[Shopiversity] Non-Delivery Action Taken (${orderRef})`,
+              htmlContent: `
+                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Non-Delivery Enforcement Update" })}
+                <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
+                  <h2 style="margin:0 0 10px;color:#0f172a;">Courier Default Enforcement Completed</h2>
+                  <p style="font-size:14px;color:#334155;">We have forfeited the defaulting courier's ₦5,000 collateral deposit for order <strong>${escapeHtml(orderRef)}</strong> and initiated settlement resolution.</p>
+                </div>
+              `
+            }).catch(() => {});
+          }
+        }
+      }
+
+      return res.status(200).json({ success: true });
+    } catch (err: any) {
+      console.error("[LOGISTICS DEFAULT REPORT ERROR]:", err?.message || err);
+      return res.status(500).json({ error: err?.message || "Failed to process default report email" });
+    }
+  });
+
+  app.post("/api/logistics/submit-appeal", async (req, res) => {
+    try {
+      const {
+        defaultId,
+        orderId,
+        logisticsName,
+        appealReason,
+        restitutionType,
+        restitutionProofUrl
+      } = req.body || {};
+      const origin = resolveRequestOrigin(req);
+      const restitutionLabel =
+        restitutionType === "returned_full_payment"
+          ? "Returned Full Product Payment"
+          : "Returned Product Intact in Original Condition";
+
+      await sendBrevoOrFallbackEmail({
+        to: SOLE_EXECUTIVE_ADMIN_EMAIL,
+        subject: `[Shopiversity Appeal] Restitution Review from ${logisticsName || "Courier"}`,
+        htmlContent: `
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Courier Default Appeal Submitted" })}
+          <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
+            <h2 style="margin:0 0 10px;color:#0f172a;">Logistics Restitution &amp; Unban Appeal</h2>
+            <p style="font-size:14px;color:#334155;"><strong>Courier:</strong> ${escapeHtml(String(logisticsName || "Partner"))}</p>
+            <p style="font-size:13px;color:#475569;"><strong>Record / Order:</strong> ${escapeHtml(String(defaultId || ""))} / #${escapeHtml(String(orderId || "").slice(-6).toUpperCase())}</p>
+            <p style="font-size:13px;color:#475569;"><strong>Restitution Offered:</strong> ${escapeHtml(restitutionLabel)}</p>
+            <p style="font-size:13px;color:#475569;"><strong>Reasonable Cause:</strong> ${escapeHtml(String(appealReason || ""))}</p>
+            ${restitutionProofUrl ? `<p style="font-size:13px;"><strong>Proof URL:</strong> <a href="${escapeHtml(String(restitutionProofUrl))}">${escapeHtml(String(restitutionProofUrl))}</a></p>` : ""}
+          </div>
+        `
+      }).catch(() => {});
+
+      return res.status(200).json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to submit appeal notice" });
+    }
+  });
+
+  app.post("/api/logistics/resolve-appeal", async (req, res) => {
+    try {
+      const { logisticsId, logisticsName, logisticsEmail, decision, adminNotes } = req.body || {};
+      const origin = resolveRequestOrigin(req);
+      const courierAddr = await resolveLogisticsOrUserEmail(logisticsId, logisticsEmail);
+      const restored = decision === "approved_restored";
+
+      if (courierAddr) {
+        await sendBrevoOrFallbackEmail({
+          to: courierAddr,
+          subject: restored
+            ? `[Shopiversity] Appeal Approved — Logistics Account Restored`
+            : `[Shopiversity] Appeal Rejected — Permanent Ban 🚫 Maintained`,
+          htmlContent: `
+            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Logistics Appeal Resolution" })}
+            <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
+              <h2 style="margin:0 0 10px;color:${restored ? "#065f46" : "#be123c"};">
+                ${restored ? "Account Restored After Restitution Verification" : "Appeal Denied — Account Remains Banned 🚫"}
+              </h2>
+              <p style="font-size:14px;color:#334155;">Hello <strong>${escapeHtml(String(logisticsName || "Courier"))}</strong>,</p>
+              <p style="font-size:13px;color:#475569;line-height:1.6;">
+                ${restored
+                  ? "Your reasonable explanation and product/payment restitution have been verified by Shopiversity Admin. Your suspension/ban restriction has been lifted."
+                  : "Your appeal did not meet the required reasonable cause and full product/payment restitution standard. Your courier account remains permanently banned."}
+              </p>
+              ${adminNotes ? `<p style="font-size:13px;color:#334155;"><strong>Admin Notes:</strong> ${escapeHtml(String(adminNotes))}</p>` : ""}
+            </div>
+          `
+        }).catch(() => {});
+      }
+
+      return res.status(200).json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to resolve appeal notice" });
+    }
+  });
+
+  app.post("/api/logistics/complete-seller-compensation", async (req, res) => {
+    try {
+      const { orderId, sellerId, sellerName, sellerEmail, amountNgn, reference } = req.body || {};
+      const origin = resolveRequestOrigin(req);
+      const sellerAddr = await resolveLogisticsOrUserEmail(sellerId, sellerEmail);
+      if (sellerAddr) {
+        await sendBrevoOrFallbackEmail({
+          to: sellerAddr,
+          subject: `[Shopiversity] Full Product Price Refund Paid (₦${Number(amountNgn || 0).toLocaleString()})`,
+          htmlContent: `
+            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Seller Compensation Paid" })}
+            <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d1fae5;border-radius:16px;padding:24px;">
+              <h2 style="margin:0 0 10px;color:#065f46;">Full Product Price Paid Within 5 Working Days</h2>
+              <p style="font-size:14px;color:#334155;line-height:1.6;">
+                Hello <strong>${escapeHtml(String(sellerName || "Merchant"))}</strong>,<br/>
+                Your full listed website product price compensation of <strong>₦${Number(amountNgn || 0).toLocaleString()}</strong> for non-delivered order <strong>#${escapeHtml(String(orderId || "").slice(-6).toUpperCase())}</strong> has been paid.
+              </p>
+              ${reference ? `<p style="font-size:13px;color:#475569;"><strong>Settlement Reference:</strong> ${escapeHtml(String(reference))}</p>` : ""}
+            </div>
+          `
+        }).catch(() => {});
+      }
+      return res.status(200).json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Failed to send seller compensation email" });
     }
   });
 
@@ -9511,36 +9801,36 @@ const FALLBACK_BANKS = [
   // REFUND SYSTEM & AUDIT TRAIL ENDPOINTS (SECTIONS 31 - 48)
   // =========================================================================
 
-  // 1. Calculate Refund Breakdown (1.5% fee deduction on refundable amount)
+  // 1. Calculate Refund Breakdown (Paystack fee strictly non-refundable; zero Shopiversity refund fee)
   app.post("/api/refund/calculate", async (req, res) => {
     try {
-      const { requestedAmount, orderTotal } = req.body;
-      const amount = Number(requestedAmount);
-      const total = Number(orderTotal);
-
-      if (isNaN(amount) || amount <= 0) {
-        return res.status(400).json({ error: "Invalid refund amount requested" });
+      const { requestedAmount, orderTotal, itemSubtotal, deliveryFee, paystackFee, paymentMethod, paymentStatus } = req.body;
+      const total = Number(orderTotal) || Number(requestedAmount) || 0;
+      if (isNaN(total) || total <= 0) {
+        return res.status(400).json({ error: "Invalid order total" });
       }
 
-      if (!isNaN(total) && amount > total) {
-        return res.status(400).json({ error: "Refund amount cannot exceed the order total" });
-      }
-
-      const feeRate = 0.015; // 1.5%
-      const refundFee = Math.round(amount * feeRate * 100) / 100;
-      const buyerRefundAmount = Math.max(0, Math.round((amount - refundFee) * 100) / 100);
+      const breakdown = calculateBuyerRefundExcludingPaystack({
+        orderTotal: total,
+        itemSubtotal,
+        deliveryFee,
+        paystackFee,
+        requestedAmount,
+        paymentMethod,
+        paymentStatus
+      });
 
       return res.status(200).json({
         success: true,
         data: {
-          originalOrderTotal: total || amount,
-          requestedAmount: amount,
-          feeRate: 0.015,
-          feePercentage: "1.5%",
-          refundFee,
-          buyerRefundAmount,
+          originalOrderTotal: breakdown.orderTotal,
+          requestedAmount: breakdown.requestedRefundAmount,
+          nonRefundablePaystackFee: breakdown.nonRefundablePaystackFee,
+          maxRefundableAmount: breakdown.maxRefundableAmount,
+          refundFee: breakdown.nonRefundablePaystackFee,
+          buyerRefundAmount: breakdown.netRefundToBuyer,
           currency: "NGN",
-          disclaimer: "SHOPIVERSITY charges a 1.5% processing fee deducted strictly from the amount being refunded."
+          disclaimer: "Paystack transaction fees already paid are strictly non-refundable upon cancellation or refund."
         }
       });
     } catch (err: any) {
@@ -9562,6 +9852,11 @@ const FALLBACK_BANKS = [
         logisticsName,
         requestedAmount,
         orderTotal,
+        itemSubtotal,
+        deliveryFee,
+        paystackFee,
+        paymentMethod,
+        paymentStatus,
         reasonCategory,
         reason,
         evidenceDetails,
@@ -9575,16 +9870,22 @@ const FALLBACK_BANKS = [
         return res.status(400).json({ error: "Missing required refund parameters (orderId, buyerId, reasonCategory, reason)" });
       }
 
-      const amount = Number(requestedAmount);
-      const total = Number(orderTotal) || amount;
-
-      if (isNaN(amount) || amount <= 0) {
+      const total = Number(orderTotal) || Number(requestedAmount) || 0;
+      if (isNaN(total) || total <= 0) {
         return res.status(400).json({ error: "Invalid refund amount" });
       }
 
-      const feeRate = 0.015;
-      const refundFee = Math.round(amount * feeRate * 100) / 100;
-      const buyerRefundAmount = Math.round((amount - refundFee) * 100) / 100;
+      const breakdown = calculateBuyerRefundExcludingPaystack({
+        orderTotal: total,
+        itemSubtotal,
+        deliveryFee,
+        paystackFee,
+        requestedAmount,
+        paymentMethod,
+        paymentStatus
+      });
+      const refundFee = breakdown.nonRefundablePaystackFee;
+      const buyerRefundAmount = breakdown.netRefundToBuyer;
       const refundId = "REF_" + Math.random().toString(36).substring(2, 12).toUpperCase();
       const now = new Date().toISOString();
 
@@ -9598,8 +9899,9 @@ const FALLBACK_BANKS = [
         logisticsId: logisticsId || null,
         logisticsName: logisticsName || null,
         originalOrderTotal: total,
-        requestedAmount: amount,
-        feeRate,
+        requestedAmount: breakdown.requestedRefundAmount,
+        feeRate: 0,
+        nonRefundablePaystackFee: refundFee,
         refundFee,
         buyerRefundAmount,
         reasonCategory,
@@ -9621,11 +9923,12 @@ const FALLBACK_BANKS = [
         performedBy: buyerId,
         role: "buyer",
         actorName: buyerName || "Buyer",
-        notes: `Refund requested for ₦${amount.toLocaleString()} (Fee: ₦${refundFee.toLocaleString()}, Net: ₦${buyerRefundAmount.toLocaleString()}). Bank: ${bankName || 'N/A'}, Account: ${accountNumber || 'N/A'}. Category: ${reasonCategory}. Reason: ${reason}`,
+        notes: `Refund requested: Net ₦${buyerRefundAmount.toLocaleString()} (Non-refundable Paystack fee excluded: ₦${refundFee.toLocaleString()}). Bank: ${bankName || 'N/A'}, Account: ${accountNumber || 'N/A'}. Category: ${reasonCategory}. Reason: ${reason}`,
         metadata: {
           refundId,
-          requestedAmount: amount,
+          requestedAmount: breakdown.requestedRefundAmount,
           refundFee,
+          nonRefundablePaystackFee: refundFee,
           buyerRefundAmount,
           reasonCategory,
           bankName,
@@ -9642,7 +9945,7 @@ const FALLBACK_BANKS = [
           await firebaseAdminDb.collection("orders").doc(orderId).update({
             refundStatus: "requested",
             refundId,
-            refundAmount: amount,
+            refundAmount: breakdown.requestedRefundAmount,
             refundFee,
             buyerRefundAmount,
             refundReason: reason,
@@ -9666,7 +9969,7 @@ const FALLBACK_BANKS = [
             await firebaseAdminDb.collection("notifications").add({
               userId: sellerId,
               title: "Refund / Dispute Raised ⚠️",
-              message: `A refund of ₦${amount.toLocaleString()} was requested for order #${orderId.slice(0, 8)}: "${reason}". Escrow funds are held pending review.`,
+              message: `A refund of ₦${buyerRefundAmount.toLocaleString()} was requested for order #${orderId.slice(0, 8)}: "${reason}". Escrow funds are held pending review.`,
               type: "order",
               isRead: false,
               createdAt: now
@@ -9689,7 +9992,7 @@ const FALLBACK_BANKS = [
             buyer_name: buyerName || "Student",
             order_id: orderId,
             refund_id: refundRecord.id,
-            refund_amount: `NGN ${amount.toLocaleString()}`,
+            refund_amount: `NGN ${buyerRefundAmount.toLocaleString()}`,
             refund_reason: reason || reasonCategory || "Buyer dispute submitted",
             bank_account: `${bankName || "Bank"} (${accountNumber ? `••••${accountNumber.slice(-4)}` : "On File"})`
           },
@@ -9710,7 +10013,7 @@ const FALLBACK_BANKS = [
             buyer_name: buyerName || "Customer",
             order_id: orderId,
             refund_id: refundRecord.id,
-            refund_amount: `NGN ${amount.toLocaleString()}`,
+            refund_amount: `NGN ${buyerRefundAmount.toLocaleString()}`,
             refund_reason: reason || reasonCategory || "Refund requested by buyer"
           },
           idempotencyKey: `refund_req_seller_${orderId}_${refundRecord.id}`,
@@ -9720,7 +10023,7 @@ const FALLBACK_BANKS = [
 
       return res.status(200).json({
         success: true,
-        message: "Refund request submitted successfully. 1.5% processing fee calculated and escrow locked.",
+        message: "Refund request submitted successfully. Non-refundable Paystack fee excluded and escrow locked.",
         refund: refundRecord,
         auditEvent
       });
@@ -9740,7 +10043,8 @@ const FALLBACK_BANKS = [
         reviewerId,
         reviewerRole,
         decisionNotes,
-        approvedAmount
+        approvedAmount,
+        paystackFee
       } = req.body;
 
       if (!refundId || !orderId || !action) {
@@ -9763,12 +10067,12 @@ const FALLBACK_BANKS = [
       }
 
       let finalApproved = approvedAmount ? Number(approvedAmount) : undefined;
-      let finalFee: number | undefined;
-      let finalBuyerDisbursed: number | undefined;
+      let finalFee: number | undefined = paystackFee !== undefined ? Number(paystackFee) : 0;
+      let finalBuyerDisbursed: number | undefined = finalApproved;
 
       if (finalApproved && finalApproved > 0) {
-        finalFee = Math.round(finalApproved * 0.015 * 100) / 100;
-        finalBuyerDisbursed = Math.round((finalApproved - finalFee) * 100) / 100;
+        finalFee = paystackFee !== undefined ? Math.max(0, Number(paystackFee)) : 0;
+        finalBuyerDisbursed = Math.max(0, Math.round(finalApproved * 100) / 100);
       }
 
       const auditEvent = {
@@ -9778,7 +10082,7 @@ const FALLBACK_BANKS = [
         performedBy: reviewerId || "admin",
         role: reviewerRole || "admin",
         actorName: reviewerRole === "seller" ? "Seller" : "SHOPIVERSITY Dispute Desk",
-        notes: `Refund ${newRefundStatus}: ${decisionNotes || "Resolution updated."} ${finalApproved ? `(Approved: ₦${finalApproved.toLocaleString()}, Fee 1.5%: ₦${finalFee?.toLocaleString()}, Buyer Receives: ₦${finalBuyerDisbursed?.toLocaleString()})` : ""}`,
+        notes: `Refund ${newRefundStatus}: ${decisionNotes || "Resolution updated."} ${finalApproved ? `(Buyer Receives: ₦${finalBuyerDisbursed?.toLocaleString()}, Non-refundable Paystack Fee Excluded: ₦${finalFee?.toLocaleString()})` : ""}`,
         metadata: {
           refundId,
           action,

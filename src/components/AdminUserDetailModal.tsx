@@ -2393,6 +2393,26 @@ export default function AdminUserDetailModal({
                     effectiveLogisticsCompany.estimatedTurnaround || "Same Day"
                   }`
                 )}
+                {renderField(
+                  "Non-Refundable Default Deposit",
+                  effectiveLogisticsCompany.depositForfeited
+                    ? "₦0 (₦5,000 Forfeited)"
+                    : effectiveLogisticsCompany.depositPaid
+                    ? `₦${Number(
+                        effectiveLogisticsCompany.depositBalance ?? 5000
+                      ).toLocaleString()} / ₦5,000`
+                    : "Unpaid (₦0)"
+                )}
+                {renderField(
+                  "Default Strike Standing",
+                  `${Number(effectiveLogisticsCompany.defaultStrikeCount || 0)} / 3 (${
+                    effectiveLogisticsCompany.isBanned || effectiveLogisticsCompany.banType === "permanent"
+                      ? "Banned 🚫"
+                      : effectiveLogisticsCompany.isSuspended
+                      ? "Suspended"
+                      : effectiveLogisticsCompany.defaultStatus || "Clear"
+                  })`
+                )}
               </div>
             )}
           </div>

@@ -48,11 +48,19 @@ import { db } from "../firebase";
 import {
   AdminInboxMessage,
   DeletedUserArchive,
+  LogisticsCompany,
+  LogisticsDefaultRecord,
   Order,
   Product,
   UserInteraction,
   UserProfile
 } from "../types";
+import {
+  addWorkingDaysIso,
+  getLogisticsDepositBalance,
+  LOGISTICS_REQUIRED_DEPOSIT_NGN,
+  SELLER_COMPENSATION_WORKING_DAYS
+} from "../../shared/pricingFees";
 import { cn } from "../lib/utils";
 import {
   handleFirestoreError,
@@ -88,6 +96,7 @@ interface AdminDashboardProps {
 type AdminTabId =
   | "analytics"
   | "users"
+  | "logistics-defaults"
   | "ai-assistant"
   | "inbox"
   | "products"
@@ -141,6 +150,11 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [payouts, setPayouts] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
   const [moderationLogs, setModerationLogs] = useState<any[]>([]);
+  const [logisticsCompanies, setLogisticsCompanies] = useState<LogisticsCompany[]>([]);
+  const [logisticsDefaults, setLogisticsDefaults] = useState<LogisticsDefaultRecord[]>([]);
+  const [busyDefaultId, setBusyDefaultId] = useState<string | null>(null);
+  const [adminAppealNotes, setAdminAppealNotes] = useState<Record<string, string>>({});
+  const [compReferenceMap, setCompReferenceMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
 
   // User Management Filters & Controls
@@ -289,6 +303,26 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         )
     );
 
+    const unsubLogisticsCompanies = onSnapshot(
+      query(collection(db, "logistics_companies"), limit(150)),
+      (snapshot) => {
+        const cList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LogisticsCompany));
+        setLogisticsCompanies(cList);
+      },
+      () => {}
+    );
+
+    const unsubLogisticsDefaults = onSnapshot(
+      query(collection(db, "logistics_defaults"), limit(150)),
+      (snapshot) => {
+        const dList = snapshot.docs
+          .map((d) => ({ id: d.id, ...d.data() } as LogisticsDefaultRecord))
+          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+        setLogisticsDefaults(dList);
+      },
+      () => {}
+    );
+
     return () => {
       unsubUsers();
       unsubDeletedArchives();
@@ -300,8 +334,291 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       unsubPayouts();
       unsubReports();
       unsubLogs();
+      unsubLogisticsCompanies();
+      unsubLogisticsDefaults();
     };
   }, []);
+
+  const handleForfeitAndCompensateSeller = async (def: LogisticsDefaultRecord) => {
+    setBusyDefaultId(def.id);
+    setActionErrorMessage(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const dueIso = addWorkingDaysIso(nowIso, SELLER_COMPENSATION_WORKING_DAYS);
+      const targetOrder = orders.find((o) => o.id === def.orderId);
+      const sellerCompAmount = Number(
+        def.productValueNgn || targetOrder?.itemSubtotal || targetOrder?.totalPrice || 0
+      );
+
+      await setDoc(
+        doc(db, "logistics_companies", def.logisticsId),
+        {
+          depositBalance: 0,
+          depositPaid: false,
+          depositForfeited: true,
+          depositForfeitedAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+          depositForfeitedAt: nowIso,
+          defaultStrikeCount: Math.max(3, Number(
+            logisticsCompanies.find((c) => c.id === def.logisticsId)?.defaultStrikeCount || 0
+          ) + 1),
+          defaultStatus: "banned",
+          isSuspended: true,
+          isBanned: true,
+          banType: "permanent",
+          isActive: false,
+          banReason: `₦5,000 default deposit forfeited due to non-delivery on order #${(def.orderId || "").slice(-6).toUpperCase()}`,
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      await setDoc(
+        doc(db, "users", def.logisticsId),
+        {
+          depositBalance: 0,
+          depositPaid: false,
+          depositForfeited: true,
+          defaultStatus: "banned",
+          isSuspended: true,
+          isBanned: true,
+          banType: "permanent",
+          updatedAt: nowIso
+        },
+        { merge: true }
+      );
+
+      await updateDoc(doc(db, "logistics_defaults", def.id), {
+        deductedAmountNgn: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+        status: "forfeited_5000_seller_compensation_scheduled",
+        sellerCompensationStatus: "pending_5_working_days",
+        sellerCompensationAmount: sellerCompAmount,
+        sellerCompensationDueAt: dueIso,
+        updatedAt: nowIso
+      });
+
+      if (def.orderId) {
+        await updateDoc(doc(db, "orders", def.orderId), {
+          courierNonDeliveryForfeited: true,
+          sellerCompensationStatus: "pending_5_working_days",
+          sellerCompensationAmount: sellerCompAmount,
+          sellerCompensationDueAt: dueIso,
+          updatedAt: nowIso
+        });
+      }
+
+      if (def.sellerId) {
+        await addDoc(collection(db, "notifications"), {
+          userId: def.sellerId,
+          title: "Full Product Price Refund Scheduled",
+          message: `Shopiversity forfeited ${def.logisticsName}'s ₦5,000 collateral and scheduled your full product refund of ₦${sellerCompAmount.toLocaleString()} within 5 working days.`,
+          type: "order",
+          isRead: false,
+          createdAt: nowIso
+        });
+      }
+
+      await addDoc(collection(db, "notifications"), {
+        userId: def.logisticsId,
+        title: "₦5,000 Deposit Forfeited & Account Banned",
+        message: `Your ₦5,000 default deposit was forfeited due to non-delivery of order #${(def.orderId || "").slice(-6).toUpperCase()}. Submit full product payment or intact item return in Appeals to review.`,
+        type: "alert",
+        isRead: false,
+        createdAt: nowIso
+      });
+
+      void fetch("/api/logistics/report-default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: def.orderId,
+          logisticsId: def.logisticsId,
+          logisticsName: def.logisticsName,
+          sellerId: def.sellerId,
+          sellerName: def.sellerName,
+          buyerName: def.buyerName,
+          productName: def.productName,
+          productValueNgn: sellerCompAmount,
+          defaultType: "non_delivery_to_buyer",
+          reason: def.reason,
+          sellerCompensationAmount: sellerCompAmount,
+          sellerCompensationDueAt: dueIso,
+          pendingReviewOnly: false
+        })
+      }).catch(() => {});
+
+      showToastSuccess("₦5,000 default collateral forfeited and 5-working-day seller refund scheduled.");
+    } catch (err: any) {
+      setActionErrorMessage(err?.message || "Failed to execute forfeiture and seller compensation.");
+    } finally {
+      setBusyDefaultId(null);
+    }
+  };
+
+  const handleMarkSellerCompensationPaid = async (def: LogisticsDefaultRecord) => {
+    setBusyDefaultId(def.id);
+    setActionErrorMessage(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const refVal = (compReferenceMap[def.id] || "").trim() || `COMP_${Date.now().toString().slice(-6)}`;
+      const amountNgn = Number(def.sellerCompensationAmount || def.productValueNgn || 0);
+
+      await updateDoc(doc(db, "logistics_defaults", def.id), {
+        sellerCompensationStatus: "paid",
+        sellerCompensationPaidAt: nowIso,
+        sellerCompensationReference: refVal,
+        status: "settled",
+        updatedAt: nowIso
+      });
+
+      if (def.orderId) {
+        await updateDoc(doc(db, "orders", def.orderId), {
+          sellerCompensationStatus: "paid",
+          sellerCompensationPaidAt: nowIso,
+          sellerCompensationReference: refVal,
+          updatedAt: nowIso
+        });
+      }
+
+      if (def.sellerId) {
+        await addDoc(collection(db, "notifications"), {
+          userId: def.sellerId,
+          title: "Full Product Refund Paid",
+          message: `₦${amountNgn.toLocaleString()} full website product compensation for order #${(def.orderId || "").slice(-6).toUpperCase()} has been paid (Ref: ${refVal}).`,
+          type: "order",
+          isRead: false,
+          createdAt: nowIso
+        });
+      }
+
+      void fetch("/api/logistics/complete-seller-compensation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: def.orderId,
+          sellerId: def.sellerId,
+          sellerName: def.sellerName,
+          amountNgn,
+          reference: refVal
+        })
+      }).catch(() => {});
+
+      showToastSuccess("Seller full website product price compensation marked as paid.");
+    } catch (err: any) {
+      setActionErrorMessage(err?.message || "Failed to mark seller compensation paid.");
+    } finally {
+      setBusyDefaultId(null);
+    }
+  };
+
+  const handleResolveLogisticsAppeal = async (
+    def: LogisticsDefaultRecord,
+    decision: "approved_restored" | "rejected_permanent_ban"
+  ) => {
+    setBusyDefaultId(def.id);
+    setActionErrorMessage(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const notes = (adminAppealNotes[def.id] || "").trim();
+      const companyDoc = logisticsCompanies.find((c) => c.id === def.logisticsId);
+      const currentBal = getLogisticsDepositBalance(companyDoc);
+
+      await updateDoc(doc(db, "logistics_defaults", def.id), {
+        appealStatus: decision,
+        adminAppealDecisionNotes: notes,
+        status: decision === "approved_restored" ? "appealed_resolved" : "permanent_ban",
+        updatedAt: nowIso
+      });
+
+      if (decision === "approved_restored") {
+        const restoredBalance = currentBal > 0 ? currentBal : LOGISTICS_REQUIRED_DEPOSIT_NGN;
+        await setDoc(
+          doc(db, "logistics_companies", def.logisticsId),
+          {
+            isSuspended: false,
+            isBanned: false,
+            banType: null,
+            isActive: true,
+            defaultStatus: "clear",
+            defaultStrikeCount: 0,
+            depositForfeited: false,
+            depositPaid: true,
+            depositBalance: restoredBalance,
+            banReason: "",
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        await setDoc(
+          doc(db, "users", def.logisticsId),
+          {
+            isSuspended: false,
+            isBanned: false,
+            banType: null,
+            defaultStatus: "clear",
+            defaultStrikeCount: 0,
+            depositForfeited: false,
+            depositPaid: true,
+            depositBalance: restoredBalance,
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        await addDoc(collection(db, "notifications"), {
+          userId: def.logisticsId,
+          title: "Appeal Approved — Account Restored",
+          message: `Your restitution appeal was approved by Admin. Your logistics account is now active again.${notes ? ` Note: ${notes}` : ""}`,
+          type: "logistics",
+          isRead: false,
+          createdAt: nowIso
+        });
+      } else {
+        await setDoc(
+          doc(db, "logistics_companies", def.logisticsId),
+          {
+            isSuspended: true,
+            isBanned: true,
+            banType: "permanent",
+            isActive: false,
+            defaultStatus: "banned",
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+        await setDoc(
+          doc(db, "users", def.logisticsId),
+          {
+            isSuspended: true,
+            isBanned: true,
+            banType: "permanent",
+            defaultStatus: "banned",
+            updatedAt: nowIso
+          },
+          { merge: true }
+        );
+      }
+
+      void fetch("/api/logistics/resolve-appeal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          logisticsId: def.logisticsId,
+          logisticsName: def.logisticsName,
+          decision,
+          adminNotes: notes
+        })
+      }).catch(() => {});
+
+      showToastSuccess(
+        decision === "approved_restored"
+          ? "Logistics restitution verified and courier account restored."
+          : "Permanent courier ban confirmed."
+      );
+    } catch (err: any) {
+      setActionErrorMessage(err?.message || "Failed to resolve appeal.");
+    } finally {
+      setBusyDefaultId(null);
+    }
+  };
 
   // Build synthetic UserProfile entries for deleted archives not in active users
   const archivedAsUserProfiles = useMemo<UserProfile[]>(() => {
@@ -1172,6 +1489,9 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           >
             <option value="analytics">Analytics &amp; Revenue Overview</option>
             <option value="users">User Directory ({users.length + archivedAsUserProfiles.length})</option>
+            <option value="logistics-defaults">
+              Courier Defaults &amp; Forfeitures ({logisticsDefaults.filter((d) => d.status !== "settled" && d.status !== "appealed_resolved").length})
+            </option>
             <option value="ai-assistant">AI Intelligence Assistant</option>
             <option value="inbox">Mail Desk Inbox ({openInboxCount})</option>
             <option value="products">Products Catalog ({allProducts.length})</option>
@@ -2284,6 +2604,206 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       {/* TAB: ESCROWPAY */}
       {activeTab === "escrowpay" && (
         <AdminEscrowPayTab orders={orders} onActionSuccess={showToastSuccess} />
+      )}
+
+      {/* TAB: COURIER DEFAULTS, COLLATERAL FORFEITURES & APPEALS */}
+      {activeTab === "logistics-defaults" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Active Collateral Bonds</p>
+              <p className="text-2xl font-black text-emerald-600 mt-1 tabular-nums">
+                {logisticsCompanies.filter((c) => getLogisticsDepositBalance(c) > 0 && !c.isBanned).length}
+              </p>
+              <p className="text-[11px] text-slate-500">Couriers with live ₦5k default deposit</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Suspended / Banned</p>
+              <p className="text-2xl font-black text-red-600 mt-1 tabular-nums">
+                {logisticsCompanies.filter((c) => c.isSuspended || c.isBanned || c.banType === "permanent").length}
+              </p>
+              <p className="text-[11px] text-slate-500">Strike 2+ or non-delivery bans</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Pending 5-Day Seller Refunds</p>
+              <p className="text-2xl font-black text-amber-600 mt-1 tabular-nums">
+                {logisticsDefaults.filter((d) => d.sellerCompensationStatus === "pending_5_working_days" || d.status === "pending_admin_forfeiture").length}
+              </p>
+              <p className="text-[11px] text-slate-500">Full product price due within 5 workdays</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Submitted Appeals</p>
+              <p className="text-2xl font-black text-indigo-600 mt-1 tabular-nums">
+                {logisticsDefaults.filter((d) => d.appealStatus === "submitted").length}
+              </p>
+              <p className="text-[11px] text-slate-500">Awaiting restitution review</p>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 space-y-4">
+            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
+              Courier Default Incidents, ₦5,000 Forfeitures, 5-Working-Day Seller Refunds &amp; Appeals
+            </h3>
+            {logisticsDefaults.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">No courier defaults or escalations recorded.</p>
+            ) : (
+              <div className="space-y-3">
+                {logisticsDefaults.map((def) => (
+                  <div
+                    key={def.id}
+                    className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-700 space-y-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-black text-slate-900 dark:text-white">{def.logisticsName}</span>
+                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 font-bold text-[10px] uppercase">
+                            {def.defaultType === "non_delivery_to_buyer" ? "Non-Delivery to Buyer" : "Non-Collection from Seller"}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-slate-200 dark:bg-zinc-700 text-slate-800 dark:text-zinc-200 font-mono text-[10px]">
+                            {def.status.replace(/_/g, " ")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-zinc-400">
+                          Order #{(def.orderId || "").slice(-6).toUpperCase()} • {def.productName} (₦{Number(def.productValueNgn || 0).toLocaleString()}) • Seller: {def.sellerName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openUserDossier(def.logisticsId)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-[11px] cursor-pointer"
+                      >
+                        Inspect Courier Dossier
+                      </button>
+                    </div>
+
+                    <p className="text-slate-700 dark:text-zinc-300 bg-white dark:bg-zinc-900 p-2.5 rounded-lg border border-slate-200 dark:border-zinc-800">
+                      <strong>Incident Details:</strong> {def.reason}
+                      {def.deductedAmountNgn > 0 && ` • Collateral Deducted: ₦${def.deductedAmountNgn.toLocaleString()}`}
+                    </p>
+
+                    {def.defaultType === "non_delivery_to_buyer" && def.status === "pending_admin_forfeiture" && (
+                      <button
+                        type="button"
+                        disabled={busyDefaultId === def.id}
+                        onClick={() => handleForfeitAndCompensateSeller(def)}
+                        className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        {busyDefaultId === def.id ? "Processing..." : "Forfeit Full ₦5,000 Deposit & Schedule 5-Working-Day Seller Refund"}
+                      </button>
+                    )}
+
+                    {def.sellerCompensationStatus === "pending_5_working_days" && (
+                      <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2">
+                        <p className="font-bold text-amber-900 dark:text-amber-200">
+                          Seller Product Price Refund Due: ₦{Number(def.sellerCompensationAmount || def.productValueNgn || 0).toLocaleString()} (Due by {def.sellerCompensationDueAt ? new Date(def.sellerCompensationDueAt).toLocaleDateString("en-NG", { dateStyle: "medium" }) : "5 workdays"})
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            placeholder="Transfer Ref (optional)"
+                            value={compReferenceMap[def.id] || ""}
+                            onChange={(e) => setCompReferenceMap((p) => ({ ...p, [def.id]: e.target.value }))}
+                            className="h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 text-xs outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyDefaultId === def.id}
+                            onClick={() => handleMarkSellerCompensationPaid(def)}
+                            className="px-4 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                          >
+                            Mark Full Seller Refund Paid
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {def.appealStatus === "submitted" && (
+                      <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 space-y-2.5">
+                        <p className="font-bold text-indigo-900 dark:text-indigo-200">
+                          Submitted Restitution Appeal ({def.restitutionType === "returned_full_payment" ? "Returned Full Payment" : "Returned Product Intact"})
+                        </p>
+                        <p className="text-slate-700 dark:text-zinc-300">{def.appealReason}</p>
+                        {def.restitutionProofUrl && (
+                          <p className="text-[11px] font-mono break-all">Proof: {def.restitutionProofUrl}</p>
+                        )}
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            placeholder="Admin resolution note..."
+                            value={adminAppealNotes[def.id] || ""}
+                            onChange={(e) => setAdminAppealNotes((p) => ({ ...p, [def.id]: e.target.value }))}
+                            className="flex-1 h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-indigo-200 dark:border-indigo-700 text-xs outline-none"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyDefaultId === def.id}
+                            onClick={() => handleResolveLogisticsAppeal(def, "approved_restored")}
+                            className="px-3.5 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                          >
+                            Approve Restitution &amp; Restore
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyDefaultId === def.id}
+                            onClick={() => handleResolveLogisticsAppeal(def, "rejected_permanent_ban")}
+                            className="px-3.5 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                          >
+                            Confirm Permanent Ban 🚫
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 space-y-3">
+            <h3 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
+              Courier Collateral &amp; Strike Standing
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {logisticsCompanies.map((comp) => {
+                const bal = getLogisticsDepositBalance(comp);
+                const strikes = Number(comp.defaultStrikeCount || 0);
+                return (
+                  <div
+                    key={comp.id}
+                    className="p-3.5 rounded-xl bg-slate-50 dark:bg-zinc-800/50 border border-slate-200 dark:border-zinc-700 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black text-slate-900 dark:text-white truncate">{comp.companyName}</span>
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
+                          comp.isBanned || comp.banType === "permanent"
+                            ? "bg-red-100 text-red-700"
+                            : comp.isSuspended
+                            ? "bg-amber-100 text-amber-700"
+                            : "bg-emerald-100 text-emerald-700"
+                        )}
+                      >
+                        {comp.isBanned ? "Banned 🚫" : comp.isSuspended ? "Suspended" : "Active"}
+                      </span>
+                    </div>
+                    <p className="text-slate-600 dark:text-zinc-300 tabular-nums">
+                      Default Bond: <strong>₦{bal.toLocaleString()}</strong> / ₦5,000 • Strikes: <strong>{strikes}/3</strong>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openUserDossier(comp.id)}
+                      className="text-[11px] font-bold text-orange-600 hover:underline cursor-pointer bg-transparent border-none p-0"
+                    >
+                      Inspect Full Courier Dossier →
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
         </>
       )}

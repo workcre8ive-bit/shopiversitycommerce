@@ -44,8 +44,8 @@ export const TERMS_PDF_DATA: PolicyPdfPayload = {
       heading: "1. Escrow Mechanism, Deferred Online Checkout & Delivery Pricing",
       paragraphs: [
         "1.1. When an order is paid for, funds are locked in escrow via PCI-DSS certified gateway tokens. The merchant does not receive payout until delivery handover is verified and the buyer confirms delivery or the 72-hour inspection window elapses.",
-        "1.2. Deferred Online Checkout for Delivery Orders: Students who select online Paystack payment on standard campus delivery orders cannot pay immediately at checkout. Payment unlocks once the seller accepts the order and assigns an eligible Campus Logistics partner, allowing the product subtotal, confirmed delivery fee, and buyer-covered Paystack processing fee (1.5% + ₦100 waived under ₦2,500, capped at ₦2,000) to be settled together in one combined transaction.",
-        "1.3. Marketplace & Logistics Commissions: Upon verified delivery clearance, product escrow funds minus platform maintenance commission (5% for goods, 6% for services, calculated strictly on item subtotal) are disbursed to the merchant's linked Nigerian bank account. Separately, SHOPIVERSITY retains a 2.5% platform facilitation commission on every Campus Logistics delivery fee, while the remaining 97.5% net delivery fare settles to the fulfilling courier company.",
+        "1.2. Online Checkout Unlocks Strictly After Delivery Company Accepts: Students who choose online payment (Paystack) on standard campus delivery orders cannot pay until the seller selects a Campus Logistics partner AND that delivery company accepts the dispatch. Once accepted, the product subtotal, confirmed delivery fee, and buyer-covered Paystack processing fee (non-refundable once paid) are combined into one checkout total.",
+        "1.3. Marketplace & Logistics Commissions: Upon verified delivery clearance, product escrow funds minus platform maintenance commission (5% for goods, 6% for services, calculated strictly on item subtotal) are disbursed to the merchant's linked Nigerian bank account. Separately, SHOPIVERSITY earns 2.5% commission on every delivery fee, while the remaining 97.5% net delivery fare settles to the fulfilling courier company.",
         "1.4. Order-Scoped Communication & Verified Handover PINs: In-app chats and dispatch contact details are strictly scoped to active transactions to prevent phishing and off-platform scams. Pickup and delivery confirmations use dual verification PINs emailed directly to the participating seller, courier, and buyer.",
         "1.5. Prohibition of Off-Platform Payments: Transacting outside the app completely voids all 72-Hour Escrow Protection and refund guarantees. Off-platform payment requests result in account strikes and merchant suspension.",
         "1.6. Campus Logistics, Seller Schedules & Handover Verification: Sellers determine expected delivery timeframes when listing products and assign verified Campus Logistics couriers for dispatch orders. Couriers must confirm seller pickup using the Seller Handover PIN before transit, then send a 6-digit Delivery PIN to the buyer upon arrival so the buyer can enter it on Order Tracking or email to confirm physical receipt."
@@ -63,7 +63,7 @@ export const TERMS_PDF_DATA: PolicyPdfPayload = {
       heading: "3. Disputes, Evidence & Resolution Timeline",
       paragraphs: [
         "3.1. When a dispute is filed, the merchant is notified and granted 24 to 48 hours to submit proof of dispatch, handover verification codes, or photographic evidence.",
-        "3.2. If the merchant fails to provide valid proof or acknowledge the buyer within 48 hours, full escrow funds are returned to the buyer.",
+        "3.2. If the merchant fails to provide valid proof or acknowledge the buyer within 48 hours, full escrow funds (excluding non-refundable Paystack gateway fees already paid) are returned to the buyer.",
         "3.3. SHOPIVERSITY compliance officers serve as neutral mediators in line with the FCCPA 2018 consumer standards."
       ]
     },
@@ -104,16 +104,17 @@ export const TERMS_PDF_DATA: PolicyPdfPayload = {
       ]
     },
     {
-      heading: "8. Logistics Partner Deposit, 2.5% Commission & Regional Pricing Cap",
+      heading: "8. Logistics Non-Refundable Default Deposit, Strike Ladder & Seller Refund Guarantee",
       paragraphs: [
-        "8.1. Mandatory ₦5,000 Refundable Security Deposit: Every independent Campus Logistics company must verify and pay a refundable security deposit of Five Thousand Naira (₦5,000) via Paystack before it can be hired by sellers or accept any dispatch contract on SHOPIVERSITY. This deposit safeguards merchants and student buyers against parcel loss, abandonment, or tampering during transit.",
-        "8.2. 2.5% Delivery Commission & Transparent Settlements: SHOPIVERSITY charges a flat 2.5% platform facilitation fee on each completed courier delivery fee. Logistics partners receive 97.5% net of every confirmed delivery fare upon buyer handover verification.",
-        "8.3. Regional Delivery Fee Cap (₦500 Maximum Variance): To keep student delivery pricing fair and prevent predatory surging, no logistics company may list or operate in a campus region with a base delivery fee exceeding the lowest active peer courier fee in that same campus region by more than Five Hundred Naira (₦500). Listings that violate this regional ₦500 cap are automatically blocked from fleet registration and merchant hiring for that region."
+        "8.1. Mandatory ₦5,000 Non-Refundable Default Security Deposit & ₦500 Regional Cap: Every Campus Logistics company must deposit Five Thousand Naira (₦5,000) via Paystack before accepting any delivery contract. This ₦5,000 security deposit is strictly non-refundable and is held as default collateral against failure to collect, loss, or non-delivery. Additionally, SHOPIVERSITY earns 2.5% commission on every delivery fee, and no courier may list in a campus region if their delivery fee exceeds the lowest active regional peer rate by more than Five Hundred Naira (₦500).",
+        "8.2. Non-Collection From Seller (₦1,000 Deduction & Reassignment Adjustment): If an assigned delivery company defaults by failing to collect an order from the seller, One Thousand Naira (₦1,000) is immediately deducted from their ₦5,000 non-refundable default deposit and the seller may select a replacement delivery company. If the replacement courier's fee is higher than the original delivery fee, the difference (up to ₦1,000) is deducted out of that ₦1,000 penalty; if the replacement fee is lower than the delivery amount already paid by the buyer, the surplus difference remains with SHOPIVERSITY. Already-paid Paystack transaction fees are never refundable on refunds.",
+        "8.3. Three-Strike Courier Enforcement & Restitution Exception: On a 1st default, a formal warning email is issued; on a 2nd default, the logistics account is suspended; on a 3rd default, the logistics account is permanently banned 🚫—unless the courier provides a reasonable cause AND either returns full payment for the product or returns the product in the exact condition it was given.",
+        "8.4. Non-Delivery to Buyer — Full ₦5,000 Forfeiture & 5-Working-Day Seller Refund: If a delivery company fails to deliver an entrusted order to the buyer, SHOPIVERSITY has express contractual permission to forfeit the courier's full ₦5,000 default deposit and pay/refund to the seller within five (5) working days the full listed price of the product put on the website."
       ]
     }
   ],
   footerAck:
-    "By registering, buying, selling, or delivering on SHOPIVERSITY, you signify your full agreement to these Terms & Conditions, including our Escrow & Fee Schedule, Logistics Deposit Policy, and Security Archive & Law Enforcement Disclosure Policy."
+    "By registering, buying, selling, or delivering on SHOPIVERSITY, you signify your full agreement to these Terms & Conditions, including our Courier-Accepted Online Checkout Gate, 2.5% Delivery Commission, Non-Refundable Paystack Fee Rule, ₦5,000 Non-Refundable Logistics Default Collateral Policy, and Security Archive Policy."
 };
 
 export default function TermsAndConditions({

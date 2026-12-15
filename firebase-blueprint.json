@@ -256,7 +256,23 @@
         "waitingForRefill": { "type": "boolean" },
         "waitingForRefillAt": { "type": "string", "format": "date-time" },
         "postExpiryReducedFromQty": { "type": "number" },
-        "cancellationReason": { "type": "string" }
+        "cancellationReason": { "type": "string" },
+        "nonCollectionPenaltyApplied": { "type": "boolean" },
+        "previousLogisticsId": { "type": "string" },
+        "previousLogisticsName": { "type": "string" },
+        "previousDeliveryFee": { "type": "number" },
+        "penaltyDeductedAmount": { "type": "number" },
+        "penaltyCoveredDeliveryDiff": { "type": "number" },
+        "lowerDeliverySurplusRetained": { "type": "number" },
+        "platformNetRetainedFromPenalty": { "type": "number" },
+        "courierNonDeliveryForfeited": { "type": "boolean" },
+        "nonDeliveryReportedAt": { "type": "string", "format": "date-time" },
+        "nonDeliveryReportReason": { "type": "string" },
+        "sellerCompensationStatus": { "type": "string", "enum": ["none", "pending_review", "pending_5_working_days", "paid"] },
+        "sellerCompensationAmount": { "type": "number" },
+        "sellerCompensationDueAt": { "type": "string", "format": "date-time" },
+        "sellerCompensationPaidAt": { "type": "string", "format": "date-time" },
+        "sellerCompensationReference": { "type": "string" }
       },
       "required": ["buyerId", "buyerName", "buyerPhone", "sellerId", "productId", "quantity", "totalPrice", "deliveryType", "paymentMethod", "status"]
     },
@@ -462,6 +478,15 @@
         "isActive": { "type": "boolean" },
         "depositPaid": { "type": "boolean" },
         "depositAmount": { "type": "number" },
+        "depositBalance": { "type": "number" },
+        "depositRefundable": { "type": "boolean" },
+        "depositForfeited": { "type": "boolean" },
+        "depositForfeitedAmount": { "type": "number" },
+        "defaultStrikeCount": { "type": "number" },
+        "defaultStatus": { "type": "string", "enum": ["clear", "warning", "suspended", "banned"] },
+        "isSuspended": { "type": "boolean" },
+        "isBanned": { "type": "boolean" },
+        "banType": { "type": "string" },
         "depositReference": { "type": "string" },
         "depositPaidAt": { "type": "string", "format": "date-time" }
       },
@@ -554,6 +579,37 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["source", "fromEmail", "subject", "message", "status", "createdAt"]
+    },
+    "LogisticsDefault": {
+      "title": "LogisticsDefault",
+      "description": "Courier default, collateral deduction/forfeiture, strike discipline, appeal restitution, and 5-working-day seller compensation record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "orderId": { "type": "string" },
+        "logisticsId": { "type": "string" },
+        "logisticsName": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "buyerId": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "productName": { "type": "string" },
+        "productValueNgn": { "type": "number" },
+        "defaultType": { "type": "string", "enum": ["non_collection_from_seller", "non_delivery_to_buyer"] },
+        "reason": { "type": "string" },
+        "deductedAmountNgn": { "type": "number" },
+        "strikeNumber": { "type": "number" },
+        "status": { "type": "string" },
+        "appealStatus": { "type": "string" },
+        "appealReason": { "type": "string" },
+        "restitutionType": { "type": "string" },
+        "restitutionProofUrl": { "type": "string" },
+        "sellerCompensationStatus": { "type": "string" },
+        "sellerCompensationAmount": { "type": "number" },
+        "sellerCompensationDueAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "logisticsId", "defaultType", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -636,6 +692,10 @@
     "/admin_inbox/{messageId}": {
       "schema": "AdminInboxMessage",
       "description": "Executive admin mail desk inbox"
+    },
+    "/logistics_defaults/{defaultId}": {
+      "schema": "LogisticsDefault",
+      "description": "Logistics default deductions, forfeitures, restitution appeals, and seller refunds"
     }
   }
 }

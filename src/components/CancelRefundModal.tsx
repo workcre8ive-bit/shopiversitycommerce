@@ -19,6 +19,7 @@ import { cn } from "../lib/utils";
 import { doc, updateDoc, setDoc, increment, addDoc, collection, getDoc } from "firebase/firestore";
 import { db, auth } from "../firebase";
 import { notifyOrderCancelled } from "../utils/orderEmailNotifications";
+import { calculateBuyerRefundExcludingPaystack } from "../../shared/pricingFees";
 
 interface CancelRefundModalProps {
   order: Order | null;
@@ -61,19 +62,10 @@ export default function CancelRefundModal({
   onSuccess,
   currentUser
 }: CancelRefundModalProps) {
-  if (!order || !isOpen) return null;
-
-  const isPaid = order.paymentStatus === "paid" || order.paymentMethod === "online";
-  const orderTotal = order.totalPrice || 0;
-  
-  // Standard 1.5% escrow processing fee for paid order refunds
-  const refundFee = isPaid ? Math.round(orderTotal * 0.015) : 0;
-  const netRefundAmount = isPaid ? Math.max(0, orderTotal - refundFee) : 0;
-
   const [selectedReason, setSelectedReason] = React.useState<string>("changed_mind");
   const [customReasonDetails, setCustomReasonDetails] = React.useState<string>("");
   const [refundDestination, setRefundDestination] = React.useState<"wallet" | "card" | "bank">("wallet");
-  
+
   // Bank details for manual bank transfer refund
   const [bankName, setBankName] = React.useState<string>(currentUser?.bankName || "");
   const [accountNumber, setAccountNumber] = React.useState<string>(currentUser?.accountNumber || "");
@@ -82,6 +74,22 @@ export default function CancelRefundModal({
   const [loading, setLoading] = React.useState<boolean>(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [completedSuccess, setCompletedSuccess] = React.useState<boolean>(false);
+
+  if (!order || !isOpen) return null;
+
+  const isPaid = order.paymentStatus === "paid" || order.paymentMethod === "online";
+  const orderTotal = order.totalPrice || 0;
+  const refundBreakdown = calculateBuyerRefundExcludingPaystack({
+    orderTotal,
+    itemSubtotal: order.itemSubtotal,
+    deliveryFee: order.deliveryFee,
+    paystackFee: order.paystackFee,
+    requestedAmount: orderTotal,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus
+  });
+  const refundFee = isPaid ? refundBreakdown.nonRefundablePaystackFee : 0;
+  const netRefundAmount = isPaid ? refundBreakdown.netRefundToBuyer : 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,8 +271,13 @@ export default function CancelRefundModal({
               logisticsId: order.logisticsId || null,
               logisticsName: order.logisticsName || null,
               originalOrderTotal: orderTotal,
-              requestedAmount: orderTotal,
+              itemSubtotal: order.itemSubtotal || 0,
+              deliveryFee: order.deliveryFee || 0,
+              paystackFee: refundFee,
+              requestedAmount: netRefundAmount,
               orderTotal,
+              paymentMethod: order.paymentMethod,
+              paymentStatus: order.paymentStatus,
               reasonCategory: selectedReason,
               reason: fullReasonString,
               refundDestination,
@@ -370,17 +383,17 @@ export default function CancelRefundModal({
                     <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400 font-bold uppercase tracking-wider">
                       <span>Refund Breakdown</span>
                       <span className="text-[10px] px-2 py-0.5 rounded-md bg-orange-100 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300">
-                        1.5% Escrow Fee
+                        Paystack Fee Non-Refundable
                       </span>
                     </div>
 
                     <div className="space-y-1.5 text-xs">
                       <div className="flex justify-between text-slate-600 dark:text-zinc-300">
-                        <span>Original Order Total:</span>
+                        <span>Total Paid by Buyer:</span>
                         <span className="font-bold">₦{orderTotal.toLocaleString()}</span>
                       </div>
                       <div className="flex justify-between text-red-600 dark:text-red-400">
-                        <span>SHOPIVERSITY Processing Fee (1.5%):</span>
+                        <span>Paystack Processing Fee (Non-Refundable):</span>
                         <span className="font-bold">-₦{refundFee.toLocaleString()}</span>
                       </div>
                       <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-zinc-750 text-sm font-black text-slate-900 dark:text-white">

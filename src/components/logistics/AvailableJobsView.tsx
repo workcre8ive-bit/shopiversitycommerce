@@ -75,7 +75,13 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
 }) => {
   const [courierPhoneInput, setCourierPhoneInput] = React.useState(companyProfile.phoneNumber || "");
   const isProfileComplete = isLogisticsCompanyProfileComplete(companyProfile);
-  const canAcceptDispatch = isProfileComplete && depositPaid;
+  const isAccountRestricted = Boolean(
+    companyProfile.isSuspended ||
+      companyProfile.isBanned ||
+      companyProfile.banType === "permanent" ||
+      companyProfile.depositForfeited
+  );
+  const canAcceptDispatch = isProfileComplete && depositPaid && !isAccountRestricted;
   const profileChecklist = getLogisticsCompanyProfileChecklist(companyProfile);
   const missingItems = profileChecklist.filter(item => !item.complete);
   return (
@@ -484,8 +490,9 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                     <div className="flex flex-col sm:flex-row gap-2">
                       <button
                         type="button"
-                        disabled={!depositPaid && payingDeposit}
+                        disabled={(!depositPaid && payingDeposit) || isAccountRestricted}
                         onClick={() => {
+                          if (isAccountRestricted) return;
                           if (!depositPaid) {
                             if (onPayDeposit) onPayDeposit();
                             else if (onNavigateToProfile) onNavigateToProfile();
@@ -499,16 +506,20 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                           setCourierPhoneInput(companyProfile.phoneNumber || "");
                         }}
                         className={cn(
-                          "w-full sm:flex-1 min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none",
-                          canAcceptDispatch ? "bg-emerald-600 hover:bg-emerald-700" : !depositPaid ? "bg-rose-600 hover:bg-rose-700" : "bg-amber-600 hover:bg-amber-700"
+                          "w-full sm:flex-1 min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none disabled:opacity-60",
+                          canAcceptDispatch ? "bg-emerald-600 hover:bg-emerald-700" : isAccountRestricted || !depositPaid ? "bg-rose-600 hover:bg-rose-700" : "bg-amber-600 hover:bg-amber-700"
                         )}
                       >
                         {canAcceptDispatch ? <Check className="w-4 h-4 shrink-0" /> : <Lock className="w-4 h-4 shrink-0" />}
                         <span>
                           {canAcceptDispatch
                             ? "Accept Offer"
+                            : companyProfile.isBanned || companyProfile.banType === "permanent"
+                            ? "Account Banned — Submit Appeal"
+                            : companyProfile.isSuspended
+                            ? "Account Suspended — Appeals Only"
                             : !depositPaid
-                            ? `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Deposit to Accept`
+                            ? `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Default Deposit`
                             : "Complete Profile to Accept"}
                         </span>
                       </button>
@@ -525,8 +536,9 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                   ) : (
                     <button
                       type="button"
-                      disabled={!depositPaid && payingDeposit}
+                      disabled={(!depositPaid && payingDeposit) || isAccountRestricted}
                       onClick={() => {
+                        if (isAccountRestricted) return;
                         if (!depositPaid) {
                           if (onPayDeposit) onPayDeposit();
                           else if (onNavigateToProfile) onNavigateToProfile();
@@ -540,10 +552,10 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                         setCourierPhoneInput(companyProfile.phoneNumber || "");
                       }}
                       className={cn(
-                        "w-full min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none",
+                        "w-full min-h-[44px] h-auto py-2.5 px-3 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 text-center leading-snug cursor-pointer shadow-xs border-none disabled:opacity-60",
                         canAcceptDispatch
                           ? "bg-slate-900 dark:bg-zinc-800 hover:bg-orange-600 hover:dark:bg-orange-600"
-                          : !depositPaid
+                          : isAccountRestricted || !depositPaid
                           ? "bg-rose-600 hover:bg-rose-700"
                           : "bg-amber-600 hover:bg-amber-700"
                       )}
@@ -552,8 +564,12 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
                       <span>
                         {canAcceptDispatch
                           ? "Accept Delivery Contract"
+                          : companyProfile.isBanned || companyProfile.banType === "permanent"
+                          ? "Account Banned — Submit Appeal"
+                          : companyProfile.isSuspended
+                          ? "Account Suspended — Appeals Only"
                           : !depositPaid
-                          ? `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Deposit to Accept`
+                          ? `Pay ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Default Deposit`
                           : "Complete Profile to Accept Delivery"}
                       </span>
                     </button>

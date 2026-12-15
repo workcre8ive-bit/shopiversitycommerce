@@ -61,11 +61,18 @@ export const REFUND_PDF_DATA: PolicyPdfPayload = {
       ]
     },
     {
-      heading: "3. Refund Processing Times & Payment Gateway Fees",
+      heading: "3. Refund Processing Times & Non-Refundable Paystack Fees",
       paragraphs: ["Once a refund is approved by our compliance team:"],
       bullets: [
-        "Paystack Card / Bank Reversal: Approved refunds are sent back to your original payment card or Nigerian bank account within 3 to 5 business days depending on your issuing bank.",
-        "Gateway Processing Notice: Standard third-party payment gateway transaction fees (Paystack / Flutterwave) are non-refundable as they are charged directly by the interbank switch. SHOPIVERSITY charges zero platform fees on refunded orders."
+        "Paystack Card / Bank Reversal: Approved refunds are sent back to your original payment card, campus wallet, or Nigerian bank account within 24 hours to 5 business days depending on your issuing bank.",
+        "Paystack Fee Non-Refundable: Payment processing fees already charged by Paystack upon transaction checkout cannot be refunded. Every approved buyer refund excludes the Paystack transaction fee paid, while SHOPIVERSITY adds zero extra refund fee."
+      ]
+    },
+    {
+      heading: "3B. Courier Non-Delivery ₦5,000 Deposit Forfeiture & 5-Working-Day Seller Refund",
+      bullets: [
+        "Non-Refundable Courier Default Deposit: Every delivery partner's ₦5,000 default deposit is non-refundable. Failure to collect from the seller deducts ₦1,000 (used first to cover higher replacement delivery fee differences, while lower-fee surpluses paid by the buyer stay with SHOPIVERSITY) and increments strikes (1st: warning email, 2nd: suspended, 3rd: banned 🚫 unless reasonable cause and full product/payment restitution).",
+        "5-Working-Day Seller Website Price Compensation: When a delivery company fails to deliver an order to the buyer, SHOPIVERSITY exercises permission to forfeit their full ₦5,000 deposit and pays/refunds the seller within five (5) working days the full listed price of the product placed on the website."
       ]
     },
     {

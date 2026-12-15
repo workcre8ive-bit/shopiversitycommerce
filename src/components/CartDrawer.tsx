@@ -1151,7 +1151,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                     <div>
                       <span className="text-slate-700 dark:text-zinc-200 font-bold block">Campus Delivery Fee</span>
                       <span className="text-[10px] text-purple-600 dark:text-purple-400 font-medium">
-                        {isDeferredOnlineDelivery ? "Payment unlocks after seller assigns courier" : "Billed upon seller logistics booking"}
+                        {isDeferredOnlineDelivery ? "Payment unlocks after courier accepts dispatch" : "Billed upon seller logistics booking"}
                       </span>
                     </div>
                     <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-100/70 dark:bg-amber-950/40 px-2 py-0.5 rounded-full">
@@ -1160,7 +1160,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                   </div>
                   <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
                     {isDeferredOnlineDelivery
-                      ? "* Online Paystack payment unlocks once seller picks a delivery company so the item total, delivery fee, and Paystack fee are paid once."
+                      ? "* Online Paystack payment unlocks once seller picks a delivery company and the courier accepts so item total, delivery fee, and Paystack fee are paid once."
                       : "* The exact delivery fee is determined when the seller accepts your order and books an official campus courier."}
                   </p>
                 </div>

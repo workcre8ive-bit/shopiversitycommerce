@@ -252,6 +252,20 @@ export default function CartPage({
   const handlePayPendingOrderCombined = async (order: Order) => {
     setCheckoutError(null);
     setOrderPaymentNotice(null);
+    const isRegularOnlineDelivery =
+      String(order.deliveryType || "delivery").toLowerCase() === "delivery" &&
+      !order.isOneDollar &&
+      !order.ticketTierId;
+    const isCourierAccepted =
+      order.logisticsOfferStatus === "accepted" || order.kwikTrackingUrl === "outsourced";
+    if (isRegularOnlineDelivery && !isCourierAccepted) {
+      setCheckoutError(
+        order.logisticsId || order.logisticsName
+          ? `Online payment unlocks as soon as ${order.logisticsName || "the delivery company"} accepts your dispatch request.`
+          : "Online payment unlocks after the seller selects a delivery company and the courier accepts."
+      );
+      return;
+    }
     const breakdown = resolveOrderPayableBreakdown(order, true);
     if (breakdown.totalPayable <= 0) {
       setCheckoutError("Invalid order amount for Paystack payment.");
@@ -1099,7 +1113,7 @@ export default function CartPage({
               Pending Online Checkout Orders
             </h2>
             <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Combined Item + Delivery Fee + Paystack Processing Fee checkout once seller assigns a delivery partner.
+              Combined Item + Delivery Fee + Paystack Processing Fee checkout once seller assigns a delivery partner and the courier accepts.
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00]">
@@ -1120,7 +1134,7 @@ export default function CartPage({
             const hasDeliveryChosen =
               isPickup ||
               (!ord.awaitingLogisticsBeforePayment &&
-                (Number(ord.deliveryFee || 0) > 0 || Boolean(ord.logisticsId) || Boolean(ord.logisticsName) || ord.status === "awaiting_payment"));
+                (ord.logisticsOfferStatus === "accepted" || ord.kwikTrackingUrl === "outsourced"));
             const breakdown = resolveOrderPayableBreakdown(ord, true);
             return (
               <div
@@ -1149,7 +1163,9 @@ export default function CartPage({
                   ) : (
                     <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 shrink-0" />
-                      Waiting for seller to accept &amp; choose a delivery courier so the delivery fee is added before Paystack checkout.
+                      {ord.logisticsName
+                        ? `Dispatch sent to ${ord.logisticsName}. Online payment unlocks as soon as the delivery company accepts.`
+                        : "Waiting for seller to accept & choose a delivery courier so the delivery fee is confirmed once the courier accepts."}
                     </p>
                   )}
                 </div>
@@ -1717,7 +1733,7 @@ export default function CartPage({
                   </div>
                   <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-normal">
                     {isDeferredOnlineDelivery
-                      ? "* Online payment opens after the seller chooses a delivery company so the item total, delivery fee, and Paystack processing fee are paid once."
+                      ? "* Online payment opens after the seller chooses a delivery company and the courier accepts so item total, delivery fee, and Paystack processing fee are paid once."
                       : "* The final delivery fee is assigned when the seller accepts your order and books an official campus courier."}
                   </p>
                 </div>
@@ -1739,7 +1755,7 @@ export default function CartPage({
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
                     {isDeferredOnlineDelivery
-                      ? "Paystack (+ fee) opens once seller assigns courier"
+                      ? "Paystack (+ fee) opens once courier accepts dispatch"
                       : isImmediatePaystack
                         ? "Paystack Escrow Hold (Incl. Paystack Fee)"
                         : "Pay upon receipt"}

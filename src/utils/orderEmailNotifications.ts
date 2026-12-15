@@ -642,17 +642,15 @@ export async function notifyLogisticsBooked(params: {
         deliveryType: order?.deliveryType || "delivery",
         pickupAddress,
         deliveryAddress,
-        status: includePaystack ? "Ready for Combined Online Payment" : "Courier Booked",
+        status: includePaystack ? "Courier Acceptance Pending" : "Courier Booked",
         statusTitle: includePaystack
-          ? `Delivery Assigned — Complete Payment for Order ${displayOrderId}`
+          ? `Courier Request Sent — Payment Unlocks Upon Acceptance (${displayOrderId})`
           : `Logistics Partner Booked for Order ${displayOrderId}`,
         statusMessage: includePaystack
-          ? `${sellerName} selected "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for "${productName}". Combined Paystack Total is now ready: Items NGN ${itemSubtotal.toLocaleString()} + Delivery Fee NGN ${logisticsPrice.toLocaleString()} + Paystack Fee NGN ${combinedPricing.paystackFee.toLocaleString()} = NGN ${newTotalPrice.toLocaleString()}. Please pay now on your Cart or Order Tracking page.`
+          ? `${sellerName} sent a delivery request to "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for "${productName}" (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Online Paystack checkout will unlock automatically as soon as ${partner.companyName} accepts the dispatch request.`
           : `${sellerName} booked "${partner.companyName}"${partner.phoneNumber ? ` (${partner.phoneNumber})` : ""} for delivery of "${productName}" (Delivery Fee: NGN ${logisticsPrice.toLocaleString()}). Delivery Day (Set by Seller): ${sellerSchedule}.`,
-        ctaLabel: includePaystack ? "Pay Combined Total Now" : "Track Order on Website",
-        ctaUrl: includePaystack
-          ? `${publicOrigin}/?tab=cart&order=${encodeURIComponent(orderId)}`
-          : `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
+        ctaLabel: "Track Order on Website",
+        ctaUrl: `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `logistics_booked_${orderId}_${partner.id || partner.companyName}_buyer`
       })
     );
@@ -760,6 +758,19 @@ export async function notifyLogisticsAccepted(params: {
   }
 
   if (buyerEmail || order?.buyerId) {
+    const needsOnlinePaymentUnlock =
+      String(order?.paymentMethod || "").toLowerCase() === "online" &&
+      order?.paymentStatus !== "paid" &&
+      String(order?.deliveryType || "delivery").toLowerCase() !== "pickup" &&
+      !order?.isOneDollar &&
+      !order?.ticketTierId;
+    const unlockPricing = calculateCombinedOrderPricing({
+      itemSubtotal: Number(order?.itemSubtotal ?? Math.max(0, totalPrice - Number(deliveryFee || 0) - Number(order?.paystackFee || 0))),
+      deliveryFee: Number(deliveryFee || order?.deliveryFee || 0),
+      includePaystackFee: needsOnlinePaymentUnlock
+    });
+    const combinedPayTotal = needsOnlinePaymentUnlock ? unlockPricing.totalPayable : totalPrice;
+
     tasks.push(
       dispatchOrderStatusEmail({
         orderId,
@@ -772,13 +783,21 @@ export async function notifyLogisticsAccepted(params: {
         logisticsName: logisticsCompany.companyName,
         productName,
         quantity,
-        totalPrice,
+        totalPrice: combinedPayTotal,
         deliveryType: order?.deliveryType || "delivery",
         pickupAddress,
         deliveryAddress,
-        status: "Logistics Accepted",
-        statusTitle: "Logistics Courier Accepted Your Delivery",
-        statusMessage: `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted your delivery for "${productName}"! Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Your delivery courier will send you a 6-digit Delivery PIN when out for doorstep delivery so you can verify receipt on Order Tracking.`,
+        status: needsOnlinePaymentUnlock ? "Ready for Combined Online Payment" : "Logistics Accepted",
+        statusTitle: needsOnlinePaymentUnlock
+          ? `Courier Accepted — Pay Combined Total for ${displayOrderId}`
+          : "Logistics Courier Accepted Your Delivery",
+        statusMessage: needsOnlinePaymentUnlock
+          ? `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) accepted your delivery for "${productName}"! Combined Paystack Checkout is now unlocked: Items NGN ${unlockPricing.itemSubtotal.toLocaleString()} + Delivery NGN ${unlockPricing.deliveryFee.toLocaleString()} + Paystack Fee NGN ${unlockPricing.paystackFee.toLocaleString()} = NGN ${combinedPayTotal.toLocaleString()}. Note: Paystack processing fees are non-refundable.`
+          : `${logisticsCompany.companyName} (${logisticsCompany.phoneNumber || "Courier"}) has accepted your delivery for "${productName}"! Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Your delivery courier will send you a 6-digit Delivery PIN when out for doorstep delivery so you can verify receipt on Order Tracking.`,
+        ctaLabel: needsOnlinePaymentUnlock ? "Pay Combined Total Now" : "Track Order on Website",
+        ctaUrl: needsOnlinePaymentUnlock
+          ? `${publicOrigin}/?tab=cart&order=${encodeURIComponent(orderId)}`
+          : `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
         idempotencyKey: `logistics_accepted_${orderId}_buyer`
       })
     );

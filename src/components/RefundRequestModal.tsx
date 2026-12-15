@@ -16,6 +16,7 @@ import {
 import { cn } from "../lib/utils";
 import { auth, db } from "../firebase";
 import { doc, getDoc } from "firebase/firestore";
+import { calculateBuyerRefundExcludingPaystack } from "../../shared/pricingFees";
 
 interface RefundRequestModalProps {
   order: Order | null;
@@ -64,16 +65,16 @@ export default function RefundRequestModal({
   onClose,
   onSuccess,
 }: RefundRequestModalProps) {
-  if (!order || !isOpen) return null;
-
   const [refundType, setRefundType] = React.useState<"full" | "partial">("full");
-  const [customAmount, setCustomAmount] = React.useState<string>(order.totalPrice.toString());
+  const [customAmount, setCustomAmount] = React.useState<string>(() =>
+    order ? String(order.totalPrice || 0) : "0"
+  );
   const [reasonCategory, setReasonCategory] = React.useState<string>("wrong_item");
   const [reasonText, setReasonText] = React.useState<string>("");
   const [bankName, setBankName] = React.useState<string>("Access Bank");
   const [customBankName, setCustomBankName] = React.useState<string>("");
   const [accountNumber, setAccountNumber] = React.useState<string>("");
-  const [accountName, setAccountName] = React.useState<string>(order.buyerName || "");
+  const [accountName, setAccountName] = React.useState<string>(order?.buyerName || "");
   const [evidenceDetails, setEvidenceDetails] = React.useState<string>("");
   const [evidenceFileUrl, setEvidenceFileUrl] = React.useState<string>("");
   const [submitting, setSubmitting] = React.useState<boolean>(false);
@@ -83,25 +84,50 @@ export default function RefundRequestModal({
   const [showConfirmationPopup, setShowConfirmationPopup] = React.useState(false);
   const [submittedData, setSubmittedData] = React.useState<any>(null);
 
+  React.useEffect(() => {
+    if (order) {
+      const initialRefund = calculateBuyerRefundExcludingPaystack({
+        orderTotal: order.totalPrice || 0,
+        itemSubtotal: order.itemSubtotal,
+        deliveryFee: order.deliveryFee,
+        paystackFee: order.paystackFee,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus
+      });
+      setCustomAmount(String(initialRefund.maxRefundableAmount));
+      if (!accountName && order.buyerName) {
+        setAccountName(order.buyerName);
+      }
+    }
+  }, [order?.id]);
+
+  if (!order || !isOpen) return null;
+
   const orderTotal = order.totalPrice || 0;
-  const requestedAmount = refundType === "full" 
-    ? orderTotal 
-    : Math.min(orderTotal, Math.max(1, Number(customAmount) || 0));
+  const maxCalc = calculateBuyerRefundExcludingPaystack({
+    orderTotal,
+    itemSubtotal: order.itemSubtotal,
+    deliveryFee: order.deliveryFee,
+    paystackFee: order.paystackFee,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus
+  });
+  const requestedAmount = refundType === "full"
+    ? maxCalc.maxRefundableAmount
+    : Math.min(maxCalc.maxRefundableAmount, Math.max(1, Number(customAmount) || 0));
 
   // Payment & 3-day (72-hour) policy validation
   const isPaid = order.paymentStatus === "paid" || order.paymentMethod === "online";
   const deliveryDate = order.deliveredAt || (
-    (order.status === "delivered" || order.status === "completed" || order.status === "Order Delivered" || order.status === "Order Picked Up") 
-      ? (order.updatedAt || order.createdAt) 
+    (order.status === "delivered" || order.status === "completed" || order.status === "Order Delivered" || order.status === "Order Picked Up")
+      ? (order.updatedAt || order.createdAt)
       : null
   );
   const hoursSinceDelivery = deliveryDate ? (Date.now() - new Date(deliveryDate).getTime()) / (1000 * 60 * 60) : 0;
   const isExpired = deliveryDate && hoursSinceDelivery > 72 && (!order.disputeStatus || order.disputeStatus === "none");
 
-  // 1.5% fee calculation directly on requested refund amount
-  const feeRate = 0.015;
-  const refundFee = Math.round(requestedAmount * feeRate * 100) / 100;
-  const buyerRefundAmount = Math.max(0, Math.round((requestedAmount - refundFee) * 100) / 100);
+  const refundFee = maxCalc.nonRefundablePaystackFee;
+  const buyerRefundAmount = requestedAmount;
 
   const effectiveBank = bankName === "Other Bank" ? customBankName.trim() : bankName;
 
@@ -166,8 +192,13 @@ export default function RefundRequestModal({
         logisticsId: order.logisticsId || null,
         logisticsName: order.logisticsName || null,
         originalOrderTotal: orderTotal,
+        itemSubtotal: order.itemSubtotal || 0,
+        deliveryFee: order.deliveryFee || 0,
+        paystackFee: refundFee,
         requestedAmount,
         orderTotal,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus,
         reasonCategory,
         reason: reasonText.trim(),
         bankName: effectiveBank,
@@ -271,7 +302,7 @@ export default function RefundRequestModal({
                       type="button"
                       onClick={() => {
                         setRefundType("full");
-                        setCustomAmount(orderTotal.toString());
+                        setCustomAmount(maxCalc.maxRefundableAmount.toString());
                       }}
                       className={cn(
                         "p-2.5 rounded-xl border text-left transition-all cursor-pointer",
@@ -280,8 +311,8 @@ export default function RefundRequestModal({
                           : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400"
                       )}
                     >
-                      <div className="font-bold text-xs">Full Refund</div>
-                      <div className="text-[10px] opacity-70">100% of order (₦{orderTotal.toLocaleString()})</div>
+                      <div className="font-bold text-xs">Full Eligible Refund</div>
+                      <div className="text-[10px] opacity-70">Max ₦{maxCalc.maxRefundableAmount.toLocaleString()} (Excl. Paystack Fee)</div>
                     </button>
 
                     <button
@@ -309,7 +340,7 @@ export default function RefundRequestModal({
                     <input
                       type="number"
                       min="1"
-                      max={orderTotal}
+                      max={maxCalc.maxRefundableAmount}
                       value={customAmount}
                       onChange={(e) => setCustomAmount(e.target.value)}
                       className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none text-xs font-mono font-bold text-slate-900 dark:text-white"
@@ -423,14 +454,14 @@ export default function RefundRequestModal({
                   </div>
                 </div>
 
-                {/* 1.5% Escrow Fee Calculation Card */}
+                {/* Non-Refundable Paystack Fee Breakdown Card */}
                 <div className="p-3 bg-amber-50/60 dark:bg-amber-950/20 rounded-xl border border-amber-200/60 dark:border-amber-800/40 flex items-center justify-between text-xs">
                   <div>
                     <span className="text-[10px] font-bold text-amber-900 dark:text-amber-200 uppercase tracking-wider block">
-                      Net Payout after 1.5% Escrow Fee
+                      Net Refund (Paystack Fee Non-Refundable)
                     </span>
                     <span className="text-[10px] text-slate-500">
-                      Refund ₦{requestedAmount.toLocaleString()} - Fee ₦{refundFee.toLocaleString()}
+                      Total Paid ₦{orderTotal.toLocaleString()} • Non-Refundable Paystack Fee -₦{refundFee.toLocaleString()}
                     </span>
                   </div>
                   <span className="font-mono font-black text-sm text-emerald-600 dark:text-emerald-400">

@@ -36,14 +36,18 @@ export function deduplicateLogisticsCompanies<T extends LogisticsPartnerLike>(co
   const map = new Map<string, T>();
 
   for (const company of companies) {
-    // Exclude explicitly disabled, deleted, or marked duplicate documents
+    // Exclude explicitly disabled, deleted, suspended, banned, or forfeited documents
     if (
       company.isDuplicate === true ||
       company.isActive === false ||
       company.isDeleted === true ||
       company.deleted === true ||
       company.status === "deleted" ||
-      company.isSuspended === true
+      company.isSuspended === true ||
+      company.isBanned === true ||
+      company.banType === "permanent" ||
+      company.depositForfeited === true ||
+      (company.depositBalance !== undefined && company.depositBalance !== null && Number(company.depositBalance) <= 0)
     ) {
       continue;
     }
@@ -118,7 +122,15 @@ export function isLogisticsCompanyProfileComplete(company: LogisticsPartnerLike 
  * Helper to get the list of missing profile requirements for a logistics company
  */
 export function getLogisticsCompanyProfileChecklist(company: LogisticsPartnerLike | null | undefined) {
-  const hasDeposit = Boolean(company?.depositPaid) && Number(company?.depositAmount || 0) >= 5000;
+  const depositBalance =
+    company?.depositBalance !== undefined && company?.depositBalance !== null
+      ? Number(company.depositBalance)
+      : Number(company?.depositAmount || 0);
+  const hasDeposit =
+    Boolean(company?.depositPaid) &&
+    !company?.depositForfeited &&
+    Number(company?.depositAmount || 0) >= 5000 &&
+    depositBalance > 0;
   if (!company) {
     return [
       { id: "name", label: "Business Name", complete: false },
@@ -128,7 +140,7 @@ export function getLogisticsCompanyProfileChecklist(company: LogisticsPartnerLik
       { id: "campuses", label: "Covered Campus Zones Selected", complete: false },
       { id: "pricing", label: "Base Delivery Pricing Set", complete: false },
       { id: "bank", label: "Settlement Bank Account Details", complete: false },
-      { id: "deposit", label: "₦5,000 Refundable Security Deposit Paid", complete: false },
+      { id: "deposit", label: "₦5,000 Non-Refundable Default Security Deposit Paid", complete: false },
     ];
   }
 
@@ -149,7 +161,7 @@ export function getLogisticsCompanyProfileChecklist(company: LogisticsPartnerLik
     { id: "campuses", label: "Covered Campus Zones Selected", complete: campuses.length > 0 },
     { id: "pricing", label: "Base Delivery Pricing Set", complete: basePrice > 0 },
     { id: "bank", label: "Settlement Bank Account Details", complete: bankName.length >= 2 && accountNumber.length >= 7 },
-    { id: "deposit", label: "₦5,000 Refundable Security Deposit Paid", complete: hasDeposit },
+    { id: "deposit", label: "₦5,000 Non-Refundable Default Security Deposit Paid", complete: hasDeposit },
   ];
 }
 
@@ -169,14 +181,18 @@ export async function filterActiveLogisticsCompanies<T extends LogisticsPartnerL
   const validCompanies: T[] = [];
 
   for (const company of companies) {
-    // 1. Exclude explicitly disabled or marked deleted/suspended documents
+    // 1. Exclude explicitly disabled or marked deleted/suspended/banned/forfeited documents
     if (
       company.isDuplicate === true ||
       company.isActive === false ||
       company.isDeleted === true ||
       company.deleted === true ||
       company.status === "deleted" ||
-      company.isSuspended === true
+      company.isSuspended === true ||
+      company.isBanned === true ||
+      company.banType === "permanent" ||
+      company.depositForfeited === true ||
+      (company.depositBalance !== undefined && company.depositBalance !== null && Number(company.depositBalance) <= 0)
     ) {
       continue;
     }

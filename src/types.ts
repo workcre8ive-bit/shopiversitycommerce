@@ -387,6 +387,22 @@ export interface Order {
   waitingForRefillAt?: string;
   postExpiryReducedFromQty?: number;
   cancellationReason?: string;
+  // Courier default penalty, non-collection reassignment & non-delivery seller compensation
+  nonCollectionPenaltyApplied?: boolean;
+  previousLogisticsId?: string;
+  previousLogisticsName?: string;
+  previousDeliveryFee?: number;
+  penaltyDeductedAmount?: number;
+  penaltyCoveredDeliveryDiff?: number;
+  lowerDeliverySurplusRetained?: number;
+  platformNetRetainedFromPenalty?: number;
+  courierNonDeliveryForfeited?: boolean;
+  nonDeliveryReportedAt?: string;
+  sellerCompensationStatus?: "none" | "pending_5_working_days" | "paid";
+  sellerCompensationAmount?: number;
+  sellerCompensationDueAt?: string;
+  sellerCompensationPaidAt?: string;
+  sellerCompensationReference?: string;
 }
 
 export interface RefundRequest {
@@ -510,11 +526,86 @@ export interface LogisticsCompany {
   availableBalance?: number;
   depositPaid?: boolean;
   depositAmount?: number;
+  depositBalance?: number;
+  depositRefundable?: boolean;
+  depositForfeited?: boolean;
+  depositForfeitedAmount?: number;
+  depositForfeitedAt?: string;
   depositReference?: string;
   depositPaidAt?: string;
+  defaultStrikeCount?: number;
+  defaultStatus?: "clear" | "warned" | "suspended" | "banned";
+  lastWarningEmailAt?: string;
+  isSuspended?: boolean;
+  suspendedAt?: string;
+  suspensionReason?: string;
+  isBanned?: boolean;
+  banType?: "temporary" | "permanent";
+  bannedAt?: string;
+  banReason?: string;
   isVerified: boolean;
   isActive: boolean;
   createdAt: string;
+}
+
+export interface LogisticsDefaultRecord {
+  id: string;
+  orderId: string;
+  logisticsId: string;
+  logisticsName: string;
+  logisticsEmail?: string;
+  sellerId: string;
+  sellerName?: string;
+  buyerId: string;
+  buyerName?: string;
+  productName?: string;
+  productPrice?: number;
+  productValueNgn?: number;
+  defaultType: "non_collection_from_seller" | "non_delivery_to_buyer";
+  reportedByRole: "seller" | "buyer" | "admin";
+  reportedById?: string;
+  reportedByUid?: string;
+  status:
+    | "pending_review"
+    | "pending_admin_forfeiture"
+    | "penalized"
+    | "forfeited"
+    | "forfeited_5000_seller_compensation_scheduled"
+    | "appeal_submitted"
+    | "appealed_resolved"
+    | "permanent_ban"
+    | "settled"
+    | "waived"
+    | "ban_confirmed";
+  penaltyAmount?: number;
+  deductedAmountNgn?: number;
+  depositBalanceBefore?: number;
+  depositBalanceAfter?: number;
+  strikeNumber?: number;
+  accountActionTaken?: "warning" | "suspended" | "banned" | "forfeited" | "pending";
+  originalDeliveryFee?: number;
+  newDeliveryFee?: number;
+  coveredFromPenalty?: number;
+  lowerFeeSurplusRetained?: number;
+  platformNetFromPenalty?: number;
+  sellerCompensationStatus?: "none" | "pending_review" | "pending_5_working_days" | "paid";
+  sellerCompensationAmount?: number;
+  sellerCompensationDueAt?: string;
+  sellerCompensationPaidAt?: string;
+  sellerCompensationReference?: string;
+  reason?: string;
+  appealStatus?: "none" | "submitted" | "approved_restored" | "rejected_permanent_ban";
+  appealReason?: string;
+  restitutionMethod?: "returned_full_payment" | "returned_product_intact" | "other_reasonable_cause";
+  restitutionType?: "returned_full_payment" | "returned_product_intact" | "other_reasonable_cause";
+  restitutionProofUrl?: string;
+  appealSubmittedAt?: string;
+  appealResolvedAt?: string;
+  appealResolvedBy?: string;
+  appealDecisionNotes?: string;
+  adminAppealDecisionNotes?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface DeliveryJob {

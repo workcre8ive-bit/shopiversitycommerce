@@ -88,16 +88,21 @@ import { AvailableJobsView } from "./logistics/AvailableJobsView";
 import { ActiveDeliveriesView } from "./logistics/ActiveDeliveriesView";
 import { DeliveryHistoryView } from "./logistics/DeliveryHistoryView";
 import type { LogisticsCompany, DeliveryJob } from "./logistics/types";
+import type { LogisticsDefaultRecord } from "../types";
 import { isLogisticsCompanyProfileComplete, getLogisticsCompanyProfileChecklist } from "../utils/logisticsDeduplication";
 import { getUserTagCode } from "../utils/userTags";
 import { trackUserInteraction } from "../utils/interactionTracker";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
 import {
+  calculateCombinedOrderPricing,
   calculateDeliveryCommission,
   evaluateRegionalFeeCompliance,
+  getLogisticsDepositBalance,
+  getLogisticsStrikeOutcome,
   isLogisticsDepositPaid,
   LOGISTICS_REQUIRED_DEPOSIT_NGN,
+  LOGISTICS_NON_COLLECTION_PENALTY_NGN,
   MAX_REGION_FEE_DIFFERENCE_NGN
 } from "../../shared/pricingFees";
 
@@ -137,6 +142,14 @@ export default function LogisticsHub({
   const [paystackPublicKey, setPaystackPublicKey] = React.useState<string>(() => getSyncPaystackPublicKey());
   const [payingDeposit, setPayingDeposit] = React.useState(false);
   const [peerCompanies, setPeerCompanies] = React.useState<LogisticsCompany[]>([]);
+  const [myDefaults, setMyDefaults] = React.useState<LogisticsDefaultRecord[]>([]);
+  const [appealTargetId, setAppealTargetId] = React.useState<string | null>(null);
+  const [appealRestitutionMethod, setAppealRestitutionMethod] = React.useState<
+    "returned_full_payment" | "returned_product_intact" | "other_reasonable_cause"
+  >("returned_full_payment");
+  const [appealReason, setAppealReason] = React.useState("");
+  const [appealProofUrl, setAppealProofUrl] = React.useState("");
+  const [submittingAppeal, setSubmittingAppeal] = React.useState(false);
 
   React.useEffect(() => {
     let active = true;
@@ -227,6 +240,9 @@ export default function LogisticsHub({
           const depositPatch = {
             depositPaid: true,
             depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositBalance: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositRefundable: false,
+            depositForfeited: false,
             depositReference: paidRef,
             depositPaidAt: nowIso,
             updatedAt: nowIso
@@ -236,6 +252,9 @@ export default function LogisticsHub({
           await updateDoc(doc(db, "users", companyProfile.id), {
             depositPaid: true,
             depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositBalance: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositRefundable: false,
+            depositForfeited: false,
             depositReference: paidRef,
             depositPaidAt: nowIso,
             updatedAt: nowIso
@@ -245,12 +264,15 @@ export default function LogisticsHub({
             ...companyProfile,
             depositPaid: true,
             depositAmount: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositBalance: LOGISTICS_REQUIRED_DEPOSIT_NGN,
+            depositRefundable: false,
+            depositForfeited: false,
             depositReference: paidRef,
             depositPaidAt: nowIso
           };
           setCompanyProfile(updatedCompany);
           setSuccessMsg(
-            `₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} refundable security deposit confirmed! You can now accept campus delivery contracts.`
+            `₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} non-refundable default security deposit confirmed! You can now accept campus delivery contracts.`
           );
         } catch (err: any) {
           console.error("Logistics deposit verification error:", err);
@@ -1158,11 +1180,79 @@ export default function LogisticsHub({
       console.warn("Orders subscription for logistics:", error);
     });
 
+    // 3. Subscribe to live companyProfile updates (depositBalance, strikes, suspension/ban status) & defaults
+    const unsubscribeCompany = onSnapshot(doc(db, "logistics_companies", companyProfile.id), (snap) => {
+      if (snap.exists()) {
+        setCompanyProfile((prev) =>
+          prev ? ({ ...prev, ...(snap.data() as any), id: snap.id } as LogisticsCompany) : prev
+        );
+      }
+    });
+
+    const unsubscribeDefaults = onSnapshot(
+      query(collection(db, "logistics_defaults"), where("logisticsId", "==", companyProfile.id), limit(50)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as any) } as LogisticsDefaultRecord))
+          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+        setMyDefaults(list);
+      },
+      () => {}
+    );
+
     return () => {
       unsubscribeDeliveries();
       unsubscribeOrders();
+      unsubscribeCompany();
+      unsubscribeDefaults();
     };
-  }, [view, companyProfile]);
+  }, [view, companyProfile?.id]);
+
+  const handleSubmitDefaultAppeal = async (defRecord: LogisticsDefaultRecord) => {
+    if (!companyProfile || !appealReason.trim()) {
+      setError("Please explain your reason and restitution details before submitting an appeal.");
+      return;
+    }
+    setSubmittingAppeal(true);
+    setError("");
+    setSuccessMsg("");
+    try {
+      const nowIso = new Date().toISOString();
+      await updateDoc(doc(db, "logistics_defaults", defRecord.id), {
+        status: "appeal_submitted",
+        appealStatus: "submitted",
+        appealReason: appealReason.trim(),
+        restitutionMethod: appealRestitutionMethod,
+        restitutionProofUrl: appealProofUrl.trim(),
+        appealSubmittedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      await fetch("/api/logistics/submit-appeal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          defaultId: defRecord.id,
+          orderId: defRecord.orderId,
+          logisticsId: companyProfile.id,
+          logisticsName: companyProfile.companyName,
+          logisticsEmail: companyProfile.email || auth.currentUser?.email || "",
+          restitutionMethod: appealRestitutionMethod,
+          appealReason: appealReason.trim(),
+          restitutionProofUrl: appealProofUrl.trim()
+        })
+      }).catch(() => {});
+
+      setAppealTargetId(null);
+      setAppealReason("");
+      setAppealProofUrl("");
+      setSuccessMsg("Your appeal and restitution evidence have been sent to Shopiversity Admin for compliance review.");
+    } catch (err: any) {
+      setError(getFirestoreErrorMessage(err) || "Failed to submit appeal.");
+    } finally {
+      setSubmittingAppeal(false);
+    }
+  };
 
   // Verify that non-history courier jobs (pending / active) still have existing orders and users;
   // automatically remove orphaned/non-existent ones while keeping delivery history ("delivered" / "cancelled") intact.
@@ -2304,7 +2394,7 @@ export default function LogisticsHub({
     if (!companyProfile) return;
 
     if (!isLogisticsDepositPaid(companyProfile)) {
-      setError(`Mandatory ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} refundable security deposit is required before accepting any delivery contract.`);
+      setError(`Mandatory ₦${LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} non-refundable default security deposit (and an active, un-suspended account) is required before accepting any delivery contract.`);
       setActiveTab("profile");
       return;
     }
@@ -2425,15 +2515,30 @@ export default function LogisticsHub({
             : Math.max(0, Number(orderData.totalPrice || 0) - Number(orderData.deliveryFee || 0) - paystackFeeRecorded)
         );
         const finalDeliveryPrice = resolvedDeliveryFee;
-        const orderCommission = calculateDeliveryCommission(finalDeliveryPrice);
-        const newTotalPrice = itemSubtotal + finalDeliveryPrice + paystackFeeRecorded;
-        const preserveAwaitingPayment =
+        const isUnpaidOnlineDelivery =
           String(orderData.paymentMethod || "").toLowerCase() === "online" &&
           orderData.paymentStatus !== "paid" &&
-          Boolean(orderData.awaitingLogisticsBeforePayment);
+          String(orderData.deliveryType || "delivery").toLowerCase() !== "pickup" &&
+          !orderData.isOneDollar &&
+          !orderData.ticketTierId;
+
+        const combinedPricing = calculateCombinedOrderPricing({
+          itemSubtotal,
+          deliveryFee: finalDeliveryPrice,
+          includePaystackFee: isUnpaidOnlineDelivery,
+          sellerCommissionRate: orderData.type === "service" ? 0.06 : 0.05
+        });
+
+        const finalPaystackFee = isUnpaidOnlineDelivery
+          ? combinedPricing.paystackFee
+          : paystackFeeRecorded;
+        const newTotalPrice = isUnpaidOnlineDelivery
+          ? combinedPricing.totalPayable
+          : itemSubtotal + finalDeliveryPrice + paystackFeeRecorded;
 
         await updateDoc(orderRef, {
-          status: preserveAwaitingPayment ? "awaiting_payment" : "logistics_booked",
+          status: isUnpaidOnlineDelivery ? "awaiting_payment" : "logistics_booked",
+          awaitingLogisticsBeforePayment: false,
           deliveryStatus: "booked",
           logisticsStatus: "accepted",
           logisticsOfferStatus: "accepted",
@@ -2448,9 +2553,10 @@ export default function LogisticsHub({
           logisticsDeliveryPrice: finalDeliveryPrice,
           deliveryFee: finalDeliveryPrice,
           deliveryPrice: finalDeliveryPrice,
-          deliveryCommissionRate: orderCommission.deliveryCommissionRate,
-          deliveryCommissionAmount: orderCommission.deliveryCommissionAmount,
-          courierNetEarnings: orderCommission.courierNetEarnings,
+          deliveryCommissionRate: combinedPricing.deliveryCommissionRate,
+          deliveryCommissionAmount: combinedPricing.deliveryCommissionAmount,
+          courierNetEarnings: combinedPricing.courierNetEarnings,
+          paystackFee: finalPaystackFee,
           itemSubtotal: itemSubtotal,
           totalPrice: newTotalPrice,
           sellerHandoverPin: sellerPin,
@@ -2459,7 +2565,7 @@ export default function LogisticsHub({
           logisticsTimeline: timeline,
           kwikRiderId: `CAMPUS-${companyProfile.companyName.toUpperCase().replace(/\s+/g, "-")}`,
           kwikTrackingUrl: "local_logistics",
-          deliveredWorkNotes: `Accepted by dispatch: ${companyProfile.companyName} (${courierPhone}) - Delivery Day (Set by Seller): ${timeline} (Delivery Fee: ₦${finalDeliveryPrice.toLocaleString()}, Net Courier Payout: ₦${orderCommission.courierNetEarnings.toLocaleString()})`,
+          deliveredWorkNotes: `Accepted by dispatch: ${companyProfile.companyName} (${courierPhone}) - Delivery Day (Set by Seller): ${timeline} (Delivery Fee: ₦${finalDeliveryPrice.toLocaleString()}, Net Courier Payout: ₦${combinedPricing.courierNetEarnings.toLocaleString()})`,
           updatedAt: new Date().toISOString()
         });
 
@@ -2468,7 +2574,7 @@ export default function LogisticsHub({
           await addDoc(collection(db, "notifications"), {
             userId: orderData.sellerId,
             title: "Logistics Partner Confirmed 🚚",
-            message: `Logistics company ${companyProfile.companyName} accepted your dispatch for order ${orderData.productName || "product"} for your scheduled delivery day (${timeline}). Courier contact sent to you: ${courierPhone}.`,
+            message: `Logistics company ${companyProfile.companyName} accepted your dispatch for order ${orderData.productName || "product"} for your scheduled delivery day (${timeline}).${isUnpaidOnlineDelivery ? " Buyer online payment is now unlocked." : ""} Courier contact sent to you: ${courierPhone}.`,
             type: "order",
             isRead: false,
             createdAt: new Date().toISOString()
@@ -2479,8 +2585,10 @@ export default function LogisticsHub({
         if (orderData.buyerId) {
           await addDoc(collection(db, "notifications"), {
             userId: orderData.buyerId,
-            title: "Campus Courier Confirmed 🚚",
-            message: `Campus Courier ${companyProfile.companyName} (${courierPhone}) accepted your delivery booking! Delivery Day (Set by Seller): ${timeline}. The courier is heading to the merchant to verify the Handover PIN and collect your package.`,
+            title: isUnpaidOnlineDelivery ? "Courier Accepted — Payment Unlocked 💳" : "Campus Courier Confirmed 🚚",
+            message: isUnpaidOnlineDelivery
+              ? `${companyProfile.companyName} accepted delivery for ${orderData.productName || "your order"}! Combined total (Items ₦${itemSubtotal.toLocaleString()} + Delivery ₦${finalDeliveryPrice.toLocaleString()} + Paystack Fee ₦${finalPaystackFee.toLocaleString()} = ₦${newTotalPrice.toLocaleString()}) is now ready to pay in your Cart or Order Tracking.`
+              : `Campus Courier ${companyProfile.companyName} (${courierPhone}) accepted your delivery booking! Delivery Day (Set by Seller): ${timeline}. The courier is heading to the merchant to verify the Handover PIN and collect your package.`,
             type: "order",
             isRead: false,
             createdAt: new Date().toISOString()
@@ -2496,6 +2604,9 @@ export default function LogisticsHub({
             pickupAddress: fullPickup,
             deliveryAddress: fullBuyerAddr,
             logisticsEmail: resolvedCourierEmail,
+            itemSubtotal,
+            deliveryFee: finalDeliveryPrice,
+            paystackFee: finalPaystackFee,
             totalPrice: newTotalPrice,
             logisticsEstimatedDeliveryTimeline: timeline
           },
@@ -3996,22 +4107,41 @@ export default function LogisticsHub({
                     </div>
 
                     <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-slate-300 uppercase tracking-wider">Security Deposit</span>
+                      <span className="text-[10px] font-semibold text-slate-300 uppercase tracking-wider">Default Deposit</span>
                       {isLogisticsDepositPaid(companyProfile) ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-400 uppercase tracking-wider">
-                          <ShieldCheck className="w-3.5 h-3.5" /> ₦5,000 Verified
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-400 uppercase tracking-wider tabular-nums">
+                          <ShieldCheck className="w-3.5 h-3.5" /> ₦{getLogisticsDepositBalance(companyProfile).toLocaleString()} / ₦5,000
+                        </span>
+                      ) : companyProfile.depositForfeited ? (
+                        <span className="text-[10px] font-black text-rose-400 uppercase tracking-wider">
+                          Forfeited (₦0)
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={handlePaySecurityDeposit}
-                          disabled={payingDeposit}
-                          className="text-[10px] font-black text-amber-300 hover:text-amber-200 underline uppercase tracking-wider bg-transparent border-none p-0 cursor-pointer"
+                          disabled={payingDeposit || Boolean(companyProfile.isBanned)}
+                          className="text-[10px] font-black text-amber-300 hover:text-amber-200 underline uppercase tracking-wider bg-transparent border-none p-0 cursor-pointer disabled:opacity-50"
                         >
                           {payingDeposit ? "Processing..." : "Pay ₦5,000 Now"}
                         </button>
                       )}
                     </div>
+                    {Number(companyProfile.defaultStrikeCount || 0) > 0 && (
+                      <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-slate-300 uppercase tracking-wider">Default Strikes</span>
+                        <span className={cn(
+                          "text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded",
+                          companyProfile.isBanned
+                            ? "bg-red-600 text-white"
+                            : companyProfile.isSuspended
+                              ? "bg-amber-600 text-white"
+                              : "bg-amber-500/20 text-amber-300"
+                        )}>
+                          {Number(companyProfile.defaultStrikeCount || 0)} / 3 ({getLogisticsStrikeOutcome(Number(companyProfile.defaultStrikeCount || 0)).toUpperCase()})
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -4074,7 +4204,131 @@ export default function LogisticsHub({
                   }}
                 />
 
-                {!isLogisticsDepositPaid(companyProfile) && (
+                {(companyProfile.isBanned || companyProfile.banType === "permanent" || companyProfile.isSuspended || Number(companyProfile.defaultStrikeCount || 0) > 0 || myDefaults.length > 0) && (
+                  <div className={cn(
+                    "p-4 sm:p-5 rounded-2xl border space-y-4",
+                    companyProfile.isBanned || companyProfile.banType === "permanent"
+                      ? "bg-red-50/95 dark:bg-red-950/35 border-red-300 dark:border-red-800/70"
+                      : companyProfile.isSuspended
+                        ? "bg-amber-50/95 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800/70"
+                        : "bg-orange-50/95 dark:bg-orange-950/25 border-orange-300 dark:border-orange-800/60"
+                  )}>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className={cn(
+                          "p-2.5 text-white rounded-xl shrink-0",
+                          companyProfile.isBanned ? "bg-red-600" : companyProfile.isSuspended ? "bg-amber-600" : "bg-orange-600"
+                        )}>
+                          <ShieldAlert className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
+                            {companyProfile.isBanned || companyProfile.banType === "permanent"
+                              ? "Account Banned (3rd Default) 🚫"
+                              : companyProfile.isSuspended
+                                ? "Account Suspended (2nd Default)"
+                                : `Logistics Default Warning (${Number(companyProfile.defaultStrikeCount || myDefaults.length)} Strike)`}
+                          </h4>
+                          <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+                            Default Security Deposit Remaining: <strong>₦{getLogisticsDepositBalance(companyProfile).toLocaleString()}</strong> / ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()}. Failure to collect orders deducts ₦{LOGISTICS_NON_COLLECTION_PENALTY_NGN.toLocaleString()} per default; 1st default triggers a warning email, 2nd suspends your account, and 3rd bans your account unless you submit reasonable cause AND either refund the full product payment or return the product intact.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {myDefaults.length > 0 && (
+                      <div className="space-y-2.5 pt-2 border-t border-black/10 dark:border-white/10">
+                        <p className="text-[11px] font-black uppercase tracking-wider text-slate-700 dark:text-zinc-200">
+                          Default Records &amp; Restitution Appeals
+                        </p>
+                        {myDefaults.slice(0, 5).map((def) => (
+                          <div key={def.id} className="p-3 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-black text-slate-900 dark:text-zinc-100">
+                                  {def.defaultType === "non_delivery_to_buyer" ? "Non-Delivery to Buyer (₦5,000 Forfeiture)" : `Non-Collection From Seller (-₦${Number(def.penaltyAmount || 1000).toLocaleString()})`}
+                                </span>
+                                <span className="ml-2 text-[11px] text-slate-500 dark:text-zinc-400">
+                                  Order: {def.productName || def.orderId} • Strike #{def.strikeNumber}
+                                </span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200">
+                                {def.appealStatus && def.appealStatus !== "none" ? def.appealStatus.replace(/_/g, " ") : def.status.replace(/_/g, " ")}
+                              </span>
+                            </div>
+                            {def.reason && (
+                              <p className="text-[11px] text-slate-600 dark:text-zinc-300">Reason: {def.reason}</p>
+                            )}
+                            {(!def.appealStatus || def.appealStatus === "none") && appealTargetId !== def.id && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAppealTargetId(def.id);
+                                  setAppealReason("");
+                                  setAppealProofUrl("");
+                                }}
+                                className="px-3 py-1.5 bg-slate-900 dark:bg-zinc-800 hover:bg-orange-600 text-white rounded-lg text-[11px] font-bold cursor-pointer border-none"
+                              >
+                                Submit Reasonable Cause &amp; Restitution Proof
+                              </button>
+                            )}
+                            {appealTargetId === def.id && (
+                              <div className="p-3 bg-slate-50 dark:bg-zinc-850 rounded-xl border border-slate-200 dark:border-zinc-700 space-y-2.5">
+                                <div>
+                                  <label className="block text-[10px] font-bold uppercase text-slate-600 dark:text-zinc-300 mb-1">
+                                    Restitution Confirmation
+                                  </label>
+                                  <select
+                                    value={appealRestitutionMethod}
+                                    onChange={(e) => setAppealRestitutionMethod(e.target.value as any)}
+                                    className="w-full h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs font-semibold"
+                                  >
+                                    <option value="returned_full_payment">Returned Full Payment for the Product</option>
+                                    <option value="returned_product_intact">Returned Product in Exact Original Condition</option>
+                                    <option value="other_reasonable_cause">Reasonable Cause + Restitution</option>
+                                  </select>
+                                </div>
+                                <textarea
+                                  value={appealReason}
+                                  onChange={(e) => setAppealReason(e.target.value)}
+                                  rows={2}
+                                  placeholder="Explain your reasonable cause and confirm full product restitution or return..."
+                                  className="w-full p-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs outline-none"
+                                />
+                                <input
+                                  type="url"
+                                  value={appealProofUrl}
+                                  onChange={(e) => setAppealProofUrl(e.target.value)}
+                                  placeholder="Optional proof URL (transfer receipt or photo)"
+                                  className="w-full h-9 px-3 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-xs outline-none"
+                                />
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={submittingAppeal}
+                                    onClick={() => handleSubmitDefaultAppeal(def)}
+                                    className="px-4 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-bold cursor-pointer border-none disabled:opacity-50"
+                                  >
+                                    {submittingAppeal ? "Submitting..." : "Submit Appeal to Admin"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppealTargetId(null)}
+                                    className="px-3 py-1.5 bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-lg text-xs font-bold cursor-pointer border-none"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!isLogisticsDepositPaid(companyProfile) && !companyProfile.isBanned && (
                   <div className="p-4 sm:p-5 bg-rose-50/95 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800/70 rounded-2xl">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="flex items-start gap-3">
@@ -4083,10 +4337,10 @@ export default function LogisticsHub({
                         </div>
                         <div className="space-y-1">
                           <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100">
-                            ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Mandatory Security Deposit Required
+                            ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Mandatory Non-Refundable Default Security Deposit Required
                           </h4>
                           <p className="text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
-                            All campus logistics companies must complete a one-time ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} refundable security deposit before accepting delivery contracts. Delivery fares settle at 97.5% (2.5% Shopiversity platform commission).
+                            All campus logistics companies must complete a ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} non-refundable default security deposit before accepting delivery contracts. Defaults deduct ₦{LOGISTICS_NON_COLLECTION_PENALTY_NGN.toLocaleString()} (non-collection) or forfeit the full ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} (non-delivery). Delivery fares settle at 97.5% (2.5% Shopiversity fee).
                           </p>
                         </div>
                       </div>
@@ -4378,18 +4632,22 @@ export default function LogisticsHub({
                         </div>
 
                         <div className="space-y-1">
-                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Security Deposit Status (₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()})</span>
+                          <span className="text-[10px] font-bold text-slate-600 dark:text-zinc-300 uppercase">Non-Refundable Default Deposit (₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()})</span>
                           {isLogisticsDepositPaid(companyProfile) ? (
                             <div className="flex items-center gap-1.5 text-xs font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
                               <ShieldCheck className="w-4 h-4 shrink-0" />
-                              <span>₦{Number(companyProfile.depositAmount || LOGISTICS_REQUIRED_DEPOSIT_NGN).toLocaleString()} Verified &amp; Active</span>
+                              <span>₦{getLogisticsDepositBalance(companyProfile).toLocaleString()} / ₦{LOGISTICS_REQUIRED_DEPOSIT_NGN.toLocaleString()} Active (Non-Refundable Collateral)</span>
                             </div>
+                          ) : companyProfile.depositForfeited ? (
+                            <span className="text-xs font-black text-rose-600 dark:text-rose-400 mt-0.5 block">
+                              Forfeited due to non-delivery default (₦0 remaining)
+                            </span>
                           ) : (
                             <div className="flex flex-wrap items-center gap-2 mt-1">
                               <span className="text-xs font-bold text-rose-600 dark:text-rose-400">Deposit Required</span>
                               <button
                                 type="button"
-                                disabled={payingDeposit}
+                                disabled={payingDeposit || Boolean(companyProfile.isBanned)}
                                 onClick={handlePaySecurityDeposit}
                                 className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-black uppercase tracking-wider cursor-pointer border-none disabled:opacity-60"
                               >

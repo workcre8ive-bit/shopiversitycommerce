@@ -58,7 +58,8 @@ import {
 } from "../lib/orderInventoryLifecycle";
 import {
   resolveOrderPayableBreakdown,
-  calculateDeliveryCommission
+  calculateDeliveryCommission,
+  calculateBuyerRefundExcludingPaystack
 } from "../../shared/pricingFees";
 
 interface OrderTrackingProps {
@@ -118,6 +119,87 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
   const [buyerPinInputs, setBuyerPinInputs] = React.useState<Record<string, string>>({});
   const [buyerPinErrors, setBuyerPinErrors] = React.useState<Record<string, string | null>>({});
   const [verifyingDeliveryPinOrderId, setVerifyingDeliveryPinOrderId] = React.useState<string | null>(null);
+  const [reportingNonDeliveryOrderId, setReportingNonDeliveryOrderId] = React.useState<string | null>(null);
+  const [nonDeliveryReasonInput, setNonDeliveryReasonInput] = React.useState<string>("");
+  const [submittingNonDeliveryId, setSubmittingNonDeliveryId] = React.useState<string | null>(null);
+  const [nonDeliveryFeedback, setNonDeliveryFeedback] = React.useState<Record<string, string>>({});
+
+  const handleReportCourierNonDelivery = async (order: Order) => {
+    if (!auth.currentUser || !order.logisticsId || order.logisticsId === "outsourced") return;
+    const reason = nonDeliveryReasonInput.trim() || "Buyer reported courier failed to deliver package after pickup.";
+    setSubmittingNonDeliveryId(order.id);
+    setPaymentError(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const defaultId = `DEF_NONDEL_${order.id}_${Date.now()}`;
+      const productValue = Number(order.itemSubtotal || order.totalPrice || 0);
+
+      await addDoc(collection(db, "logistics_defaults"), {
+        id: defaultId,
+        orderId: order.id,
+        logisticsId: order.logisticsId,
+        logisticsName: order.logisticsName || "Logistics Partner",
+        sellerId: order.sellerId,
+        sellerName: order.sellerName || "Merchant",
+        buyerId: order.buyerId,
+        buyerName: order.buyerName || "Buyer",
+        productName: order.productName,
+        productValueNgn: productValue,
+        defaultType: "non_delivery_to_buyer",
+        reason,
+        reportedByUid: auth.currentUser.uid,
+        reportedByRole: "buyer",
+        deductedAmountNgn: 0,
+        status: "pending_admin_forfeiture",
+        appealStatus: "none",
+        sellerCompensationStatus: "pending_review",
+        sellerCompensationAmount: productValue,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      await updateDoc(doc(db, "orders", order.id), {
+        nonDeliveryReportedAt: nowIso,
+        nonDeliveryReportReason: reason,
+        disputeStatus: "active",
+        disputeReason: `Courier Non-Delivery Escalation: ${reason}`,
+        disputedAt: nowIso,
+        updatedAt: nowIso
+      });
+
+      void fetch("/api/logistics/report-default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          defaultId,
+          orderId: order.id,
+          logisticsId: order.logisticsId,
+          logisticsName: order.logisticsName || "Logistics Partner",
+          sellerId: order.sellerId,
+          sellerName: order.sellerName || "Merchant",
+          buyerId: order.buyerId,
+          buyerName: order.buyerName || "Buyer",
+          buyerEmail: auth.currentUser.email || (order as any).buyerEmail,
+          productName: order.productName,
+          productValueNgn: productValue,
+          defaultType: "non_delivery_to_buyer",
+          reason,
+          pendingReviewOnly: true
+        })
+      }).catch(() => {});
+
+      setReportingNonDeliveryOrderId(null);
+      setNonDeliveryReasonInput("");
+      setNonDeliveryFeedback((prev) => ({
+        ...prev,
+        [order.id]: "Non-delivery reported to Shopiversity Admin for courier ₦5,000 collateral forfeiture review."
+      }));
+    } catch (err: any) {
+      setPaymentError(err?.message || "Failed to report non-delivery. Please try again.");
+    } finally {
+      setSubmittingNonDeliveryId(null);
+    }
+  };
 
   const basePaystackConfig = {
     reference: `ORD_${Date.now()}`,
@@ -228,18 +310,20 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
     setPaymentError(null);
     setPaymentNotice(null);
 
-    const isWaitingSellerCourier =
+    const isRegularOnlineDelivery =
       order.paymentMethod === "online" &&
       order.paymentStatus !== "paid" &&
       (order.deliveryType || "").toLowerCase() === "delivery" &&
       !order.isOneDollar &&
-      !order.ticketTierId &&
-      (Boolean(order.awaitingLogisticsBeforePayment) ||
-        (!order.logisticsId && !order.logisticsName && Number(order.deliveryFee || 0) <= 0));
+      !order.ticketTierId;
+    const isCourierAccepted =
+      order.logisticsOfferStatus === "accepted" || order.kwikTrackingUrl === "outsourced";
 
-    if (isWaitingSellerCourier) {
+    if (isRegularOnlineDelivery && !isCourierAccepted) {
       setPaymentError(
-        "Online payment cannot be completed yet. Please wait for the seller to accept your order and select a delivery partner so your delivery fee and Paystack fee are added once."
+        order.logisticsId || order.logisticsName
+          ? `Online payment cannot be completed yet. Please wait for ${order.logisticsName || "the selected delivery company"} to accept your dispatch request.`
+          : "Online payment cannot be completed yet. Please wait for the seller to accept your order, select a delivery partner, and for the delivery company to accept."
       );
       return;
     }
@@ -1221,18 +1305,21 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
       return "delivered";
     }
 
-    if (sLower === "awaiting_payment") return "awaiting_payment";
-
-    // Unpaid online delivery orders transition directly to awaiting_payment once seller chooses a courier
-    if (
+    const isCourierAccepted =
+      order.logisticsOfferStatus === "accepted" || order.kwikTrackingUrl === "outsourced";
+    const isRegularOnlineDelivery =
       order.paymentMethod === "online" &&
       order.paymentStatus !== "paid" &&
       !isPickupOrder &&
       !order.isOneDollar &&
-      !order.ticketTierId &&
-      !order.awaitingLogisticsBeforePayment &&
-      (Number(order.deliveryFee || 0) > 0 || Boolean(order.logisticsId) || Boolean(order.logisticsName))
-    ) {
+      !order.ticketTierId;
+
+    if (sLower === "awaiting_payment" && (!isRegularOnlineDelivery || isCourierAccepted)) {
+      return "awaiting_payment";
+    }
+
+    // Unpaid online delivery orders transition to awaiting_payment strictly once the chosen courier accepts
+    if (isRegularOnlineDelivery && isCourierAccepted && !order.awaitingLogisticsBeforePayment) {
       return "awaiting_payment";
     }
 
@@ -1952,7 +2039,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             className="w-full h-11 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white rounded-xl text-[10px] font-black uppercase tracking-[0.2em] hover:scale-[1.01] active:scale-95 transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer border-none"
                           >
                             <ShieldAlert className="w-4 h-4" />
-                            Request 3-Day Refund (1.5% Fee)
+                            Request 3-Day Refund (Excl. Paystack Fee)
                           </button>
                         )}
                       </div>
@@ -2241,42 +2328,59 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                   </div>
 
                   {/* Refund Status Card */}
-                  {order.refundStatus && order.refundStatus !== "none" && (
-                    <div className="p-4 bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/40 rounded-2xl space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                          <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                            Refund Status: <span className="capitalize">{order.refundStatus.replace(/_/g, " ")}</span>
+                  {order.refundStatus && order.refundStatus !== "none" && (() => {
+                    const cardRefundBreakdown = calculateBuyerRefundExcludingPaystack({
+                      orderTotal: order.totalPrice || 0,
+                      itemSubtotal: order.itemSubtotal,
+                      deliveryFee: order.deliveryFee,
+                      paystackFee: order.paystackFee,
+                      requestedAmount: order.refundAmount,
+                      paymentMethod: order.paymentMethod,
+                      paymentStatus: order.paymentStatus
+                    });
+                    const displayedFee = order.refundFee !== undefined
+                      ? Number(order.refundFee)
+                      : cardRefundBreakdown.nonRefundablePaystackFee;
+                    const displayedNet = order.netRefundAmount !== undefined
+                      ? Number(order.netRefundAmount)
+                      : cardRefundBreakdown.netRefundToBuyer;
+                    return (
+                      <div className="p-4 bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/40 rounded-2xl space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                            <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                              Refund Status: <span className="capitalize">{order.refundStatus.replace(/_/g, " ")}</span>
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 uppercase tracking-wide">
+                            Paystack Fee Non-Refundable
                           </span>
                         </div>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 uppercase tracking-wide">
-                          1.5% Fee Deducted
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 text-xs pt-1">
-                        <div>
-                          <p className="text-[9px] text-slate-500 font-bold uppercase">Requested</p>
-                          <p className="font-semibold text-slate-900 dark:text-white">₦{(order.refundAmount || order.totalPrice).toLocaleString()}</p>
+                        <div className="grid grid-cols-3 gap-2 text-xs pt-1">
+                          <div>
+                            <p className="text-[9px] text-slate-500 font-bold uppercase">Order Paid</p>
+                            <p className="font-semibold text-slate-900 dark:text-white">₦{(order.totalPrice || order.refundAmount || 0).toLocaleString()}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-500 font-bold uppercase">Paystack Fee</p>
+                            <p className="font-semibold text-red-600">-₦{displayedFee.toLocaleString()}</p>
+                          </div>
+                          <div>
+                            <p className="text-[9px] text-slate-500 font-bold uppercase">Net Refund</p>
+                            <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                              ₦{displayedNet.toLocaleString()}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-[9px] text-slate-500 font-bold uppercase">Fee (1.5%)</p>
-                          <p className="font-semibold text-red-600">-₦{(order.refundFee || Math.round((order.refundAmount || order.totalPrice) * 0.015)).toLocaleString()}</p>
-                        </div>
-                        <div>
-                          <p className="text-[9px] text-slate-500 font-bold uppercase">Net Refund</p>
-                          <p className="font-bold text-emerald-600 dark:text-emerald-400">
-                            ₦{(order.netRefundAmount || (order.refundAmount || order.totalPrice) - Math.round((order.refundAmount || order.totalPrice) * 0.015)).toLocaleString()}
+                        {order.refundReason && (
+                          <p className="text-[11px] text-slate-600 dark:text-slate-400 italic bg-white/60 dark:bg-slate-900/60 p-2 rounded-lg border border-amber-100 dark:border-amber-900/30">
+                            Reason: {order.refundReason}
                           </p>
-                        </div>
+                        )}
                       </div>
-                      {order.refundReason && (
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 italic bg-white/60 dark:bg-slate-900/60 p-2 rounded-lg border border-amber-100 dark:border-amber-900/30">
-                          Reason: {order.refundReason}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Delivery Attempt & Failure Notice UI */}
                   {order.deliveryAttemptStatus === "failed" && (
@@ -3176,7 +3280,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         <div className="space-y-2">
                           {order.paymentMethod === "online" && order.paymentStatus !== "paid" && order.deliveryType === "delivery" && !order.isOneDollar && (
                             <div className="p-3 bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/70 dark:border-orange-900/40 rounded-xl text-[11px] font-medium text-orange-900 dark:text-orange-200 leading-relaxed">
-                              Online Paystack payment is paused until the seller accepts your order and picks a delivery company, so delivery &amp; Paystack fees are combined once.
+                              Online Paystack payment is paused until the seller selects a delivery company and the courier accepts, so delivery &amp; Paystack fees are combined once.
                             </div>
                           )}
                           <button
@@ -3194,7 +3298,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             <div>
                               <p className="text-xs font-bold text-blue-900 dark:text-blue-200">Seller Accepted Your Order</p>
                               <p className="text-[11px] text-blue-700 dark:text-blue-300 mt-0.5 leading-relaxed font-medium">
-                                The merchant has accepted your order and is currently packaging your items. {order.deliveryType === "pickup" ? "You will receive an update once it is ready at the store/station." : order.paymentMethod === "online" && order.paymentStatus !== "paid" ? "As soon as the seller selects a campus courier, combined Paystack payment will unlock here and in your Cart." : "A campus logistics courier will be assigned shortly for dispatch."}
+                                The merchant has accepted your order and is currently packaging your items. {order.deliveryType === "pickup" ? "You will receive an update once it is ready at the store/station." : order.paymentMethod === "online" && order.paymentStatus !== "paid" ? "As soon as the seller selects a campus courier and that delivery company accepts, combined Paystack payment will unlock here and in your Cart." : "A campus logistics courier will be assigned shortly for dispatch."}
                               </p>
                             </div>
                           </div>
@@ -3204,7 +3308,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                           >
                             <Clock className="w-4 h-4 text-slate-400" />
                             {order.paymentMethod === "online" && order.paymentStatus !== "paid" && order.deliveryType === "delivery"
-                              ? "Awaiting Seller to Select Delivery..."
+                              ? "Awaiting Courier Assignment & Acceptance..."
                               : "Seller Packaging Items..."}
                           </button>
                         </div>
@@ -3221,11 +3325,13 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 </span>
                               </div>
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300">
-                                Step 3: Courier Assignment
+                                Step 3: Courier Acceptance
                               </span>
                             </div>
                             <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
-                              The merchant has sent a delivery booking request to a registered campus courier. Orders cannot be confirmed until your package is delivered.
+                              {order.paymentMethod === "online" && order.paymentStatus !== "paid"
+                                ? "The merchant has sent a delivery booking request to this campus courier. Combined online Paystack payment will unlock immediately as soon as the delivery company accepts."
+                                : "The merchant has sent a delivery booking request to a registered campus courier. Orders cannot be confirmed until your package is delivered."}
                             </p>
                           </div>
                           <button
@@ -3305,6 +3411,56 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             <Truck className="w-4 h-4 text-purple-500" />
                             Package On Transit to Your Campus Destination...
                           </button>
+                          {order.logisticsId && order.logisticsId !== "outsourced" && !order.nonDeliveryReportedAt && (
+                            reportingNonDeliveryOrderId === order.id ? (
+                              <div className="p-3.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 rounded-2xl space-y-2.5">
+                                <p className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                                  Escalate Courier Non-Delivery to Shopiversity Admin
+                                </p>
+                                <textarea
+                                  rows={2}
+                                  value={nonDeliveryReasonInput}
+                                  onChange={(e) => setNonDeliveryReasonInput(e.target.value)}
+                                  placeholder="Explain why the courier failed to deliver after picking up your package..."
+                                  className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-xs outline-none resize-none"
+                                />
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={submittingNonDeliveryId === order.id}
+                                    onClick={() => handleReportCourierNonDelivery(order)}
+                                    className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer border-none disabled:opacity-50"
+                                  >
+                                    {submittingNonDeliveryId === order.id ? "Submitting..." : "Submit Non-Delivery Escalation"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReportingNonDeliveryOrderId(null);
+                                      setNonDeliveryReasonInput("");
+                                    }}
+                                    className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-xs cursor-pointer border-none"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setReportingNonDeliveryOrderId(order.id)}
+                                className="w-full py-2.5 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 text-rose-700 dark:text-rose-300 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border border-rose-200 dark:border-rose-800/50 cursor-pointer"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Report Courier Failed Delivery
+                              </button>
+                            )
+                          )}
+                          {(order.nonDeliveryReportedAt || nonDeliveryFeedback[order.id]) && (
+                            <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl text-[11px] font-semibold text-rose-800 dark:text-rose-200">
+                              {nonDeliveryFeedback[order.id] || "Courier failed delivery escalated to Admin for collateral forfeiture review."}
+                            </div>
+                          )}
                         </div>
                       ) : effectiveStatus === "out_for_delivery" ? (
                         <div className="space-y-3 animate-in fade-in">
@@ -3388,6 +3544,56 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 <Clock className="w-4 h-4 text-orange-500" />
                                 Waiting for Delivery Service to Send Delivery PIN...
                               </button>
+                            </div>
+                          )}
+                          {order.logisticsId && order.logisticsId !== "outsourced" && !order.nonDeliveryReportedAt && (
+                            reportingNonDeliveryOrderId === order.id ? (
+                              <div className="p-3.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 rounded-2xl space-y-2.5">
+                                <p className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                                  Escalate Courier Non-Delivery to Shopiversity Admin
+                                </p>
+                                <textarea
+                                  rows={2}
+                                  value={nonDeliveryReasonInput}
+                                  onChange={(e) => setNonDeliveryReasonInput(e.target.value)}
+                                  placeholder="Explain why the courier failed to deliver..."
+                                  className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-xs outline-none resize-none"
+                                />
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={submittingNonDeliveryId === order.id}
+                                    onClick={() => handleReportCourierNonDelivery(order)}
+                                    className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs cursor-pointer border-none disabled:opacity-50"
+                                  >
+                                    {submittingNonDeliveryId === order.id ? "Submitting..." : "Submit Non-Delivery Escalation"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReportingNonDeliveryOrderId(null);
+                                      setNonDeliveryReasonInput("");
+                                    }}
+                                    className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-xl font-bold text-xs cursor-pointer border-none"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setReportingNonDeliveryOrderId(order.id)}
+                                className="w-full py-2.5 bg-rose-50 dark:bg-rose-950/20 hover:bg-rose-100 text-rose-700 dark:text-rose-300 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border border-rose-200 dark:border-rose-800/50 cursor-pointer"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Report Courier Failed Delivery
+                              </button>
+                            )
+                          )}
+                          {(order.nonDeliveryReportedAt || nonDeliveryFeedback[order.id]) && (
+                            <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-xl text-[11px] font-semibold text-rose-800 dark:text-rose-200">
+                              {nonDeliveryFeedback[order.id] || "Courier failed delivery escalated to Admin for collateral forfeiture review."}
                             </div>
                           )}
                         </div>
@@ -3502,7 +3708,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 className="w-full py-3 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-2xl font-bold text-xs hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-all flex items-center justify-center gap-2 border border-indigo-100 dark:border-indigo-900/30 shadow-sm cursor-pointer"
                               >
                                 <ShieldAlert className="w-3.5 h-3.5" />
-                                Request Refund (1.5% Fee)
+                                Request Refund (Excl. Paystack Fee)
                               </button>
                             )}
 
@@ -3571,7 +3777,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 className="w-full py-3 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-2xl font-bold text-xs hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-all flex items-center justify-center gap-2 border border-indigo-100 dark:border-indigo-900/30 shadow-sm cursor-pointer"
                               >
                                 <ShieldAlert className="w-3.5 h-3.5" />
-                                Request Refund (1.5% Fee)
+                                Request Refund (Excl. Paystack Fee)
                               </button>
                             )}
                           </>
