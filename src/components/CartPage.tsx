@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { CartItem, OneDollarListing, Order, Product, UserProfile } from "../types";
 import { 
   ArrowLeft, 
@@ -1332,9 +1333,10 @@ export default function CartPage({
                     {/* Thumbnail */}
                     <div className="w-16 h-16 sm:w-20 sm:h-20 bg-slate-50 dark:bg-zinc-800 rounded-2xl overflow-hidden shadow-sm shrink-0 border border-slate-150 dark:border-zinc-800">
                       <img 
-                        src={item.imageUrl || "/placeholder-product.png"} 
+                        src={resolveSafeImageSrc(item.imageUrl, "/placeholder-product.png")} 
                         alt={item.name}
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.name })}
                         referrerPolicy="no-referrer"
                       />
                     </div>

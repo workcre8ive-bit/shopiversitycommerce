@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "../lib/imageFallback";
 import { db } from "../firebase";
 import { doc, updateDoc, collection, query, where, getDocs, deleteDoc, onSnapshot, orderBy, addDoc, limit } from "firebase/firestore";
 import { UserProfile } from "../types";
@@ -1163,9 +1164,11 @@ export default function ProfileSettings({ user, onBack, activeRole }: ProfileSet
           <label className="w-24 h-24 rounded-[2rem] bg-slate-100 dark:bg-slate-800 overflow-hidden relative group cursor-pointer flex-shrink-0 shadow-lg border-2 border-white dark:border-slate-700">
             <input type="file" accept="image/*" onChange={handlePhotoChange} className="hidden" />
             <img 
-              src={photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.uid}`} 
+              src={resolveSafeImageSrc(photoURL, buildAvatarFallbackSvg(user.displayName || "User"))} 
               alt={user.displayName}
               className="w-full h-full object-cover transition-transform group-hover:scale-110"
+              onError={(e) => handleSafeImageError(e, { avatarName: user.displayName || "User" })}
+              referrerPolicy="no-referrer"
             />
             <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
               <Camera className="text-white w-6 h-6" />

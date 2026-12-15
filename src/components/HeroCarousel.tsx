@@ -19,6 +19,12 @@ import {
   Clock
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
+import campusMarketImg from "../assets/images/campus_market_trading_1788161927669.jpg";
+import campusDeliveryImg from "../assets/images/campus_delivery_rider_1788161947290.jpg";
+import campusFashionImg from "../assets/images/campus_student_fashion_1788161963031.jpg";
+import campusFoodImg from "../assets/images/campus_food_delivery_1788161978183.jpg";
+import campusAuthBgImg from "../assets/images/campus_auth_bg_1788161412388.jpg";
 
 const slides = [
   {
@@ -29,6 +35,7 @@ const slides = [
     suffix: " think they have a bad product...",
     subtext: "Severe self-doubt and fear of poor quality block young founders before they even show their work to peers.",
     image: "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusAuthBgImg,
     icon: TrendingUp,
     featureName: "The Research",
     featureDesc: "45% doubt their creation"
@@ -41,6 +48,7 @@ const slides = [
     suffix: " for the right visibility and targeted reach.",
     subtext: "Without dedicated campus exposure, incredible student-led businesses and custom services stay hidden.",
     image: "https://images.unsplash.com/photo-1531482615713-2afd69097998?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusMarketImg,
     icon: Eye,
     featureName: "Right Visibility",
     featureDesc: "Unlocking local exposure"
@@ -53,6 +61,7 @@ const slides = [
     suffix: ", the campus verified marketplace.",
     subtext: "Connecting verified student entrepreneurs, handmade crafts, and local services in a trusted campus ecosystem.",
     image: "https://images.unsplash.com/photo-1523240795612-9a054b0db644?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusAuthBgImg,
     icon: ShieldCheck,
     featureName: "Campus Verified",
     featureDesc: "100% Student Verified"
@@ -65,6 +74,7 @@ const slides = [
     suffix: " daily.",
     subtext: "Find textbooks, custom clothes, gadgets, and tutoring services with peer-to-peer simplicity.",
     image: "https://images.unsplash.com/photo-1519389950473-47ba0277781c?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusMarketImg,
     icon: ShoppingBag,
     featureName: "At Fingertips",
     featureDesc: "Peer-to-peer convenience"
@@ -77,6 +87,7 @@ const slides = [
     suffix: " and secure campus payments.",
     subtext: "Your money is held in a secure lockbox and is only released after you inspect and confirm receipt.",
     image: "https://images.unsplash.com/photo-1563986768609-322da13575f3?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusFoodImg,
     icon: ShieldCheck,
     featureName: "Escrow Shield",
     featureDesc: "100% fraud prevention"
@@ -89,6 +100,7 @@ const slides = [
     suffix: " for premium quality products.",
     subtext: "Direct campus trading means zero middleman fees, translating to student-pocket friendly costs.",
     image: "https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusFashionImg,
     icon: DollarSign,
     featureName: "Affordable Price",
     featureDesc: "Zero middleman markups"
@@ -101,6 +113,7 @@ const slides = [
     suffix: " tailored to your lecture halls & hostels.",
     subtext: "Campus student dispatch riders deliver directly to your specific doorstep within minutes.",
     image: "https://images.unsplash.com/photo-1616401784845-180882ba9ba8?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusDeliveryImg,
     icon: Truck,
     featureName: "Swift Logistics",
     featureDesc: "Doorstep delivery agent"
@@ -113,6 +126,7 @@ const slides = [
     suffix: " and active dispute resolution.",
     subtext: "If an item is damaged, incorrect, or unfulfilled, request instant refunds under our strict escrow safeguards.",
     image: "https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?q=80&w=1600&auto=format&fit=crop",
+    fallbackImage: campusFoodImg,
     icon: RefreshCw,
     featureName: "Easy Returns",
     featureDesc: "Escrow-backed refunds"
@@ -358,9 +372,11 @@ export default function HeroCarousel({ onShopNow, onStartSelling, onLogistics, o
             className="absolute inset-0 w-full h-full"
           >
             <img 
-              src={currentSlide.image} 
+              key={`hero-img-${slideIndex}`}
+              src={resolveSafeImageSrc(currentSlide.image, currentSlide.fallbackImage)} 
               alt={currentSlide.badge}
               className="w-full h-full object-cover pointer-events-none brightness-[0.6] contrast-[1.1]"
+              onError={(e) => handleSafeImageError(e, { localFallback: currentSlide.fallbackImage, fallbackLabel: currentSlide.badge })}
               referrerPolicy="no-referrer"
             />
           </motion.div>

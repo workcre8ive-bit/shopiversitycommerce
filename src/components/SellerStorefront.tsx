@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "../lib/imageFallback";
 import { db } from "../firebase";
 import { 
   collection, 
@@ -246,7 +247,13 @@ export default function SellerStorefront({ sellerId, currentUser, previewSetting
         style={{ backgroundColor: colors.primary }}
       >
         {settings.bannerUrl ? (
-          <img src={settings.bannerUrl} alt="Store Banner" className="w-full h-full object-cover opacity-80 animate-in fade-in duration-500" />
+          <img
+            src={resolveSafeImageSrc(settings.bannerUrl, "/placeholder-product.png")}
+            alt="Store Banner"
+            className="w-full h-full object-cover opacity-80 animate-in fade-in duration-500"
+            onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: settings.businessName || seller.displayName })}
+            referrerPolicy="no-referrer"
+          />
         ) : (
           <div className="w-full h-full bg-brand-gradient opacity-30" />
         )}
@@ -261,9 +268,11 @@ export default function SellerStorefront({ sellerId, currentUser, previewSetting
         <div className="flex items-center gap-6">
           <div className="w-20 h-20 rounded-3xl bg-white dark:bg-slate-850 p-1 shadow-md relative shrink-0 border border-slate-100 dark:border-slate-800">
             <img 
-              src={seller.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(seller.displayName)}&background=random`} 
+              src={resolveSafeImageSrc(seller.photoURL, buildAvatarFallbackSvg(seller.displayName || "Vendor", colors.primary))} 
               alt={seller.displayName} 
               className="w-full h-full object-cover rounded-[1.25rem]"
+              onError={(e) => handleSafeImageError(e, { avatarName: seller.displayName || "Vendor" })}
+              referrerPolicy="no-referrer"
             />
             {calculateVendorProfileProgress(seller).isFullyComplete && (
               <div className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full flex items-center justify-center text-white border-2 border-white dark:border-slate-900" style={{ backgroundColor: colors.primary }}>

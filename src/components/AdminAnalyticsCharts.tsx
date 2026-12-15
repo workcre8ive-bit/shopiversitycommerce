@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { 
   BarChart, 
   Bar, 
@@ -172,7 +173,13 @@ export default function AdminAnalyticsCharts({ orders, products }: AdminAnalytic
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 bg-white/80 dark:bg-slate-900/80 p-5 rounded-2xl border border-emerald-100 dark:border-emerald-900/30">
               <div className="w-20 h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0 shadow-inner">
                 {mostSoldProduct.imageUrl ? (
-                  <img src={mostSoldProduct.imageUrl} alt="" className="w-full h-full object-cover" />
+                  <img
+                    src={resolveSafeImageSrc(mostSoldProduct.imageUrl, "/placeholder-product.png")}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: mostSoldProduct.name })}
+                    referrerPolicy="no-referrer"
+                  />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-slate-400">
                     <Package className="w-8 h-8" />
@@ -237,7 +244,13 @@ export default function AdminAnalyticsCharts({ orders, products }: AdminAnalytic
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 bg-white/80 dark:bg-slate-900/80 p-5 rounded-2xl border border-rose-100 dark:border-rose-900/30">
               <div className="w-20 h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0 shadow-inner">
                 {leastSoldProduct.imageUrl ? (
-                  <img src={leastSoldProduct.imageUrl} alt="" className="w-full h-full object-cover" />
+                  <img
+                    src={resolveSafeImageSrc(leastSoldProduct.imageUrl, "/placeholder-product.png")}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: leastSoldProduct.name })}
+                    referrerPolicy="no-referrer"
+                  />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-slate-400">
                     <Package className="w-8 h-8" />

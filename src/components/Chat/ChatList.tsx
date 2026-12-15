@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from '../../lib/imageFallback';
 import { db, auth } from '../../firebase';
 import { 
   collection, 
@@ -455,7 +456,13 @@ export default function ChatList({ onSelectChat, selectedChatId }: ChatListProps
                   seller.photoURL ? "bg-slate-100" : cn("bg-gradient-to-tr", getAvatarBg(seller.displayName || 'User'))
                 )}>
                   {seller.photoURL ? (
-                    <img src={seller.photoURL} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    <img
+                      src={resolveSafeImageSrc(seller.photoURL, buildAvatarFallbackSvg(seller.displayName || 'User'))}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      onError={(e) => handleSafeImageError(e, { avatarName: seller.displayName || 'User' })}
+                      referrerPolicy="no-referrer"
+                    />
                   ) : (
                     getInitials(seller.displayName || 'User')
                   )}
@@ -532,7 +539,13 @@ export default function ChatList({ onSelectChat, selectedChatId }: ChatListProps
                   chat.otherParticipantPhotoURL ? "bg-slate-100" : cn("bg-gradient-to-tr", getAvatarBg(chat.otherParticipantName || 'User'))
                 )}>
                   {chat.otherParticipantPhotoURL ? (
-                    <img src={chat.otherParticipantPhotoURL} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                    <img
+                      src={resolveSafeImageSrc(chat.otherParticipantPhotoURL, buildAvatarFallbackSvg(chat.otherParticipantName || 'User'))}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      onError={(e) => handleSafeImageError(e, { avatarName: chat.otherParticipantName || 'User' })}
+                      referrerPolicy="no-referrer"
+                    />
                   ) : (
                     getInitials(chat.otherParticipantName || 'User')
                   )}

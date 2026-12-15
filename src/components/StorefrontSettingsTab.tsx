@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { db } from "../firebase";
 import { doc, updateDoc } from "firebase/firestore";
 import { UserProfile, StorefrontSettings } from "../types";
@@ -522,9 +523,10 @@ export default function StorefrontSettingsTab({ user }: StorefrontSettingsTabPro
                       {settings.bannerUrl ? (
                         <>
                           <img 
-                            src={settings.bannerUrl} 
+                            src={resolveSafeImageSrc(settings.bannerUrl, "/placeholder-product.png")} 
                             alt="Banner Preview" 
                             className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                            onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: settings.businessName || "Banner" })}
                             referrerPolicy="no-referrer"
                           />
                           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all">

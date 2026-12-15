@@ -15,6 +15,13 @@ import {
   PackageCheck
 } from "lucide-react";
 
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
+import campusMarketImg from "../assets/images/campus_market_trading_1788161927669.jpg";
+import campusDeliveryImg from "../assets/images/campus_delivery_rider_1788161947290.jpg";
+import campusFashionImg from "../assets/images/campus_student_fashion_1788161963031.jpg";
+import campusFoodImg from "../assets/images/campus_food_delivery_1788161978183.jpg";
+import campusAuthBgImg from "../assets/images/campus_auth_bg_1788161412388.jpg";
+
 export interface SlideItem {
   id: string;
   title: string;
@@ -22,6 +29,7 @@ export interface SlideItem {
   tag: string;
   tagIcon: React.ElementType;
   image: string;
+  fallbackImage?: string;
   ctaText?: string;
   ctaAction?: () => void;
   accentColor: string;
@@ -219,12 +227,31 @@ export default function DashboardSlideshow({
           transition={{ duration: 0.7, ease: "easeInOut" }}
           className="absolute inset-0 z-0"
         >
-          <img 
-            src={currentSlide.image} 
-            alt={currentSlide.title} 
-            className="w-full h-full object-cover object-center"
-            referrerPolicy="no-referrer"
-          />
+          {(() => {
+            const slideFallback =
+              currentSlide.fallbackImage ||
+              (role === "logistics"
+                ? campusDeliveryImg
+                : role === "seller"
+                ? campusMarketImg
+                : currentIndex === 1
+                ? campusFashionImg
+                : currentIndex === 2
+                ? campusFoodImg
+                : currentIndex === 3
+                ? campusDeliveryImg
+                : campusAuthBgImg);
+            return (
+              <img 
+                key={currentSlide.id}
+                src={resolveSafeImageSrc(currentSlide.image, slideFallback)} 
+                alt={currentSlide.title} 
+                className="w-full h-full object-cover object-center"
+                onError={(e) => handleSafeImageError(e, { localFallback: slideFallback, fallbackLabel: currentSlide.tag })}
+                referrerPolicy="no-referrer"
+              />
+            );
+          })()}
           {/* Multi-layered gradient overlay for rich contrast and aesthetic typography readability */}
           <div className={`absolute inset-0 bg-gradient-to-r ${currentSlide.accentColor}`} />
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />

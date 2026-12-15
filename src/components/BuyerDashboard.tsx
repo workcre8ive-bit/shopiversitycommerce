@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { auth, db } from "../firebase";
 import { collection, query, where, orderBy, onSnapshot, limit, updateDoc, doc, deleteDoc } from "firebase/firestore";
 import { Order, ProductHistory, Notification, UserProfile, WishlistItem } from "../types";
@@ -488,9 +489,10 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                     >
                       {item.productImageUrl ? (
                         <img 
-                          src={item.productImageUrl} 
+                          src={resolveSafeImageSrc(item.productImageUrl, "/placeholder-product.png")} 
                           alt={item.productName}
                           className="w-11/12 h-11/12 object-contain group-hover:scale-105 transition-transform duration-300"
+                          onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
                           referrerPolicy="no-referrer"
                         />
                       ) : (
@@ -608,7 +610,13 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                         >
                           <div className="aspect-square w-full rounded-lg bg-slate-50 dark:bg-slate-800 overflow-hidden mb-2 flex items-center justify-center">
                             {item.productImageUrl ? (
-                              <img src={item.productImageUrl} alt={item.productName} className="w-full h-full object-contain group-hover:scale-105 transition-transform" />
+                              <img
+                                src={resolveSafeImageSrc(item.productImageUrl, "/placeholder-product.png")}
+                                alt={item.productName}
+                                className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                                onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
+                                referrerPolicy="no-referrer"
+                              />
                             ) : (
                               <Package className="w-6 h-6 text-slate-300" />
                             )}
@@ -702,9 +710,10 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                         <div key={`recent-history-${item.id || historyIdx}-${historyIdx}`} className="p-4 sm:p-5 flex items-center gap-3.5 sm:gap-4 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
                           <div className="w-12 h-12 rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
                             <img 
-                              src={item.productImageUrl} 
+                              src={resolveSafeImageSrc(item.productImageUrl, "/placeholder-product.png")} 
                               alt={item.productName}
                               className="w-full h-full object-cover"
+                              onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
                               referrerPolicy="no-referrer"
                             />
                           </div>

@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import {
   AlertTriangle,
   Ban,
@@ -432,9 +433,10 @@ export default function AdminOneDollarTab({
                   <div className="flex items-start gap-3.5 min-w-0">
                     <div className="w-16 h-16 rounded-xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shrink-0">
                       <img
-                        src={item.imageUrl || item.imageUrls?.[0] || "/placeholder-product.png"}
+                        src={resolveSafeImageSrc(item.imageUrl || item.imageUrls?.[0], "/placeholder-product.png")}
                         alt={item.productName}
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
                         referrerPolicy="no-referrer"
                       />
                     </div>

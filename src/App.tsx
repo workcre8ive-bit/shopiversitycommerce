@@ -20,6 +20,7 @@ import { Product, UserProfile, CartItem, Notification, OneDollarListing } from "
 import { PRIMARY_ADMIN_EMAIL, ADMIN_EMAILS, isAdminEmailAddress } from "./constants/admins";
 import { POPULAR_SCHOOL_PICKUP_LOCATIONS } from "./constants/locations";
 import { resolvePublicWebsiteOrigin } from "../shared/emailTemplates";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "./lib/imageFallback";
 import { useOneDollarRate, getCachedOneDollarListings, setCachedOneDollarListings, clampOneDollarUsd, computeOneDollarNgn, formatUsd } from "./lib/oneDollarRate";
 import {
   isCartItemExpired,
@@ -65,7 +66,7 @@ import SecretAdminGatewayModal from "./components/SecretAdminGatewayModal";
 import ChatView from "./components/Chat/ChatView";
 import TermsAndConditions from "./components/TermsAndConditions";
 import { trackUserInteraction } from "./utils/interactionTracker";
-import { WISHLIST_UPDATED_EVENT } from "./utils/wishlist";
+import { isSignedInBuyerAccount, WISHLIST_UPDATED_EVENT } from "./utils/wishlist";
 import { ensurePrimaryAdminUnbanned } from "./utils/adminUnban";
 import {
   syncUnpaidOrdersForReminders,
@@ -678,6 +679,9 @@ export default function App() {
           );
         }
 
+        if (!isSignedInBuyerAccount(currentUser)) {
+          return;
+        }
         const wishlistSnap = await getDocs(
           query(collection(db, "wishlists"), where("userId", "==", currentUser.uid), limit(50))
         );
@@ -2559,6 +2563,22 @@ export default function App() {
     }
   };
 
+  const isSignedInBuyer = isSignedInBuyerAccount(currentUser, activeRole) && activeTab !== "logistics";
+
+  React.useEffect(() => {
+    if (activeTab === "wishlist" && currentUser && auth.currentUser && !isSignedInBuyer) {
+      if (isAdminEmailAddress(currentUser.email || auth.currentUser?.email) || currentUser.role === "admin") {
+        setActiveTab("admin");
+      } else if (currentUser.state === "Logistics Partner" || currentUser.role === "logistics") {
+        setActiveTab("logistics");
+      } else if (currentUser.role === "seller" || currentUser.activeRole === "seller" || activeRole === "seller") {
+        setActiveTab("dashboard");
+      } else {
+        setActiveTab("market");
+      }
+    }
+  }, [activeTab, currentUser, isSignedInBuyer, activeRole]);
+
   const isHibernated = currentUser?.hibernatedUntil && new Date(currentUser.hibernatedUntil) > new Date();
 
   // Dedicated EscrowPay return route renders immediately once auth initializes
@@ -2729,7 +2749,7 @@ export default function App() {
   }
 
   // Determine if we should show AuthPage based on selected tab for non-logged users
-  const restrictedTabs = ["settings", "orders", "notifications", "messages", "history", "dashboard", "analytics", "add-product", "products", "seller-one-dollar", "admin", "auth", "signup"];
+  const restrictedTabs = ["settings", "orders", "wishlist", "notifications", "messages", "history", "dashboard", "analytics", "add-product", "products", "seller-one-dollar", "admin", "auth", "signup"];
   const isTabRestricted = restrictedTabs.includes(activeTab);
   
   const cleanCurrentEmail = (currentUser?.email || auth.currentUser?.email || "").trim().toLowerCase();
@@ -2861,26 +2881,16 @@ export default function App() {
         {activeTab === "one-dollar" && (
           <span className="hidden sm:inline-block text-xs font-bold text-[#ff6b00] font-sans">One Dollar ($1)</span>
         )}
-        {activeTab === "wishlist" && (
+        {activeTab === "wishlist" && isSignedInBuyer && (
           <span className="hidden sm:inline-block text-xs font-bold text-rose-600 dark:text-rose-400 font-sans">My Wishlist</span>
         )}
         {activeTab === "admin" && (
           <span className="hidden sm:inline-block text-xs font-bold text-indigo-600 dark:text-indigo-400 font-sans">Admin Operations</span>
         )}
 
-        {/* Right actions: Wishlist, Theme toggle, Cart / Sign Up, and Sign Out */}
+        {/* Right actions: Wishlist (signed-in buyers only), Theme toggle, Cart / Sign Up, and Sign Out */}
         <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-          {currentUser?.state !== "Logistics Partner" &&
-            currentUser?.role !== "logistics" &&
-            currentUser?.activeRole !== ("logistics" as any) &&
-            activeTab !== "logistics" &&
-            !(
-              currentUser &&
-              auth.currentUser &&
-              (activeRole === "seller" ||
-                currentUser?.role === "seller" ||
-                currentUser?.activeRole === "seller")
-            ) && (
+          {isSignedInBuyer && (
             <button
               id="header-wishlist-btn"
               type="button"
@@ -3343,7 +3353,13 @@ export default function App() {
                               >
                                 <div className="h-20 relative overflow-hidden bg-slate-100 dark:bg-zinc-950">
                                   {bannerUrl ? (
-                                    <img src={bannerUrl} alt={storeName} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" referrerPolicy="no-referrer" />
+                                    <img
+                                      src={resolveSafeImageSrc(bannerUrl, "/placeholder-product.png")}
+                                      alt={storeName}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                      onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: storeName })}
+                                      referrerPolicy="no-referrer"
+                                    />
                                   ) : (
                                     <div className="w-full h-full opacity-20" style={{ background: `linear-gradient(135deg, ${accent}, #f59e0b)` }} />
                                   )}
@@ -3354,9 +3370,10 @@ export default function App() {
                                 <div className="p-4 flex flex-col flex-1 gap-1.5 text-left">
                                   <div className="flex items-center gap-2.5">
                                     <img
-                                      src={seller.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(storeName)}&background=ff6b00&color=fff`}
+                                      src={resolveSafeImageSrc(seller.photoURL, buildAvatarFallbackSvg(storeName, accent))}
                                       alt={storeName}
                                       className="w-9 h-9 rounded-xl object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                                      onError={(e) => handleSafeImageError(e, { avatarName: storeName })}
                                       referrerPolicy="no-referrer"
                                     />
                                     <div className="min-w-0 flex-1">
@@ -3710,9 +3727,10 @@ export default function App() {
                                   <div className="h-28 bg-slate-100 dark:bg-zinc-950 relative overflow-hidden shrink-0">
                                     {bannerUrl ? (
                                       <img
-                                        src={bannerUrl}
+                                        src={resolveSafeImageSrc(bannerUrl, "/placeholder-product.png")}
                                         alt={bizName}
                                         className="w-full h-full object-cover"
+                                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: bizName })}
                                         referrerPolicy="no-referrer"
                                       />
                                     ) : (
@@ -3729,9 +3747,10 @@ export default function App() {
                                   <div className="p-5 sm:p-6 flex flex-col flex-1 gap-2 text-left">
                                     <div className="flex items-center gap-3">
                                       <img
-                                        src={seller.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(bizName)}&background=ff6b00&color=fff`}
+                                        src={resolveSafeImageSrc(seller.photoURL, buildAvatarFallbackSvg(bizName, accent))}
                                         alt={bizName}
                                         className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-zinc-700 shrink-0"
+                                        onError={(e) => handleSafeImageError(e, { avatarName: bizName })}
                                         referrerPolicy="no-referrer"
                                       />
                                       <div className="min-w-0 flex-1">
@@ -3892,8 +3911,7 @@ export default function App() {
                   })()}
                 </div>
               </motion.div>
-            ) : activeTab === "wishlist" ? (
-              currentUser ? (
+            ) : activeTab === "wishlist" && isSignedInBuyer && currentUser ? (
                 <motion.div
                   key="wishlist-view"
                   initial={{ opacity: 0, y: 10 }}
@@ -3907,54 +3925,6 @@ export default function App() {
                     initialSection="wishlist"
                   />
                 </motion.div>
-              ) : (
-                <motion.div
-                  key="wishlist-guest"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  className="max-w-lg mx-auto my-12 px-6 py-10 bg-white dark:bg-zinc-900 rounded-3xl border border-slate-100 dark:border-zinc-800 shadow-sm text-center space-y-5"
-                >
-                  <div className="w-16 h-16 mx-auto rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-500 flex items-center justify-center">
-                    <Heart className="w-8 h-8 fill-rose-500/20" />
-                  </div>
-                  <div className="space-y-2">
-                    <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">Your Campus Wishlist</h2>
-                    <p className="text-sm text-slate-600 dark:text-zinc-400">
-                      Save favorite products and receive instant email alerts when stock drops low, items are updated, or sold-out listings come back in stock.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode("signup");
-                        setActiveTab("signup");
-                      }}
-                      className="px-5 py-2.5 rounded-xl bg-[#ff6b00] hover:bg-[#ea6200] text-white text-sm font-bold shadow-sm shadow-orange-500/20 transition-all cursor-pointer border-none"
-                    >
-                      Sign Up Free
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode("login");
-                        setActiveTab("auth");
-                      }}
-                      className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-800 dark:text-zinc-100 text-sm font-bold transition-all cursor-pointer border-none"
-                    >
-                      Log In
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("market")}
-                      className="px-4 py-2.5 rounded-xl text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-white text-sm font-semibold transition-all cursor-pointer border-none bg-transparent"
-                    >
-                      Browse Market
-                    </button>
-                  </div>
-                </motion.div>
-              )
             ) : activeTab === "dashboard" && activeRole === "buyer" && currentUser?.role !== "seller" && currentUser?.activeRole !== "seller" && currentUser?.state !== "Logistics Partner" && currentUser?.role !== "logistics" ? (
               <motion.div
                 key="buyer-dashboard"

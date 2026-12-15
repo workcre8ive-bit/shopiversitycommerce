@@ -4,12 +4,13 @@ import { X, ArrowLeft, Star, ShoppingCart, Truck, MapPin, Send, MessageSquare, C
 import { motion, AnimatePresence } from "motion/react";
 import { auth, db } from "../firebase";
 import { collection, query, where, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, getDocs, updateDoc, deleteDoc, limit } from "firebase/firestore";
-import { toggleWishlist, isProductInWishlist, WISHLIST_UPDATED_EVENT } from "../utils/wishlist";
+import { toggleWishlist, isProductInWishlist, isSignedInBuyerAccount, WISHLIST_UPDATED_EVENT } from "../utils/wishlist";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { getPaystackPublicKey, getSyncPaystackPublicKey } from "../utils/paystackConfig";
 
 import { cn, generateSixDigitPin } from "../lib/utils";
 import { getInCartQuantity, resolveAvailableStockForProduct } from "../lib/cartStock";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import ReportModal from "./ReportModal";
 import ReviewSuccessModal from "./ReviewSuccessModal";
 import { AlertTriangle } from "lucide-react";
@@ -74,9 +75,10 @@ function MenuItemInteraction({ item, product, quantity, maxAddable, onQuantityCh
         
         {item.imageUrl && (
           <img 
-            src={item.imageUrl} 
+            src={resolveSafeImageSrc(item.imageUrl)} 
             alt={item.name} 
             className="w-14 h-14 rounded-xl object-cover shadow-sm" 
+            onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.name })}
             referrerPolicy="no-referrer"
           />
         )}
@@ -1145,9 +1147,10 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                       x: 0,
                     }}
                     transition={{ duration: 0.3 }}
-                    src={images[activeImageIndex]}
+                    src={resolveSafeImageSrc(images[activeImageIndex])}
                     alt={product.name}
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: product.name })}
                     referrerPolicy="no-referrer"
                   />
 
@@ -1196,9 +1199,10 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                         )}
                       >
                         <img 
-                          src={img} 
+                          src={resolveSafeImageSrc(img)} 
                           alt={`${product.name} photo thumbnail ${index + 1}`} 
                           className="w-full h-full object-cover" 
+                          onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: product.name })}
                           referrerPolicy="no-referrer"
                         />
                       </button>
@@ -1262,21 +1266,23 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                            </span>
                          )}
                        </button>
-                        <button 
-                          type="button"
-                          onClick={handleWishlistToggle}
-                          disabled={isWishlistLoading}
-                          className={cn(
-                            "flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all font-black text-[10px] uppercase tracking-widest cursor-pointer",
-                            isInWishlist 
-                              ? "bg-rose-500 text-white shadow-sm"
-                              : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/30"
-                          )}
-                          title={isInWishlist ? "Saved in Wishlist" : "Save to Wishlist"}
-                        >
-                          <Heart className={cn("w-3.5 h-3.5", isInWishlist && "fill-current text-white")} />
-                          {isInWishlist ? "Saved" : "Wishlist"}
-                        </button>
+                        {product.sellerId !== currentUser?.uid && isSignedInBuyerAccount(currentUser) && (
+                          <button 
+                            type="button"
+                            onClick={handleWishlistToggle}
+                            disabled={isWishlistLoading}
+                            className={cn(
+                              "flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all font-black text-[10px] uppercase tracking-widest cursor-pointer",
+                              isInWishlist 
+                                ? "bg-rose-500 text-white shadow-sm"
+                                : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/30"
+                            )}
+                            title={isInWishlist ? "Saved in Wishlist" : "Save to Wishlist"}
+                          >
+                            <Heart className={cn("w-3.5 h-3.5", isInWishlist && "fill-current text-white")} />
+                            {isInWishlist ? "Saved" : "Wishlist"}
+                          </button>
+                        )}
                     </div>
                     {product.location && (
                       <div className="flex items-center gap-2 px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-[9px] font-black text-slate-500 uppercase tracking-widest">
@@ -1725,7 +1731,13 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                               <div className="flex items-center gap-4">
                                 <div className="w-12 h-12 rounded-xl bg-indigo-100 dark:bg-indigo-900/20 flex items-center justify-center overflow-hidden">
                                   {tier.imageUrl ? (
-                                    <img src={tier.imageUrl} alt={tier.name} className="w-full h-full object-cover" />
+                                    <img
+                                      src={resolveSafeImageSrc(tier.imageUrl)}
+                                      alt={tier.name}
+                                      className="w-full h-full object-cover"
+                                      onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: tier.name })}
+                                      referrerPolicy="no-referrer"
+                                    />
                                   ) : (
                                     <Sparkles className="w-5 h-5 text-indigo-500" />
                                   )}
@@ -2641,9 +2653,10 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95 }}
                   transition={{ duration: 0.25 }}
-                  src={images[lightboxImageIndex]}
+                  src={resolveSafeImageSrc(images[lightboxImageIndex])}
                   alt={product.name}
                   className="max-w-full max-h-[60vh] md:max-h-[65vh] object-contain rounded-2xl shadow-2xl border border-white/5"
+                  onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: product.name })}
                   referrerPolicy="no-referrer"
                 />
               </div>
@@ -2676,9 +2689,10 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
                       )}
                     >
                       <img 
-                        src={img} 
+                        src={resolveSafeImageSrc(img)} 
                         alt={`${product.name} photo preview ${index + 1}`} 
                         className="w-full h-full object-cover" 
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: product.name })}
                         referrerPolicy="no-referrer"
                       />
                     </button>

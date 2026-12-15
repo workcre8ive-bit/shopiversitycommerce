@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { auth, db } from "../firebase";
 import { 
   collection, 
@@ -5213,9 +5214,10 @@ function ProductRow({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRef
         <div className="w-11 h-11 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-center">
           {product.imageUrl ? (
             <img 
-              src={product.imageUrl} 
+              src={resolveSafeImageSrc(product.imageUrl, "/placeholder-product.png")} 
               alt={displayName}
               className="w-full h-full object-cover"
+              onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: displayName })}
               referrerPolicy="no-referrer"
             />
           ) : (
@@ -5353,9 +5355,10 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
         <div className="aspect-square relative overflow-hidden bg-slate-100 dark:bg-slate-800">
           {product.imageUrl ? (
             <img 
-              src={product.imageUrl} 
+              src={resolveSafeImageSrc(product.imageUrl, "/placeholder-product.png")} 
               alt={displayName}
               className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+              onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: displayName })}
               referrerPolicy="no-referrer"
             />
           ) : isDraft ? (
@@ -5366,10 +5369,10 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
             </div>
           ) : (
             <img 
-              src={`https://picsum.photos/seed/${product.id}/400/400`} 
+              src="/placeholder-product.png" 
               alt={displayName}
               className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-              referrerPolicy="no-referrer"
+              onError={(e) => handleSafeImageError(e, { fallbackLabel: displayName })}
             />
           )}
           {isDraft && !isDeletedView && (
@@ -7161,9 +7164,10 @@ function AddProductForm({
                   <div className="flex gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-3xl border border-slate-100 dark:border-slate-800/80">
                     <div className="w-20 h-20 bg-slate-100 dark:bg-slate-800 rounded-2xl overflow-hidden shrink-0 border border-slate-200/50 dark:border-slate-700/50">
                       <img 
-                        src={lastCreatedProduct?.imageUrl || `https://picsum.photos/seed/default/400/400`} 
+                        src={resolveSafeImageSrc(lastCreatedProduct?.imageUrl, "/placeholder-product.png")} 
                         alt={lastCreatedProduct?.name} 
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: lastCreatedProduct?.name })}
                         referrerPolicy="no-referrer"
                       />
                     </div>

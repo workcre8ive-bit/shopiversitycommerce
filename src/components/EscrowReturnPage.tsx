@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import {
   CheckCircle2,
   Clock,
@@ -573,9 +574,10 @@ export default function EscrowReturnPage({
                   <div className="w-14 h-14 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
                     {displayProductImage ? (
                       <img
-                        src={displayProductImage}
+                        src={resolveSafeImageSrc(displayProductImage, "/placeholder-product.png")}
                         alt={displayProductName || "Order item"}
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: displayProductName })}
                         referrerPolicy="no-referrer"
                       />
                     ) : (

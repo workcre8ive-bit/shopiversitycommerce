@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "../lib/imageFallback";
 import { 
   BarChart2,
   LayoutDashboard, 
@@ -34,6 +35,7 @@ import { UserProfile } from "../types";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
 import Logo from "./Logo";
+import { isSignedInBuyerAccount } from "../utils/wishlist";
 
 interface SidebarProps {
   isOpen: boolean;
@@ -48,6 +50,7 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role, activeRole, onToggleRole, user, onSelectAllCategories }: SidebarProps) {
+  const isSidebarBuyer = isSignedInBuyerAccount(user, activeRole);
   const navItems = !user ? [
     { id: "market", label: "Marketplace", icon: Store },
     { id: "one-dollar", label: "One Dollar ($1)", icon: DollarSign },
@@ -69,7 +72,7 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
     { id: "search", label: "Search", icon: Search },
     { id: "logistics", label: "Campus Logistics", icon: Truck },
     { id: "orders", label: "My Orders", icon: ShoppingBag },
-    { id: "wishlist", label: "My Wishlist", icon: Heart },
+    ...(isSidebarBuyer ? [{ id: "wishlist", label: "My Wishlist", icon: Heart }] : []),
     { id: "history", label: "Product Trash", icon: Trash2 },
     { id: "support", label: "Customer Support", icon: HeartHandshake },
     { id: "feedback-help", label: "Feedback & Help", icon: MessageSquare },
@@ -166,7 +169,13 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
                 title={(user?.state === "Logistics Partner" || user?.role === "logistics") ? "View Company Fleet Profile" : "View Profile Settings"}
               >
                 {user?.photoURL ? (
-                  <img src={user.photoURL} alt="" className="w-full h-full object-cover" />
+                  <img
+                    src={resolveSafeImageSrc(user.photoURL, buildAvatarFallbackSvg(user?.displayName || "User"))}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    onError={(e) => handleSafeImageError(e, { avatarName: user?.displayName || "User" })}
+                    referrerPolicy="no-referrer"
+                  />
                 ) : (
                   <User className="w-6 h-6 text-white" />
                 )}

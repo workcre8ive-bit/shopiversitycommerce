@@ -9,7 +9,8 @@ import ProductDetail from "./ProductDetail";
 import { db } from "../firebase";
 import { collection, query, where, onSnapshot, deleteDoc, doc, getDocs } from "firebase/firestore";
 import { UserProfile } from "../types";
-import { toggleWishlist, isProductInWishlist, WISHLIST_UPDATED_EVENT } from "../utils/wishlist";
+import { toggleWishlist, isProductInWishlist, isSignedInBuyerAccount, WISHLIST_UPDATED_EVENT } from "../utils/wishlist";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import VendorVerificationBadge from "./VendorVerificationBadge";
 
 interface ProductCardProps {
@@ -80,6 +81,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
     setIsWishlistLoading(false);
   };
 
+  const canUseWishlist = !isOwner && isSignedInBuyerAccount(currentUser);
+
   return (
     <>
         {/* Premium Modern Boutique Product Card with beautifully bent horizontal S-curve split */}
@@ -87,10 +90,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
           onClick={() => window.dispatchEvent(new CustomEvent('view-product-detail', { detail: product }))}
           onMouseEnter={() => setIsHovered(true)}
           onMouseLeave={() => setIsHovered(false)}
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, margin: "-40px" }}
-          transition={{ duration: 0.45, ease: "easeOut" }}
+          initial={{ opacity: 0, y: 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35, ease: "easeOut" }}
           whileHover={{ y: -6, transition: { duration: 0.2 } }}
           className="group relative flex flex-col bg-white dark:bg-zinc-900 rounded-[2.5rem] overflow-hidden h-full shadow-md hover:shadow-2xl transition-all duration-300 border border-slate-200/80 dark:border-zinc-800 p-4 select-none cursor-pointer"
         >
@@ -99,12 +101,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
             {/* Product image container */}
             <div className="aspect-square w-full overflow-hidden bg-slate-50 dark:bg-zinc-850/50 rounded-2xl relative flex items-center justify-center mb-3 sm:mb-4">
               <img
-                src={images[activeImgIdx] || "/placeholder-product.png"}
+                src={resolveSafeImageSrc(images[activeImgIdx], "/placeholder-product.png")}
                 alt={product.name}
+                decoding="async"
                 className="w-11/12 h-11/12 object-contain transition-transform duration-300 group-hover:scale-110 drop-shadow-md"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = "https://placehold.co/400x400/f8fafc/64748b?text=" + encodeURIComponent(product.name);
-                }}
+                onError={(e) =>
+                  handleSafeImageError(e, {
+                    localFallback: "/placeholder-product.png",
+                    fallbackLabel: product.name,
+                  })
+                }
                 referrerPolicy="no-referrer"
               />
 
@@ -143,27 +149,29 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
                 </div>
               ) : null}
 
-              {/* Wishlist Button (Heart) */}
-              <button
-                type="button"
-                onClick={handleWishlistToggle}
-                disabled={isWishlistLoading}
-                aria-label={isInWishlist ? "Remove from wishlist" : "Save to wishlist"}
-                title={isInWishlist ? "Saved to Wishlist" : "Save to Wishlist"}
-                className={cn(
-                  "absolute bottom-2.5 right-2.5 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all shadow-md active:scale-90 border cursor-pointer",
-                  isInWishlist
-                    ? "bg-rose-500 text-white border-rose-400 shadow-rose-500/30 scale-105"
-                    : "bg-white/90 dark:bg-zinc-900/90 text-slate-600 dark:text-zinc-300 hover:text-rose-500 dark:hover:text-rose-400 border-white/60 dark:border-zinc-700/80 hover:scale-105"
-                )}
-              >
-                <Heart 
+              {/* Wishlist Button (Heart) - strictly for signed-in buyer accounts */}
+              {canUseWishlist && (
+                <button
+                  type="button"
+                  onClick={handleWishlistToggle}
+                  disabled={isWishlistLoading}
+                  aria-label={isInWishlist ? "Remove from wishlist" : "Save to wishlist"}
+                  title={isInWishlist ? "Saved to Wishlist" : "Save to Wishlist"}
                   className={cn(
-                    "w-4 h-4 transition-transform",
-                    isInWishlist ? "fill-current scale-110 text-white" : ""
-                  )} 
-                />
-              </button>
+                    "absolute bottom-2.5 right-2.5 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all shadow-md active:scale-90 border cursor-pointer",
+                    isInWishlist
+                      ? "bg-rose-500 text-white border-rose-400 shadow-rose-500/30 scale-105"
+                      : "bg-white/90 dark:bg-zinc-900/90 text-slate-600 dark:text-zinc-300 hover:text-rose-500 dark:hover:text-rose-400 border-white/60 dark:border-zinc-700/80 hover:scale-105"
+                  )}
+                >
+                  <Heart 
+                    className={cn(
+                      "w-4 h-4 transition-transform",
+                      isInWishlist ? "fill-current scale-110 text-white" : ""
+                    )} 
+                  />
+                </button>
+              )}
             </div>
 
             {/* Product info details */}

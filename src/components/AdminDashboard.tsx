@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "../lib/imageFallback";
 import {
   ShieldCheck,
   Search,
@@ -1660,14 +1661,11 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <img
-                            src={
-                              u.photoURL ||
-                              `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                u.displayName || "User"
-                              )}&background=ea580c&color=fff`
-                            }
+                            src={resolveSafeImageSrc(u.photoURL, buildAvatarFallbackSvg(u.displayName || "User", "#ea580c"))}
                             alt=""
                             className="w-11 h-11 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-zinc-700"
+                            onError={(e) => handleSafeImageError(e, { avatarName: u.displayName || "User" })}
+                            referrerPolicy="no-referrer"
                           />
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -1799,14 +1797,11 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                             <td className="px-5 py-4">
                               <div className="flex items-center gap-3">
                                 <img
-                                  src={
-                                    u.photoURL ||
-                                    `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                      u.displayName || "User"
-                                    )}&background=ea580c&color=fff`
-                                  }
+                                  src={resolveSafeImageSrc(u.photoURL, buildAvatarFallbackSvg(u.displayName || "User", "#ea580c"))}
                                   alt=""
                                   className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-zinc-700"
+                                  onError={(e) => handleSafeImageError(e, { avatarName: u.displayName || "User" })}
+                                  referrerPolicy="no-referrer"
                                 />
                                 <div className="min-w-0">
                                   <p className="font-bold text-slate-900 dark:text-white truncate">
@@ -2017,9 +2012,11 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                 >
                   <div className="flex items-center gap-3">
                     <img
-                      src={p.imageUrl}
+                      src={resolveSafeImageSrc(p.imageUrl, "/placeholder-product.png")}
                       alt=""
                       className="w-12 h-12 rounded-lg object-cover bg-slate-100 dark:bg-zinc-800 shrink-0"
+                      onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: p.name })}
+                      referrerPolicy="no-referrer"
                     />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
@@ -2084,9 +2081,11 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                         <td className="px-5 py-4">
                           <div className="flex items-center gap-3">
                             <img
-                              src={p.imageUrl}
+                              src={resolveSafeImageSrc(p.imageUrl, "/placeholder-product.png")}
                               alt=""
                               className="w-10 h-10 rounded-lg object-cover bg-slate-100 shrink-0"
+                              onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: p.name })}
+                              referrerPolicy="no-referrer"
                             />
                             <span className="font-bold text-slate-900 dark:text-white">
                               {p.name}

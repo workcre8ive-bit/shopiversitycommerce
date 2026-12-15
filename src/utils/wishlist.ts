@@ -14,10 +14,36 @@ import {
   onSnapshot
 } from "firebase/firestore";
 import { Product, WishlistItem, UserProfile } from "../types";
+import { isAdminEmailAddress } from "../constants/admins";
 import { trackUserInteraction } from "./interactionTracker";
 import { syncProductInterestWatcher, trackAbandonedProductEvent } from "./orderEmailNotifications";
 
 export const WISHLIST_UPDATED_EVENT = "shopiversity-wishlist-updated";
+
+/**
+ * Returns true only when the active session belongs to a verified signed-in buyer
+ * (never guests, sellers, logistics partners, or admins).
+ */
+export function isSignedInBuyerAccount(
+  user?: UserProfile | { uid?: string; email?: string | null; role?: string; activeRole?: string; state?: string; isVerified?: boolean } | null,
+  activeRole?: string
+): boolean {
+  if (!user?.uid || !auth.currentUser) return false;
+  if (user.isVerified === false) return false;
+  const cleanEmail = (user.email || auth.currentUser?.email || "").trim().toLowerCase();
+  if (isAdminEmailAddress(cleanEmail)) return false;
+  if (user.role === "admin") return false;
+  if (user.state === "Logistics Partner" || user.role === "logistics" || user.activeRole === "logistics") {
+    return false;
+  }
+  if (user.role === "seller" || user.activeRole === "seller") {
+    return false;
+  }
+  if (activeRole && activeRole !== "buyer") {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Checks whether a given productId is saved in a wishlist ID array.
@@ -38,7 +64,10 @@ export async function toggleWishlist(
 ): Promise<{ added: boolean; error?: string }> {
   const activeUid = user?.uid || auth.currentUser?.uid || "";
   if (!activeUid || !auth.currentUser) {
-    return { added: false, error: "Please sign in to save products to your Wishlist." };
+    return { added: false, error: "Please sign in as a buyer to save products to your Wishlist." };
+  }
+  if (!isSignedInBuyerAccount(user as any)) {
+    return { added: false, error: "Only signed-in buyer accounts can use the Wishlist." };
   }
 
   const userId = activeUid;

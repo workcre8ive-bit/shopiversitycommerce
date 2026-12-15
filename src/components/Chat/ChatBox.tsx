@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from '../../lib/imageFallback';
 import { db, auth } from '../../firebase';
 import { 
   collection, 
@@ -798,7 +799,13 @@ export default function ChatBox({ chatId, recipientId, recipientName, onBack }: 
             recipientPhotoURL ? "bg-slate-100" : cn("bg-gradient-to-tr", getAvatarBg(recipientName))
           )}>
             {recipientPhotoURL ? (
-              <img src={recipientPhotoURL} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+              <img
+                src={resolveSafeImageSrc(recipientPhotoURL, buildAvatarFallbackSvg(recipientName || 'User'))}
+                alt=""
+                className="w-full h-full object-cover"
+                onError={(e) => handleSafeImageError(e, { avatarName: recipientName || 'User' })}
+                referrerPolicy="no-referrer"
+              />
             ) : (
               getInitials(recipientName)
             )}
@@ -950,9 +957,10 @@ export default function ChatBox({ chatId, recipientId, recipientName, onBack }: 
                         {msg.mediaType === 'image' && msg.mediaUrl && (
                           <div className="mb-2 relative group/img cursor-pointer max-w-[240px]" onClick={() => setLightboxImage(msg.mediaUrl || null)}>
                             <img 
-                              src={msg.mediaUrl} 
+                              src={resolveSafeImageSrc(msg.mediaUrl, '/placeholder-product.png')} 
                               alt="Attachment" 
                               className="rounded-xl object-cover max-h-52 w-full hover:brightness-95 transition-all shadow-sm"
+                              onError={(e) => handleSafeImageError(e, { localFallback: '/placeholder-product.png', fallbackLabel: 'Attachment' })}
                               referrerPolicy="no-referrer"
                             />
                             <div className="absolute inset-0 bg-black/10 opacity-0 group-hover/img:opacity-100 flex items-center justify-center rounded-xl transition-opacity">
@@ -1232,9 +1240,10 @@ export default function ChatBox({ chatId, recipientId, recipientName, onBack }: 
             {/* Main Picture canvas */}
             <div className="flex-1 flex items-center justify-center">
               <img 
-                src={lightboxImage} 
+                src={resolveSafeImageSrc(lightboxImage, '/placeholder-product.png')} 
                 alt="Enlarged" 
                 className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl animate-in zoom-in-95 duration-200"
+                onError={(e) => handleSafeImageError(e, { localFallback: '/placeholder-product.png', fallbackLabel: 'Attachment' })}
                 referrerPolicy="no-referrer"
               />
             </div>

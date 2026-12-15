@@ -2,6 +2,7 @@ import React from "react";
 import { ArrowRight, DollarSign, ShieldCheck, Truck, RefreshCw } from "lucide-react";
 import { ExchangeRateSnapshot, OneDollarListing } from "../types";
 import { formatNaira, computeOneDollarNgn, formatUsd } from "../lib/oneDollarRate";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 
 interface OneDollarBannerProps {
   rateInfo: ExchangeRateSnapshot | null;
@@ -119,9 +120,10 @@ export default function OneDollarBanner({
                   >
                     <div className="w-12 h-12 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 border border-slate-200/60 dark:border-zinc-800 shrink-0">
                       <img
-                        src={item.imageUrl || item.imageUrls?.[0] || "/placeholder-product.png"}
+                        src={resolveSafeImageSrc(item.imageUrl || item.imageUrls?.[0], "/placeholder-product.png")}
                         alt={item.productName}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
                         referrerPolicy="no-referrer"
                       />
                     </div>

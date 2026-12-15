@@ -9,6 +9,8 @@ import axios from "axios";
 import admin from "firebase-admin";
 import { getFirestore, Firestore } from "firebase-admin/firestore";
 import fs from "fs";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { GoogleGenAI, Type } from "@google/genai";
 import {
   SHOPIVERSITY_EMAIL_TEMPLATES,
@@ -11436,6 +11438,109 @@ Instructions:
         ...runDeterministicSearch(cleanPrompt),
         provider: "local-index",
       });
+    }
+  });
+
+  function isPrivateOrDisallowedIp(ip: string): boolean {
+    const clean = ip.replace(/^::ffff:/i, "").trim().toLowerCase();
+    if (!net.isIP(clean)) return true;
+    if (clean === "::1" || clean === "::" || clean.startsWith("fe80:") || clean.startsWith("fc") || clean.startsWith("fd")) {
+      return true;
+    }
+    const parts = clean.split(".").map((n) => Number(n));
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return clean !== "::1" && clean !== "::" ? false : true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+
+  async function validateSafeExternalImageUrl(rawUrl: string): Promise<URL> {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("Unsupported protocol");
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      !hostname ||
+      hostname === "localhost" ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".internal") ||
+      hostname.endsWith(".localhost")
+    ) {
+      throw new Error("Disallowed hostname");
+    }
+    if (net.isIP(hostname)) {
+      if (isPrivateOrDisallowedIp(hostname)) {
+        throw new Error("Disallowed IP address");
+      }
+      return parsed;
+    }
+    const resolved = await dns.lookup(hostname, { all: true });
+    if (!resolved || resolved.length === 0) {
+      throw new Error("Hostname could not be resolved");
+    }
+    for (const entry of resolved) {
+      if (isPrivateOrDisallowedIp(entry.address)) {
+        throw new Error("Resolved to private or disallowed IP");
+      }
+    }
+    return parsed;
+  }
+
+  // Same-origin image proxy so browsers like Microsoft Edge (Tracking Prevention / Mixed Content) can load external product & banner images reliably
+  app.get("/api/image-proxy", async (req, res) => {
+    const rawUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+    if (!rawUrl || rawUrl.length > 2048) {
+      return res.status(400).json({ error: "Missing or invalid image URL." });
+    }
+    try {
+      let currentUrl = (await validateSafeExternalImageUrl(rawUrl)).toString();
+      let upstream: any = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const resp = await axios.get(currentUrl, {
+          responseType: "arraybuffer",
+          timeout: 8000,
+          maxContentLength: 8 * 1024 * 1024,
+          maxRedirects: 0,
+          validateStatus: (status) => status >= 200 && status < 400,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; ShopiversityImageProxy/1.0)",
+            "Accept": "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,image/*;q=0.8",
+          },
+        });
+        if (resp.status >= 300 && resp.status < 400 && resp.headers?.location) {
+          const nextUrl = new URL(resp.headers.location, currentUrl).toString();
+          currentUrl = (await validateSafeExternalImageUrl(nextUrl)).toString();
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream) {
+        return res.status(502).json({ error: "Too many redirects." });
+      }
+      const contentType = String(upstream.headers?.["content-type"] || "").toLowerCase();
+      if (!contentType.startsWith("image/")) {
+        return res.status(415).json({ error: "Upstream response is not an image." });
+      }
+
+      res.setHeader("Content-Type", contentType.split(";")[0].trim());
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+      return res.status(200).send(Buffer.from(upstream.data));
+    } catch (err: any) {
+      const msg = err?.message || "Image proxy failed";
+      const status = msg.includes("Disallowed") || msg.includes("Unsupported") ? 400 : 502;
+      return res.status(status).json({ error: msg });
     }
   });
 

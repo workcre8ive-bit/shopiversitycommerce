@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "../lib/imageFallback";
 import { 
   User, 
   MapPin, 
@@ -161,9 +162,11 @@ export default function UserProfileHub({
         <div className="absolute top-0 right-0 w-24 h-24 bg-orange-500/5 rounded-full -mr-8 -mt-8 blur-xl pointer-events-none" />
         <div className="w-16 h-16 rounded-2xl bg-orange-100 dark:bg-zinc-800 flex-shrink-0 overflow-hidden relative shadow-md border-2 border-white dark:border-zinc-800">
           <img 
-            src={user?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.uid || "guest"}`} 
+            src={resolveSafeImageSrc(user?.photoURL, buildAvatarFallbackSvg(user?.displayName || "Campus User"))} 
             alt="" 
             className="w-full h-full object-cover"
+            onError={(e) => handleSafeImageError(e, { avatarName: user?.displayName || "Campus User" })}
+            referrerPolicy="no-referrer"
           />
         </div>
         <div className="flex-1 min-w-0 text-left">

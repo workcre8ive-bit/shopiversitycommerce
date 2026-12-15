@@ -22,6 +22,7 @@ import { getInCartQuantity } from "../lib/cartStock";
 import { handleListenerError, isFirestoreQuotaError, OperationType } from "../lib/firebase-errors";
 import { hasValidSellerStorefront } from "../utils/accountCleanup";
 import { cn } from "../lib/utils";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import VendorVerificationBadge from "./VendorVerificationBadge";
 
 interface OneDollarSectionProps {
@@ -350,9 +351,10 @@ export default function OneDollarSection({
               >
                 <div className="relative aspect-[4/3] bg-slate-100 dark:bg-zinc-950 overflow-hidden">
                   <img
-                    src={item.imageUrl || item.imageUrls?.[0] || "/placeholder-product.png"}
+                    src={resolveSafeImageSrc(item.imageUrl || item.imageUrls?.[0], "/placeholder-product.png")}
                     alt={item.productName}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
                     referrerPolicy="no-referrer"
                   />
                   <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-[#ff6b00] text-white text-[10px] font-black uppercase tracking-wider shadow-xs tabular-nums">
@@ -468,9 +470,10 @@ export default function OneDollarSection({
                     <>
                       <div className="aspect-square rounded-2xl overflow-hidden bg-slate-100 dark:bg-zinc-950 border border-slate-200/70 dark:border-zinc-800">
                         <img
-                          src={gallery[activeImageIdx] || gallery[0]}
+                          src={resolveSafeImageSrc(gallery[activeImageIdx] || gallery[0], "/placeholder-product.png")}
                           alt={selectedListing.productName}
                           className="w-full h-full object-cover"
+                          onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: selectedListing.productName })}
                           referrerPolicy="no-referrer"
                         />
                       </div>
@@ -486,7 +489,13 @@ export default function OneDollarSection({
                                 activeImageIdx === idx ? "border-[#ff6b00]" : "border-slate-200 dark:border-zinc-800"
                               )}
                             >
-                              <img src={imgUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                              <img
+                                src={resolveSafeImageSrc(imgUrl, "/placeholder-product.png")}
+                                alt=""
+                                className="w-full h-full object-cover"
+                                onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: selectedListing.productName })}
+                                referrerPolicy="no-referrer"
+                              />
                             </button>
                           ))}
                         </div>

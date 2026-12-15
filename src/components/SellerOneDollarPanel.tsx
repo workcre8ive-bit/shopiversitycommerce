@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import {
   AlertTriangle,
   CheckCircle,
@@ -787,7 +788,13 @@ export default function SellerOneDollarPanel({
                     <input type="file" accept="image/*" onChange={handleImageFileChange} className="hidden" />
                   </label>
                   {newImageUrl && (
-                    <img src={newImageUrl} alt="Preview" className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-zinc-800" />
+                    <img
+                      src={resolveSafeImageSrc(newImageUrl, "/placeholder-product.png")}
+                      alt="Preview"
+                      className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-zinc-800"
+                      onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png" })}
+                      referrerPolicy="no-referrer"
+                    />
                   )}
                 </div>
               </div>
@@ -867,9 +874,10 @@ export default function SellerOneDollarPanel({
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div className="w-14 h-14 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shrink-0">
                       <img
-                        src={item.imageUrl || item.imageUrls?.[0] || "/placeholder-product.png"}
+                        src={resolveSafeImageSrc(item.imageUrl || item.imageUrls?.[0], "/placeholder-product.png")}
                         alt={item.productName}
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.productName })}
                         referrerPolicy="no-referrer"
                       />
                     </div>
@@ -1036,9 +1044,10 @@ export default function SellerOneDollarPanel({
                   <div className="flex items-start gap-3">
                     <div className="w-14 h-14 rounded-xl overflow-hidden bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 shrink-0">
                       <img
-                        src={p.imageUrl || p.imageUrls?.[0] || "/placeholder-product.png"}
+                        src={resolveSafeImageSrc(p.imageUrl || p.imageUrls?.[0], "/placeholder-product.png")}
                         alt={p.name}
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: p.name })}
                         referrerPolicy="no-referrer"
                       />
                     </div>

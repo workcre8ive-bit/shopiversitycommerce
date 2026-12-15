@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "../lib/imageFallback";
 import {
   ArrowLeft,
   Mail,
@@ -1788,14 +1789,11 @@ export default function AdminUserDetailModal({
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
           <div className="relative shrink-0 w-20 h-20 sm:w-24 sm:h-24">
             <img
-              src={
-                activeUser.photoURL ||
-                `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                  activeUser.displayName || "User"
-                )}&background=ea580c&color=fff`
-              }
+              src={resolveSafeImageSrc(activeUser.photoURL, buildAvatarFallbackSvg(activeUser.displayName || "User", "#ea580c"))}
               alt=""
               className="w-full h-full object-cover rounded-2xl border-2 border-white/20"
+              onError={(e) => handleSafeImageError(e, { avatarName: activeUser.displayName || "User" })}
+              referrerPolicy="no-referrer"
             />
             {isVerified && (
               <div className="absolute -bottom-1.5 -right-1.5 p-1.5 bg-blue-500 rounded-full text-white shadow-lg">
@@ -2447,9 +2445,11 @@ export default function AdminUserDetailModal({
             </button>
           </div>
           <img
-            src={previewDocUrl.url}
+            src={resolveSafeImageSrc(previewDocUrl.url, "/placeholder-product.png")}
             alt={previewDocUrl.label}
             className="max-h-96 rounded-xl object-contain mx-auto border border-white/10"
+            onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: previewDocUrl.label })}
+            referrerPolicy="no-referrer"
           />
         </div>
       )}
@@ -2534,9 +2534,11 @@ export default function AdminUserDetailModal({
                   <div className="w-12 h-12 rounded-xl bg-slate-200 dark:bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
                     {item.imageUrl ? (
                       <img
-                        src={item.imageUrl}
+                        src={resolveSafeImageSrc(item.imageUrl, "/placeholder-product.png")}
                         alt=""
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.name })}
+                        referrerPolicy="no-referrer"
                       />
                     ) : item.section === "trust" ? (
                       <MessageSquare className="w-5 h-5 text-indigo-500" />

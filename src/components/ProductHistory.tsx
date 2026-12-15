@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { handleFirestoreError, handleListenerError, OperationType } from "../lib/firebase-errors";
 import { getCachedProducts } from "../lib/profileCache";
 import { cn } from "../lib/utils";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 
 type HistoryItem = {
   id: string;
@@ -370,9 +371,10 @@ export default function ProductHistory({ onBack, appProducts }: ProductHistoryPr
                   </button>
                   <div className="w-20 h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0 relative">
                     <img
-                      src={item.imageUrl}
+                      src={resolveSafeImageSrc(item.imageUrl, "/placeholder-product.png")}
                       alt={item.name}
                       className="w-full h-full object-cover"
+                      onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.name })}
                       referrerPolicy="no-referrer"
                     />
                     {item.type === "delivered" && (

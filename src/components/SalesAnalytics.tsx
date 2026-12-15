@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { resolveSafeImageSrc, handleSafeImageError } from '../lib/imageFallback';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   TrendingUp, 
@@ -852,9 +853,10 @@ export default function SalesAnalytics({
               <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center relative">
                 {mostSoldProduct.imageUrl ? (
                   <img 
-                    src={mostSoldProduct.imageUrl} 
+                    src={resolveSafeImageSrc(mostSoldProduct.imageUrl, "/placeholder-product.png")} 
                     alt={mostSoldProduct.name} 
                     className="w-full h-full object-cover"
+                    onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: mostSoldProduct.name })}
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -1125,9 +1127,10 @@ export default function SalesAnalytics({
                       <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
                         {order.productImageUrl ? (
                           <img
-                            src={order.productImageUrl}
+                            src={resolveSafeImageSrc(order.productImageUrl, "/placeholder-product.png")}
                             alt={order.productName}
                             className="w-full h-full object-cover"
+                            onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: order.productName })}
                             referrerPolicy="no-referrer"
                           />
                         ) : (
@@ -1220,9 +1223,10 @@ export default function SalesAnalytics({
                           <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
                             {order.productImageUrl ? (
                               <img 
-                                src={order.productImageUrl} 
+                                src={resolveSafeImageSrc(order.productImageUrl, "/placeholder-product.png")} 
                                 alt={order.productName} 
                                 className="w-full h-full object-cover"
+                                onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: order.productName })}
                                 referrerPolicy="no-referrer"
                               />
                             ) : (

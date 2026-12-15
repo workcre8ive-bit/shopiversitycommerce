@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { CartItem, OneDollarListing, Product, UserProfile } from "../types";
 import { X, ShoppingBag, Trash2, Plus, Minus, Send, CheckCircle, Truck, Package as PackageIcon, CreditCard, Wallet, ChevronRight, Loader2, Building, ShieldCheck, Clock, MapPin, Phone, AlertCircle } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
@@ -881,9 +882,11 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
                         </div>
                         <div className="w-16 sm:w-20 h-16 sm:h-20 bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-sm shrink-0 border border-slate-150 dark:border-zinc-800">
                           <img 
-                            src={item.imageUrl || "/placeholder-product.png"} 
+                            src={resolveSafeImageSrc(item.imageUrl, "/placeholder-product.png")} 
                             alt={item.name}
                             className="w-full h-full object-cover"
+                            onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: item.name })}
+                            referrerPolicy="no-referrer"
                           />
                         </div>
                         <div className="flex-1 flex flex-col justify-between">

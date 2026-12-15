@@ -1,4 +1,5 @@
 import React from "react";
+import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import { createPortal } from "react-dom";
 import { Order, UserProfile } from "../types";
 import { auth, db } from "../firebase";
@@ -2123,9 +2124,10 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                   <div className="flex flex-col sm:flex-row gap-4">
                     <div className="w-full sm:w-20 h-40 sm:h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
                       <img 
-                        src={order.productImageUrl || `https://picsum.photos/seed/${order.productId}/200/200`} 
+                        src={resolveSafeImageSrc(order.productImageUrl, "/placeholder-product.png")} 
                         alt={order.productName}
                         className="w-full h-full object-cover"
+                        onError={(e) => handleSafeImageError(e, { localFallback: "/placeholder-product.png", fallbackLabel: order.productName })}
                         referrerPolicy="no-referrer"
                       />
                     </div>
