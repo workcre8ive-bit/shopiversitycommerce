@@ -150,6 +150,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [supportTickets, setSupportTickets] = useState<any[]>([]);
   const [payouts, setPayouts] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
+  const [disputes, setDisputes] = useState<any[]>([]);
   const [moderationLogs, setModerationLogs] = useState<any[]>([]);
   const [logisticsCompanies, setLogisticsCompanies] = useState<LogisticsCompany[]>([]);
   const [logisticsDefaults, setLogisticsDefaults] = useState<LogisticsDefaultRecord[]>([]);
@@ -194,7 +195,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     setLoading(true);
 
     const unsubUsers = onSnapshot(
-      query(collection(db, "users"), limit(150)),
+      query(collection(db, "users"), limit(400)),
       (snapshot) => {
         const uList = snapshot.docs.map(
           (d) => ({ id: d.id, uid: d.id, ...d.data() } as unknown as UserProfile)
@@ -211,7 +212,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     );
 
     const unsubDeletedArchives = onSnapshot(
-      query(collection(db, "deleted_user_archives"), limit(150)),
+      query(collection(db, "deleted_user_archives"), limit(400)),
       (snapshot) => {
         const archList = snapshot.docs.map(
           (d) => ({ id: d.id, uid: d.id, ...d.data() } as DeletedUserArchive)
@@ -284,7 +285,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     );
 
     const unsubReports = onSnapshot(
-      query(collection(db, "reports"), limit(100)),
+      query(collection(db, "reports"), limit(300)),
       (snapshot) => {
         const rList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setReports(rList);
@@ -292,8 +293,17 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       (err) => handleListenerError(err, OperationType.LIST, "reports", () => setLoading(false))
     );
 
+    const unsubDisputes = onSnapshot(
+      query(collection(db, "disputes"), limit(200)),
+      (snapshot) => {
+        const dispList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setDisputes(dispList);
+      },
+      () => {}
+    );
+
     const unsubLogs = onSnapshot(
-      query(collection(db, "contact_moderation_logs"), limit(100)),
+      query(collection(db, "contact_moderation_logs"), limit(200)),
       (snapshot) => {
         const logs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setModerationLogs(logs);
@@ -305,7 +315,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     );
 
     const unsubLogisticsCompanies = onSnapshot(
-      query(collection(db, "logistics_companies"), limit(150)),
+      query(collection(db, "logistics_companies"), limit(300)),
       (snapshot) => {
         const cList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as LogisticsCompany));
         setLogisticsCompanies(cList);
@@ -314,7 +324,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     );
 
     const unsubLogisticsDefaults = onSnapshot(
-      query(collection(db, "logistics_defaults"), limit(150)),
+      query(collection(db, "logistics_defaults"), limit(300)),
       (snapshot) => {
         const dList = snapshot.docs
           .map((d) => ({ id: d.id, ...d.data() } as LogisticsDefaultRecord))
@@ -334,6 +344,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       unsubSupportTickets();
       unsubPayouts();
       unsubReports();
+      unsubDisputes();
       unsubLogs();
       unsubLogisticsCompanies();
       unsubLogisticsDefaults();
@@ -1520,6 +1531,11 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           orders={orders}
           products={allProducts}
           userInteractions={userInteractions}
+          reports={reports}
+          disputes={disputes}
+          logisticsCompanies={logisticsCompanies}
+          logisticsDefaults={logisticsDefaults}
+          moderationLogs={moderationLogs}
           onInspectUserById={openUserDossier}
         />
       )}

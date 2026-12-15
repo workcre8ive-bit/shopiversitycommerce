@@ -30,6 +30,12 @@ import {
   SELLER_COMPENSATION_WORKING_DAYS,
   addWorkingDaysIso
 } from "./shared/pricingFees.js";
+import {
+  AdminAiUserRecord,
+  analyzeQueryAndFilterUsers,
+  formatMatchedUser,
+  serializeBoundedUsersJson
+} from "./shared/adminIntelligenceFilter.js";
 
 dotenv.config();
 
@@ -38,6 +44,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
 app.use(express.json({
+  limit: "4mb",
   verify: (req: any, _res, buf) => {
     req.rawBody = buf;
   }
@@ -11287,72 +11294,28 @@ const FALLBACK_BANKS = [
       return res.status(400).json({ error: "Query prompt is required." });
     }
 
-    const contextList: any[] = Array.isArray(usersContext) ? usersContext.slice(0, 150) : [];
+    const contextList: AdminAiUserRecord[] = Array.isArray(usersContext)
+      ? usersContext.slice(0, 500)
+      : [];
 
-    // Helper deterministic fallback if GEMINI_API_KEY is unavailable or quota fails
-    const runDeterministicSearch = (q: string) => {
-      const tokens = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
-      const scored = contextList
-        .map((u) => {
-          const blob = JSON.stringify(u).toLowerCase();
-          let score = 0;
-          if (u.userCode && q.toLowerCase().includes(String(u.userCode).toLowerCase())) score += 20;
-          if (u.uid && q.toLowerCase().includes(String(u.uid).toLowerCase())) score += 20;
-          if (u.displayName && q.toLowerCase().includes(String(u.displayName).toLowerCase())) score += 15;
-          for (const tk of tokens) {
-            if (blob.includes(tk)) score += 3;
-          }
-          return { u, score };
-        })
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 8)
-        .map(({ u }) => {
-          const topBought = u.highestBoughtProduct || "None";
-          const topSold = u.highestSoldProduct || "None";
-          const topDeliv = u.highestDeliveredProduct || "None";
-          return {
-            uid: String(u.uid || ""),
-            userCode: String(u.userCode || ""),
-            displayName: String(u.displayName || "Member"),
-            email: String(u.email || ""),
-            role: String(u.role || "buyer"),
-            isDeleted: Boolean(u.isDeleted),
-            reason: `Matched activity profile (${u.statusLabel || "active"}).`,
-            highlightLabel: q.toLowerCase().includes("deliver")
-              ? "Top Delivered"
-              : q.toLowerCase().includes("sold") || q.toLowerCase().includes("sell")
-                ? "Top Sold"
-                : "Top Bought / Paid",
-            highlightValue: q.toLowerCase().includes("deliver")
-              ? topDeliv
-              : q.toLowerCase().includes("sold") || q.toLowerCase().includes("sell")
-                ? topSold
-                : `${topBought} (₦${Number(u.totalSpent || 0).toLocaleString()} paid)`,
-            totalSpent: Number(u.totalSpent || 0),
-            totalRevenue: Number(u.totalRevenue || 0),
-          };
-        });
+    // 1. Run strict predicate & semantic analysis on the complete dataset first
+    const analysis = analyzeQueryAndFilterUsers(cleanPrompt, contextList);
 
-      const answer =
-        scored.length > 0
-          ? `Found ${scored.length} matching account${scored.length === 1 ? "" : "s"} based on your query. Top result: ${scored[0].userCode} · ${scored[0].displayName} (${scored[0].highlightLabel}: ${scored[0].highlightValue}). Select any card below to inspect full profile & product interactions.`
-          : "No user records matched that specific ID, name, or product activity keyword. Try searching by USR-code, email, or product name.";
-
-      return {
-        answer,
-        matchedUsers: scored,
-        followUpSuggestions: [
-          "Show deleted accounts with past orders",
-          "Which users added items to cart without buying?",
-          "Top spenders across the marketplace",
-        ],
-      };
-    };
+    const buildFallbackPayload = () => ({
+      answer: analysis.answer,
+      matchedUsers: analysis.formattedMatches,
+      totalMatchCount: analysis.totalMatchCount,
+      followUpSuggestions: analysis.followUpSuggestions,
+    });
 
     const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
     if (!geminiApiKey) {
-      return res.status(200).json({ success: true, ...runDeterministicSearch(cleanPrompt), provider: "local-index" });
+      return res.status(200).json({ success: true, ...buildFallbackPayload(), provider: "local-index" });
+    }
+
+    // Fast path when strict filter matches zero accounts (avoid hallucinated suggestions)
+    if (analysis.strictFilterActive && analysis.totalMatchCount === 0) {
+      return res.status(200).json({ success: true, ...buildFallbackPayload(), provider: "strict-audit" });
     }
 
     try {
@@ -11361,61 +11324,126 @@ const FALLBACK_BANKS = [
         httpOptions: { headers: { "User-Agent": "aistudio-build" } },
       });
 
-      const response = await ai.models.generateContent({
+      // When a strict predicate matched, pass ONLY those verified candidate records so Gemini cannot leak non-matching accounts.
+      // For open-ended questions, pass top scored / active records inside valid bounded JSON.
+      const candidatePool: AdminAiUserRecord[] =
+        analysis.strictFilterActive
+          ? analysis.matchedRecords.slice(0, 90)
+          : analysis.matchedRecords.length > 0
+            ? analysis.matchedRecords.slice(0, 80)
+            : [...contextList]
+                .sort(
+                  (a, b) =>
+                    Number(b.reportCount || 0) * 1000 +
+                    Number(b.totalSpent || 0) +
+                    Number(b.totalRevenue || 0) -
+                    (Number(a.reportCount || 0) * 1000 +
+                      Number(a.totalSpent || 0) +
+                      Number(a.totalRevenue || 0))
+                )
+                .slice(0, 80);
+
+      // Compact candidate records further for token efficiency while keeping every report/verification/moderation/commerce signal
+      const slimCandidates = candidatePool.map((u) => ({
+        uid: u.uid,
+        userCode: u.userCode,
+        displayName: u.displayName,
+        businessName: u.businessName,
+        email: u.email,
+        role: u.role,
+        schoolName: u.schoolName,
+        state: u.state,
+        status: u.status,
+        isVerified: u.isVerified,
+        hasIdentityDocs: u.hasIdentityDocs,
+        isProfileComplete: u.isProfileComplete,
+        verificationStatus: u.verificationStatus,
+        missingVerificationFields: u.missingVerificationFields,
+        isSuspended: u.isSuspended,
+        isBanned: u.isBanned,
+        suspensionReason: u.suspensionReason,
+        isDeleted: u.isDeleted,
+        reportCount: u.reportCount,
+        activeReportCount: u.activeReportCount,
+        reportReasons: u.reportReasons,
+        disputeCount: u.disputeCount,
+        disputeReasons: u.disputeReasons,
+        strikeCount: u.strikeCount,
+        logisticsDefaultCount: u.logisticsDefaultCount,
+        logisticsDefaultReasons: u.logisticsDefaultReasons,
+        deliveryDepositPaid: u.deliveryDepositPaid,
+        deliveryDepositBalance: u.deliveryDepositBalance,
+        totalSpent: u.totalSpent,
+        totalRevenue: u.totalRevenue,
+        orderedCount: u.orderedCount,
+        soldCount: u.soldCount,
+        deliveredCount: u.deliveredCount,
+        cartCount: u.cartCount,
+        wishlistCount: u.wishlistCount,
+        highestBoughtProduct: u.highestBoughtProduct,
+        highestSoldProduct: u.highestSoldProduct,
+        highestDeliveredProduct: u.highestDeliveredProduct,
+        ordered: (u.ordered || []).slice(0, 5),
+        sold: (u.sold || []).slice(0, 5),
+        delivered: (u.delivered || []).slice(0, 5),
+        carted: (u.carted || []).slice(0, 5),
+        wishlisted: (u.wishlisted || []).slice(0, 5),
+        deletedProducts: (u.deletedProducts || []).slice(0, 5),
+      }));
+
+      const boundedCandidatesJson = serializeBoundedUsersJson(slimCandidates, 58000);
+
+      const interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: `You are the Shopiversity Executive Admin User Intelligence Engine.
-Analyze the dataset of platform users (including active and deleted user archives) and answer the admin's query concisely, accurately, and strictly using ONLY facts present in the dataset below.
+        store: false,
+        system_instruction: `You are the Shopiversity Executive Admin User & Product Intelligence Engine.
+Analyze platform users (buyers, sellers, delivery partners/logistics, and deleted archives) using ONLY verified facts from the JSON provided.
 
-Admin Query:
-"${cleanPrompt}"
+STRICT ACCURACY & DECISION RULES:
+1. NEVER include un-reported users when the admin asks for reported users (reportCount > 0 or activeReportCount > 0 or logisticsDefaultCount > 0).
+2. NEVER include already-verified users (isVerified === true) when the admin asks for unverified / no-verification users.
+3. Respect role scope accurately: "logistics" represents delivery partners/companies. If multiple roles are named ("buyer or sellers or delivery") or no role restriction is specified, evaluate across all named roles.
+4. For every matched user, copy exact "uid" and "userCode" from the record, provide a concise factual "reason" (citing report reasons, missing verification/deposit items, strikes, or product activity), and set an informative "highlightLabel" and "highlightValue".
+5. In "answer", state the exact match count, key breakdown across buyers/sellers/delivery, risk observations, and concrete recommended next admin actions (e.g. verify, suspend, forfeit default, inspect dossier).`,
+        input: `Admin Query: "${cleanPrompt}"
+Detected Filter Criteria: ${analysis.intentSummary.join(" | ") || "general intelligence"}
+Exact Pre-Verified Match Count: ${analysis.strictFilterActive ? analysis.totalMatchCount : "open search"}
 
-Platform Users Context JSON:
-${JSON.stringify(contextList).slice(0, 65000)}
+Platform Summary Counts:
+${JSON.stringify(analysis.stats)}
 
-Instructions:
-1. If the admin asks by User ID (uid or USR-code), name, or email, return that exact user and summarize what they bought, sold, delivered, carted (including unpurchased items), viewed, or deleted.
-2. If the admin asks for someone's highest bought, sold, or delivered product, state the exact product name and naira amount / count in "answer" and "highlightLabel"/"highlightValue", and include the user in "matchedUsers".
-3. If the admin describes a product or activity they remember (e.g. "who sells laptops" or "who delivered sneakers" or "who added watches to cart"), return every matching user in "matchedUsers".
-4. Always provide exact uid & userCode from context so the UI can open their full dossier modal.`,
-              },
-            ],
-          },
-        ],
-        config: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
+Candidate Users JSON (complete valid records):
+${boundedCandidatesJson}`,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
             properties: {
-              answer: { type: Type.STRING },
+              answer: { type: "string" },
               matchedUsers: {
-                type: Type.ARRAY,
+                type: "array",
                 items: {
-                  type: Type.OBJECT,
+                  type: "object",
                   properties: {
-                    uid: { type: Type.STRING },
-                    userCode: { type: Type.STRING },
-                    displayName: { type: Type.STRING },
-                    email: { type: Type.STRING },
-                    role: { type: Type.STRING },
-                    isDeleted: { type: Type.BOOLEAN },
-                    reason: { type: Type.STRING },
-                    highlightLabel: { type: Type.STRING },
-                    highlightValue: { type: Type.STRING },
-                    totalSpent: { type: Type.NUMBER },
-                    totalRevenue: { type: Type.NUMBER },
+                    uid: { type: "string" },
+                    userCode: { type: "string" },
+                    displayName: { type: "string" },
+                    email: { type: "string" },
+                    role: { type: "string" },
+                    isDeleted: { type: "boolean" },
+                    reason: { type: "string" },
+                    highlightLabel: { type: "string" },
+                    highlightValue: { type: "string" },
+                    totalSpent: { type: "number" },
+                    totalRevenue: { type: "number" },
                   },
                   required: ["uid", "userCode", "displayName", "reason"],
                 },
               },
               followUpSuggestions: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
+                type: "array",
+                items: { type: "string" },
               },
             },
             required: ["answer", "matchedUsers"],
@@ -11423,19 +11451,91 @@ Instructions:
         },
       });
 
-      const parsed = JSON.parse(response.text || "{}");
+      const parsed = JSON.parse(String(interaction.output_text || "{}").trim() || "{}");
+
+      // Post-AI Ground-Truth Verification & Guardrail Enforcement
+      const byUid = new Map<string, AdminAiUserRecord>();
+      const byCode = new Map<string, AdminAiUserRecord>();
+      const byEmail = new Map<string, AdminAiUserRecord>();
+      contextList.forEach((u) => {
+        if (u.uid) byUid.set(String(u.uid), u);
+        if (u.userCode) byCode.set(String(u.userCode).toLowerCase(), u);
+        if (u.email) byEmail.set(String(u.email).toLowerCase(), u);
+      });
+
+      const verifiedMatches: any[] = [];
+      const seenUids = new Set<string>();
+      const rawMatched = Array.isArray(parsed.matchedUsers) ? parsed.matchedUsers : [];
+
+      for (const aiUser of rawMatched) {
+        const gt =
+          byUid.get(String(aiUser?.uid || "")) ||
+          byCode.get(String(aiUser?.userCode || "").toLowerCase()) ||
+          byEmail.get(String(aiUser?.email || "").toLowerCase());
+
+        if (!gt) continue;
+        const gtUid = String(gt.uid);
+        if (seenUids.has(gtUid)) continue;
+
+        // Enforce strict filter guardrail so AI can NEVER leak false positives
+        if (analysis.strictFilterActive && !analysis.strictCandidateUids.has(gtUid)) {
+          continue;
+        }
+
+        seenUids.add(gtUid);
+        const fallbackFormatted = formatMatchedUser(gt, cleanPrompt);
+        verifiedMatches.push({
+          ...fallbackFormatted,
+          reason:
+            typeof aiUser?.reason === "string" && aiUser.reason.trim()
+              ? aiUser.reason.trim()
+              : fallbackFormatted.reason,
+          highlightLabel:
+            typeof aiUser?.highlightLabel === "string" && aiUser.highlightLabel.trim()
+              ? aiUser.highlightLabel.trim()
+              : fallbackFormatted.highlightLabel,
+          highlightValue:
+            typeof aiUser?.highlightValue === "string" && aiUser.highlightValue.trim()
+              ? aiUser.highlightValue.trim()
+              : fallbackFormatted.highlightValue,
+        });
+        if (verifiedMatches.length >= 30) break;
+      }
+
+      // Ensure strict matches omitted by AI are still surfaced up to 30 results
+      if (analysis.strictFilterActive && verifiedMatches.length < Math.min(30, analysis.formattedMatches.length)) {
+        for (const strictUser of analysis.formattedMatches) {
+          if (!seenUids.has(strictUser.uid)) {
+            seenUids.add(strictUser.uid);
+            verifiedMatches.push(strictUser);
+            if (verifiedMatches.length >= 30) break;
+          }
+        }
+      }
+
+      const finalAnswer =
+        typeof parsed.answer === "string" && parsed.answer.trim()
+          ? parsed.answer.trim()
+          : analysis.answer;
+
       return res.status(200).json({
         success: true,
-        answer: parsed.answer || "Analysis complete.",
-        matchedUsers: Array.isArray(parsed.matchedUsers) ? parsed.matchedUsers : [],
-        followUpSuggestions: Array.isArray(parsed.followUpSuggestions) ? parsed.followUpSuggestions : [],
+        answer: finalAnswer,
+        matchedUsers: verifiedMatches,
+        totalMatchCount: analysis.strictFilterActive
+          ? analysis.totalMatchCount
+          : Math.max(verifiedMatches.length, analysis.totalMatchCount),
+        followUpSuggestions:
+          Array.isArray(parsed.followUpSuggestions) && parsed.followUpSuggestions.length > 0
+            ? parsed.followUpSuggestions
+            : analysis.followUpSuggestions,
         provider: "gemini-4-hydrogen",
       });
     } catch (aiErr: any) {
-      console.warn("[ADMIN AI QUERY] Falling back to deterministic index:", aiErr?.message || aiErr);
+      console.warn("[ADMIN AI QUERY] Falling back to strict local index:", aiErr?.message || aiErr);
       return res.status(200).json({
         success: true,
-        ...runDeterministicSearch(cleanPrompt),
+        ...buildFallbackPayload(),
         provider: "local-index",
       });
     }
