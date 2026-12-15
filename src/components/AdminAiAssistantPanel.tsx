@@ -19,7 +19,17 @@ import {
   Pencil,
   History,
   ArrowLeft,
-  ChevronRight
+  ChevronRight,
+  Mic,
+  Square,
+  Phone,
+  PhoneOff,
+  MicOff,
+  Volume2,
+  MessageCircle,
+  Copy,
+  Navigation,
+  RefreshCw
 } from "lucide-react";
 import {
   collection,
@@ -51,6 +61,11 @@ import {
 } from "../utils/vendorVerification";
 import { isLogisticsCompanyProfileComplete } from "../utils/logisticsDeduplication";
 import { getLogisticsDepositBalance, isLogisticsDepositPaid } from "../../shared/pricingFees";
+import {
+  DirectAdminTarget,
+  DossierFocusArea,
+  DossierSectionId
+} from "../../shared/adminIntelligenceFilter";
 import { cn } from "../lib/utils";
 
 const MAX_PROMPTS_PER_CHAT = 10;
@@ -75,14 +90,21 @@ export interface MatchedAiUser {
   highlightValue?: string;
   totalSpent?: number;
   totalRevenue?: number;
+  directSection?: DossierSectionId;
+  directSectionLabel?: string;
+  directFocusArea?: DossierFocusArea;
+  directSearchQuery?: string;
+  directUrlPath?: string;
 }
 
 interface ChatTurn {
   id: string;
   role: "user" | "assistant";
   text: string;
+  isVoiceNote?: boolean;
   matchedUsers?: MatchedAiUser[];
   totalMatchCount?: number;
+  directTargets?: DirectAdminTarget[];
   followUpSuggestions?: string[];
   error?: boolean;
   createdAt?: string;
@@ -101,6 +123,41 @@ interface AdminAiChatSession {
   updatedAt: string;
 }
 
+interface TommzyStatusSnapshot {
+  aiName: string;
+  primaryWhatsAppNumberDisplay: string;
+  authorizedWhatsAppNumbers: string[];
+  syncedUsersCount: number;
+  snapshotUpdatedAt: string | null;
+  metaCloudConfigured: boolean;
+  twilioConfigured: boolean;
+  businessWhatsAppNumber: string;
+  webhookUrls: {
+    metaWhatsApp: string;
+    twilioWhatsApp: string;
+    twilioVoiceCall: string;
+    webSocketCall: string;
+  };
+  recentWhatsAppLogs: Array<{
+    id: string;
+    channel: string;
+    fromPhone: string;
+    inputType: string;
+    promptText: string;
+    answerText: string;
+    matchedCount: number;
+    matchedUsers: Array<{
+      uid: string;
+      userCode: string;
+      displayName: string;
+      role: string;
+      directUrlPath?: string;
+    }>;
+    directTargets: DirectAdminTarget[];
+    createdAt: string;
+  }>;
+}
+
 interface AdminAiAssistantPanelProps {
   currentUser?: any;
   users: UserProfile[];
@@ -113,28 +170,37 @@ interface AdminAiAssistantPanelProps {
   logisticsCompanies?: LogisticsCompany[];
   logisticsDefaults?: LogisticsDefaultRecord[];
   moderationLogs?: any[];
-  onInspectUserById: (uid: string) => void;
+  onInspectUserById: (
+    uid: string,
+    options?: {
+      section?: DossierSectionId;
+      search?: string;
+      focusArea?: DossierFocusArea;
+    }
+  ) => void;
+  onNavigateAdminTarget?: (target: DirectAdminTarget) => void;
+  autoStartCall?: boolean;
 }
 
 const SUGGESTED_PROMPTS = [
   "Show users with no verification across buyers, sellers, and delivery",
   "Find all users that are reported and list their reasons",
-  "Show delivery companies missing verification or ₦5,000 deposit",
-  "Who are our top spenders and suspended or banned accounts?"
+  "Show buyers who put items on their wishlist",
+  "Show delivery companies missing verification or ₦5,000 deposit"
 ];
 
 function createWelcomeTurn(): ChatTurn {
   return {
     id: "welcome",
     role: "assistant",
-    text: "Ask anything across buyers, sellers, delivery partners, and deleted archives. Every conversation is saved automatically, and at 10 prompts the session is grouped under a descriptive title while starting a fresh chat.",
+    text: "Hi, I'm Tommzy — your Shopiversity Intelligence assistant. Ask me by typing, tapping the voice note mic, calling Tommzy live, or messaging from your WhatsApp (08147204142). I will show the matching user(s) and give direct jump buttons straight to what you asked about. Every chat saves automatically and groups into a titled archive every 10 prompts.",
     followUpSuggestions: SUGGESTED_PROMPTS
   };
 }
 
 function derivePreviewTitle(firstPrompt: string): string {
   const clean = String(firstPrompt || "").replace(/\s+/g, " ").trim();
-  if (!clean) return "Admin Intelligence Chat";
+  if (!clean) return "Tommzy Intelligence Chat";
   return clean.length > 56 ? `${clean.slice(0, 53).trim()}...` : clean;
 }
 
@@ -145,11 +211,11 @@ function buildLocalGroupTitle(prompts: string[]): string {
   if (/\bverif|unverified/.test(joined)) topics.push("Verification Audit");
   if (/\bdeliver|logistics|courier|deposit/.test(joined)) topics.push("Logistics & Deposits");
   if (/\bseller|vendor|sold/.test(joined)) topics.push("Seller Activity");
-  if (/\bbuyer|bought|spent|cart/.test(joined)) topics.push("Buyer Activity");
+  if (/\bbuyer|bought|spent|cart|wishlist/.test(joined)) topics.push("Buyer Activity");
   if (/\bsuspend|ban|strike|default|dispute/.test(joined)) topics.push("Moderation & Defaults");
   if (/\bdeleted|archive/.test(joined)) topics.push("Deleted Archives");
   if (topics.length > 0) return topics.slice(0, 3).join(" & ");
-  return derivePreviewTitle(prompts[0] || "Admin Intelligence Group");
+  return derivePreviewTitle(prompts[0] || "Tommzy Intelligence Group");
 }
 
 function sanitizeTurnForFirestore(turn: ChatTurn) {
@@ -173,7 +239,28 @@ function sanitizeTurnForFirestore(turn: ChatTurn) {
         highlightLabel: String(mu.highlightLabel || "").slice(0, 80),
         highlightValue: String(mu.highlightValue || "").slice(0, 160),
         totalSpent: Number(mu.totalSpent || 0),
-        totalRevenue: Number(mu.totalRevenue || 0)
+        totalRevenue: Number(mu.totalRevenue || 0),
+        directSection: mu.directSection || "all",
+        directSectionLabel: String(mu.directSectionLabel || "Open User Dossier").slice(0, 80),
+        directFocusArea: mu.directFocusArea || "overview",
+        directSearchQuery: String(mu.directSearchQuery || "").slice(0, 80),
+        directUrlPath: String(mu.directUrlPath || "").slice(0, 220)
+      }))
+    : [];
+
+  const sanitizedTargets = Array.isArray(turn.directTargets)
+    ? turn.directTargets.slice(0, 6).map((t) => ({
+        type: t.type,
+        label: String(t.label || "").slice(0, 140),
+        uid: t.uid ? String(t.uid) : "",
+        userCode: t.userCode ? String(t.userCode) : "",
+        displayName: t.displayName ? String(t.displayName).slice(0, 120) : "",
+        section: t.section || "all",
+        focusArea: t.focusArea || "overview",
+        adminTab: t.adminTab ? String(t.adminTab) : "",
+        userCategoryFilter: t.userCategoryFilter ? String(t.userCategoryFilter) : "",
+        searchQuery: t.searchQuery ? String(t.searchQuery).slice(0, 80) : "",
+        urlPath: String(t.urlPath || "").slice(0, 240)
       }))
     : [];
 
@@ -181,14 +268,49 @@ function sanitizeTurnForFirestore(turn: ChatTurn) {
     id: String(turn.id || `m_${Date.now()}`),
     role: turn.role,
     text: String(turn.text || "").slice(0, 8000),
+    isVoiceNote: Boolean(turn.isVoiceNote),
     matchedUsers: sanitizedUsers,
     totalMatchCount: typeof turn.totalMatchCount === "number" ? turn.totalMatchCount : sanitizedUsers.length,
+    directTargets: sanitizedTargets,
     followUpSuggestions: Array.isArray(turn.followUpSuggestions)
       ? turn.followUpSuggestions.slice(0, 5).map((s) => String(s))
       : [],
     error: Boolean(turn.error),
     createdAt: turn.createdAt || new Date().toISOString()
   };
+}
+
+function arrayBufferToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function float32ToPcm16Base64(float32: Float32Array): string {
+  const buf = new ArrayBuffer(float32.length * 2);
+  const view = new DataView(buf);
+  for (let i = 0; i < float32.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, float32[i]));
+    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+  }
+  return arrayBufferToBase64(new Uint8Array(buf));
+}
+
+function pcm16Base64ToFloat32(b64: string): Float32Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const view = new DataView(bytes.buffer);
+  const out = new Float32Array(bytes.byteLength / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  return out;
 }
 
 export default function AdminAiAssistantPanel({
@@ -203,13 +325,55 @@ export default function AdminAiAssistantPanel({
   logisticsCompanies = [],
   logisticsDefaults = [],
   moderationLogs = [],
-  onInspectUserById
+  onInspectUserById,
+  onNavigateAdminTarget,
+  autoStartCall = false
 }: AdminAiAssistantPanelProps) {
   const adminUid = String(auth.currentUser?.uid || currentUser?.uid || currentUser?.id || "").trim();
   const adminEmail = String(auth.currentUser?.email || currentUser?.email || "").trim();
 
   const [queryText, setQueryText] = React.useState("");
   const [loading, setLoading] = React.useState(false);
+  const [autoJumpDirect, setAutoJumpDirect] = React.useState(false);
+  const [autoSpeakReplies, setAutoSpeakReplies] = React.useState(false);
+  const [playingTurnId, setPlayingTurnId] = React.useState<string | null>(null);
+
+  // Voice Note Recording State
+  const [isRecordingVoiceNote, setIsRecordingVoiceNote] = React.useState(false);
+  const [voiceNoteSeconds, setVoiceNoteSeconds] = React.useState(0);
+  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
+  const audioChunksRef = React.useRef<Blob[]>([]);
+  const mediaStreamRef = React.useRef<MediaStream | null>(null);
+  const voiceTimerRef = React.useRef<number | null>(null);
+
+  // Real-Time Live Phone Call State (WebSocket + Gemini Live)
+  const [callState, setCallState] = React.useState<"idle" | "connecting" | "active">("idle");
+  const [callMuted, setCallMuted] = React.useState(false);
+  const [callSeconds, setCallSeconds] = React.useState(0);
+  const [callTranscriptLines, setCallTranscriptLines] = React.useState<Array<{ speaker: "You" | "Tommzy"; text: string }>>([]);
+  const [callMatches, setCallMatches] = React.useState<MatchedAiUser[]>([]);
+  const [callDirectTargets, setCallDirectTargets] = React.useState<DirectAdminTarget[]>([]);
+  const [callError, setCallError] = React.useState<string | null>(null);
+
+  const callWsRef = React.useRef<WebSocket | null>(null);
+  const callMutedRef = React.useRef(false);
+  const callInputCtxRef = React.useRef<AudioContext | null>(null);
+  const callOutputCtxRef = React.useRef<AudioContext | null>(null);
+  const callMicStreamRef = React.useRef<MediaStream | null>(null);
+  const callProcessorRef = React.useRef<ScriptProcessorNode | null>(null);
+  const callNextStartTimeRef = React.useRef(0);
+  const callActiveSourcesRef = React.useRef<AudioBufferSourceNode[]>([]);
+  const callDurationTimerRef = React.useRef<number | null>(null);
+  const autoCallStartedRef = React.useRef(false);
+
+  // WhatsApp Bridge Drawer State
+  const [showWhatsAppPanel, setShowWhatsAppPanel] = React.useState(false);
+  const [waStatus, setWaStatus] = React.useState<TommzyStatusSnapshot | null>(null);
+  const [waLoading, setWaLoading] = React.useState(false);
+  const [waTestInput, setWaTestInput] = React.useState("");
+  const [waSendReal, setWaSendReal] = React.useState(false);
+  const [waTestPreview, setWaTestPreview] = React.useState<string | null>(null);
+  const [waCopiedKey, setWaCopiedKey] = React.useState<string | null>(null);
 
   // Persistent Chat History & 10-Prompt Grouping State
   const [sessions, setSessions] = React.useState<AdminAiChatSession[]>([]);
@@ -232,8 +396,13 @@ export default function AdminAiAssistantPanel({
 
   const hasInitialHydratedRef = React.useRef(false);
   const threadScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const activeAudioElRef = React.useRef<HTMLAudioElement | null>(null);
 
-  // Subscribe to saved admin AI conversations & grouped chats from Firestore
+  React.useEffect(() => {
+    callMutedRef.current = callMuted;
+  }, [callMuted]);
+
+  // Subscribe to saved Tommzy conversations & grouped chats from Firestore
   React.useEffect(() => {
     if (!adminUid) {
       setSessionsLoading(false);
@@ -297,14 +466,8 @@ export default function AdminAiAssistantPanel({
     return () => unsubscribe();
   }, [adminUid]);
 
-  const ongoingChats = React.useMemo(
-    () => sessions.filter((s) => !s.isGrouped),
-    [sessions]
-  );
-  const groupedChats = React.useMemo(
-    () => sessions.filter((s) => s.isGrouped),
-    [sessions]
-  );
+  const ongoingChats = React.useMemo(() => sessions.filter((s) => !s.isGrouped), [sessions]);
+  const groupedChats = React.useMemo(() => sessions.filter((s) => s.isGrouped), [sessions]);
 
   const viewedSession = React.useMemo(
     () => (viewingSessionId ? sessions.find((s) => s.id === viewingSessionId) || null : null),
@@ -313,9 +476,7 @@ export default function AdminAiAssistantPanel({
 
   const displayedMessages = React.useMemo(() => {
     if (viewedSession) {
-      return viewedSession.messages.length > 0
-        ? viewedSession.messages
-        : [createWelcomeTurn()];
+      return viewedSession.messages.length > 0 ? viewedSession.messages : [createWelcomeTurn()];
     }
     return messages;
   }, [viewedSession, messages]);
@@ -868,6 +1029,122 @@ export default function AdminAiAssistantPanel({
     moderationLogs
   ]);
 
+  // Keep server-side Tommzy snapshot warm so WhatsApp (+234 814 720 4142) & voice calls answer accurately
+  React.useEffect(() => {
+    if (!adminUid || users.length === 0) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+        if (!idToken) return;
+        const dataset = buildCompactUserContext();
+        await fetch("/api/admin/tommzy-sync", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`
+          },
+          body: JSON.stringify({ usersContext: dataset })
+        });
+      } catch {
+        // Silent background sync
+      }
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [adminUid, users.length, deletedArchives.length, reports.length, orders.length, buildCompactUserContext]);
+
+  const fetchWhatsAppStatus = React.useCallback(async () => {
+    setWaLoading(true);
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) return;
+      const res = await fetch("/api/admin/tommzy-status", {
+        headers: { Authorization: `Bearer ${idToken}` }
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setWaStatus(data);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setWaLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (showWhatsAppPanel) {
+      void fetchWhatsAppStatus();
+    }
+  }, [showWhatsAppPanel, fetchWhatsAppStatus]);
+
+  const handleOpenMatchedUserDirect = (mu: MatchedAiUser) => {
+    onInspectUserById(mu.uid, {
+      section: mu.directSection || "all",
+      search: mu.directSearchQuery || "",
+      focusArea: mu.directFocusArea || "overview"
+    });
+  };
+
+  const handleExecuteDirectTarget = (target: DirectAdminTarget) => {
+    if (target.type === "dossier" && target.uid) {
+      onInspectUserById(target.uid, {
+        section: target.section || "all",
+        search: target.searchQuery || "",
+        focusArea: target.focusArea || "overview"
+      });
+      return;
+    }
+    if (onNavigateAdminTarget) {
+      onNavigateAdminTarget(target);
+    }
+  };
+
+  const playAudioBase64Wav = (b64: string, turnId: string) => {
+    try {
+      if (activeAudioElRef.current) {
+        activeAudioElRef.current.pause();
+        activeAudioElRef.current = null;
+      }
+      const audio = new Audio(`data:audio/wav;base64,${b64}`);
+      activeAudioElRef.current = audio;
+      setPlayingTurnId(turnId);
+      audio.onended = () => setPlayingTurnId((prev) => (prev === turnId ? null : prev));
+      audio.onerror = () => setPlayingTurnId((prev) => (prev === turnId ? null : prev));
+      void audio.play().catch(() => setPlayingTurnId(null));
+    } catch {
+      setPlayingTurnId(null);
+    }
+  };
+
+  const handleSpeakTurn = async (turn: ChatTurn) => {
+    if (playingTurnId === turn.id && activeAudioElRef.current) {
+      activeAudioElRef.current.pause();
+      activeAudioElRef.current = null;
+      setPlayingTurnId(null);
+      return;
+    }
+    setPlayingTurnId(turn.id);
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const res = await fetch("/api/admin/tommzy-tts", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        },
+        body: JSON.stringify({ text: turn.text })
+      });
+      const data = await res.json();
+      if (res.ok && data?.audioBase64) {
+        playAudioBase64Wav(data.audioBase64, turn.id);
+      } else {
+        setPlayingTurnId(null);
+      }
+    } catch {
+      setPlayingTurnId(null);
+    }
+  };
+
   const generateGroupTitleForPrompts = async (
     promptsList: string[],
     idToken: string | null
@@ -917,7 +1194,7 @@ export default function AdminAiAssistantPanel({
       id: sessionId,
       adminUid,
       adminEmail: adminEmail || "",
-      title: String(options.title || "Admin Intelligence Chat").slice(0, 200),
+      title: String(options.title || "Tommzy Intelligence Chat").slice(0, 200),
       promptCount,
       isGrouped: Boolean(options.isGrouped),
       groupedAt: options.groupedAt ?? null,
@@ -930,6 +1207,46 @@ export default function AdminAiAssistantPanel({
       await setDoc(doc(db, "admin_ai_chats", sessionId), payload);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `admin_ai_chats/${sessionId}`);
+    }
+  };
+
+  const finalizeAndPersistAssistantTurn = async (
+    sessionDocId: string,
+    sessionCreatedAt: string,
+    baseTitle: string,
+    withUserMessages: ChatTurn[],
+    finalizedTurn: ChatTurn,
+    idToken: string | null
+  ) => {
+    const updatedTurns = [...withUserMessages, finalizedTurn];
+    const userPromptsList = updatedTurns.filter((m) => m.role === "user").map((m) => m.text);
+    const reachedTenPrompts = userPromptsList.length >= MAX_PROMPTS_PER_CHAT;
+
+    if (reachedTenPrompts) {
+      const groupTitle = await generateGroupTitleForPrompts(userPromptsList, idToken);
+      const nowIso = new Date().toISOString();
+      await persistSessionSnapshot(sessionDocId, updatedTurns, {
+        title: groupTitle,
+        isGrouped: true,
+        groupedAt: nowIso,
+        existingCreatedAt: sessionCreatedAt
+      });
+
+      setActiveSessionId(null);
+      setMessages([createWelcomeTurn()]);
+      setRecentlyGroupedNotice({
+        groupId: sessionDocId,
+        title: groupTitle,
+        lastAnswerPreview: finalizedTurn.text
+      });
+    } else {
+      setMessages([createWelcomeTurn(), ...updatedTurns]);
+      await persistSessionSnapshot(sessionDocId, updatedTurns, {
+        title: baseTitle,
+        isGrouped: false,
+        groupedAt: null,
+        existingCreatedAt: sessionCreatedAt
+      });
     }
   };
 
@@ -1059,6 +1376,18 @@ export default function AdminAiAssistantPanel({
     }
   };
 
+  const maybeAutoJumpToDirectResult = (
+    matchedUsers: MatchedAiUser[],
+    directTargets: DirectAdminTarget[]
+  ) => {
+    if (!autoJumpDirect) return;
+    if (matchedUsers.length === 1) {
+      handleOpenMatchedUserDirect(matchedUsers[0]);
+    } else if (directTargets.length > 0 && directTargets[0].type === "admin_tab") {
+      handleExecuteDirectTarget(directTargets[0]);
+    }
+  };
+
   const submitQuery = async (promptToSend?: string) => {
     const cleanPrompt = (promptToSend ?? queryText).trim();
     if (!cleanPrompt || loading) return;
@@ -1093,7 +1422,6 @@ export default function AdminAiAssistantPanel({
     if (!promptToSend) setQueryText("");
     setLoading(true);
 
-    // Save prompt immediately so conversation is never lost
     void persistSessionSnapshot(sessionDocId, withUserMessages, {
       title: baseTitle,
       isGrouped: false,
@@ -1103,6 +1431,8 @@ export default function AdminAiAssistantPanel({
 
     let finalizedTurn: ChatTurn;
     let idToken: string | null = null;
+    let resolvedMatches: MatchedAiUser[] = [];
+    let resolvedTargets: DirectAdminTarget[] = [];
 
     try {
       idToken = await auth.currentUser?.getIdToken().catch(() => null);
@@ -1122,16 +1452,20 @@ export default function AdminAiAssistantPanel({
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || "Unable to process intelligence query");
+        throw new Error(data.error || "Unable to process Tommzy intelligence query");
       }
+
+      resolvedMatches = Array.isArray(data.matchedUsers) ? data.matchedUsers : [];
+      resolvedTargets = Array.isArray(data.directTargets) ? data.directTargets : [];
 
       finalizedTurn = {
         id: `a_${Date.now()}`,
         role: "assistant",
-        text: data.answer || "Here is what I found across your user records.",
-        matchedUsers: Array.isArray(data.matchedUsers) ? data.matchedUsers : [],
+        text: data.answer || "Here is what Tommzy found across your user records.",
+        matchedUsers: resolvedMatches,
         totalMatchCount:
           typeof data.totalMatchCount === "number" ? data.totalMatchCount : undefined,
+        directTargets: resolvedTargets,
         followUpSuggestions: Array.isArray(data.followUpSuggestions)
           ? data.followUpSuggestions
           : [],
@@ -1141,50 +1475,444 @@ export default function AdminAiAssistantPanel({
       finalizedTurn = {
         id: `e_${Date.now()}`,
         role: "assistant",
-        text: err?.message || "Failed to query AI intelligence service.",
+        text: err?.message || "Failed to query Tommzy intelligence service.",
         error: true,
         createdAt: new Date().toISOString()
       };
     }
 
-    const updatedTurns = [...withUserMessages, finalizedTurn];
-    const userPromptsList = updatedTurns.filter((m) => m.role === "user").map((m) => m.text);
-    const reachedTenPrompts = userPromptsList.length >= MAX_PROMPTS_PER_CHAT;
-
     try {
-      if (reachedTenPrompts) {
-        // Reached 10 prompts: group into a generated title, save persistently, and start a brand-new chat!
-        const groupTitle = await generateGroupTitleForPrompts(userPromptsList, idToken);
-        const nowIso = new Date().toISOString();
-        await persistSessionSnapshot(sessionDocId, updatedTurns, {
-          title: groupTitle,
-          isGrouped: true,
-          groupedAt: nowIso,
-          existingCreatedAt: sessionCreatedAt
-        });
-
-        setActiveSessionId(null);
-        setMessages([createWelcomeTurn()]);
-        setRecentlyGroupedNotice({
-          groupId: sessionDocId,
-          title: groupTitle,
-          lastAnswerPreview: finalizedTurn.text
-        });
-      } else {
-        setMessages([createWelcomeTurn(), ...updatedTurns]);
-        await persistSessionSnapshot(sessionDocId, updatedTurns, {
-          title: baseTitle,
-          isGrouped: false,
-          groupedAt: null,
-          existingCreatedAt: sessionCreatedAt
-        });
+      await finalizeAndPersistAssistantTurn(
+        sessionDocId,
+        sessionCreatedAt,
+        baseTitle,
+        withUserMessages,
+        finalizedTurn,
+        idToken
+      );
+      if (autoSpeakReplies && !finalizedTurn.error) {
+        void handleSpeakTurn(finalizedTurn);
       }
+      maybeAutoJumpToDirectResult(resolvedMatches, resolvedTargets);
     } catch (persistErr: any) {
-      setMessages([createWelcomeTurn(), ...updatedTurns]);
+      setMessages([createWelcomeTurn(), ...withUserMessages, finalizedTurn]);
       setChatActionError(persistErr?.message || "Conversation updated locally, but cloud save failed.");
     } finally {
       setLoading(false);
     }
+  };
+
+  // Website Voice Note Recording & Submission
+  const cleanupVoiceRecorder = () => {
+    if (voiceTimerRef.current) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    setIsRecordingVoiceNote(false);
+    setVoiceNoteSeconds(0);
+  };
+
+  React.useEffect(() => {
+    return () => {
+      cleanupVoiceRecorder();
+    };
+  }, []);
+
+  const startVoiceNoteRecording = async () => {
+    if (loading || isRecordingVoiceNote || callState !== "idle") return;
+    setChatActionError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (evt) => {
+        if (evt.data && evt.data.size > 0) {
+          audioChunksRef.current.push(evt.data);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecordingVoiceNote(true);
+      setVoiceNoteSeconds(0);
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceNoteSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err: any) {
+      setChatActionError(
+        err?.message || "Microphone access is required to record a voice note for Tommzy."
+      );
+      cleanupVoiceRecorder();
+    }
+  };
+
+  const cancelVoiceNoteRecording = () => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      }
+    } catch {
+      // Ignore
+    }
+    cleanupVoiceRecorder();
+  };
+
+  const stopAndSendVoiceNote = () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder) return;
+
+    recorder.onstop = async () => {
+      const mimeType = recorder.mimeType || "audio/webm";
+      const blob = new Blob(audioChunksRef.current, { type: mimeType });
+      cleanupVoiceRecorder();
+
+      if (blob.size < 200) {
+        setChatActionError("Voice note was too short. Tap the mic and speak clearly.");
+        return;
+      }
+
+      setViewingSessionId(null);
+      setRecentlyGroupedNotice(null);
+      setLoading(true);
+      setChatActionError(null);
+
+      try {
+        const buffer = await blob.arrayBuffer();
+        const audioBase64 = arrayBufferToBase64(new Uint8Array(buffer));
+        const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+        const userDataset = buildCompactUserContext();
+
+        const res = await fetch("/api/admin/tommzy-voice-note", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+          },
+          body: JSON.stringify({
+            audioBase64,
+            mimeType,
+            usersContext: userDataset,
+            includeAudioReply: autoSpeakReplies
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Tommzy could not transcribe your voice note.");
+        }
+
+        const transcriptText = String(data.transcript || "Voice Note Question").trim();
+        const existingActiveSession = activeSessionId
+          ? sessions.find((s) => s.id === activeSessionId && !s.isGrouped)
+          : undefined;
+        const currentNonWelcome = messages.filter((m) => m.id !== "welcome");
+        const sessionDocId =
+          activeSessionId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const sessionCreatedAt = existingActiveSession?.createdAt || new Date().toISOString();
+
+        const userTurn: ChatTurn = {
+          id: `u_${Date.now()}`,
+          role: "user",
+          text: transcriptText,
+          isVoiceNote: true,
+          createdAt: new Date().toISOString()
+        };
+
+        const withUserMessages = [...currentNonWelcome, userTurn];
+        const baseTitle =
+          existingActiveSession?.title ||
+          derivePreviewTitle(withUserMessages.find((m) => m.role === "user")?.text || transcriptText);
+
+        const resolvedMatches: MatchedAiUser[] = Array.isArray(data.matchedUsers)
+          ? data.matchedUsers
+          : [];
+        const resolvedTargets: DirectAdminTarget[] = Array.isArray(data.directTargets)
+          ? data.directTargets
+          : [];
+
+        const assistantTurn: ChatTurn = {
+          id: `a_${Date.now() + 1}`,
+          role: "assistant",
+          text: data.answer || "Here is what Tommzy found from your voice note.",
+          matchedUsers: resolvedMatches,
+          totalMatchCount:
+            typeof data.totalMatchCount === "number" ? data.totalMatchCount : undefined,
+          directTargets: resolvedTargets,
+          followUpSuggestions: Array.isArray(data.followUpSuggestions)
+            ? data.followUpSuggestions
+            : [],
+          createdAt: new Date().toISOString()
+        };
+
+        setActiveSessionId(sessionDocId);
+        await finalizeAndPersistAssistantTurn(
+          sessionDocId,
+          sessionCreatedAt,
+          baseTitle,
+          withUserMessages,
+          assistantTurn,
+          idToken
+        );
+
+        if (data.replyAudioBase64) {
+          playAudioBase64Wav(data.replyAudioBase64, assistantTurn.id);
+        }
+        maybeAutoJumpToDirectResult(resolvedMatches, resolvedTargets);
+      } catch (err: any) {
+        setChatActionError(err?.message || "Failed to send voice note to Tommzy.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    try {
+      recorder.stop();
+    } catch {
+      cleanupVoiceRecorder();
+    }
+  };
+
+  // Real-Time Phone Call with Tommzy on Website (/ws/tommzy-call)
+  const stopTommzyCall = React.useCallback(() => {
+    if (callDurationTimerRef.current) {
+      window.clearInterval(callDurationTimerRef.current);
+      callDurationTimerRef.current = null;
+    }
+    callActiveSourcesRef.current.forEach((src) => {
+      try {
+        src.stop();
+      } catch {
+        // Ignore
+      }
+    });
+    callActiveSourcesRef.current = [];
+    callNextStartTimeRef.current = 0;
+
+    if (callProcessorRef.current) {
+      try {
+        callProcessorRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      callProcessorRef.current = null;
+    }
+    if (callMicStreamRef.current) {
+      callMicStreamRef.current.getTracks().forEach((t) => t.stop());
+      callMicStreamRef.current = null;
+    }
+    if (callInputCtxRef.current) {
+      void callInputCtxRef.current.close().catch(() => {});
+      callInputCtxRef.current = null;
+    }
+    if (callOutputCtxRef.current) {
+      void callOutputCtxRef.current.close().catch(() => {});
+      callOutputCtxRef.current = null;
+    }
+    if (callWsRef.current) {
+      try {
+        callWsRef.current.close();
+      } catch {
+        // Ignore
+      }
+      callWsRef.current = null;
+    }
+    setCallState("idle");
+    setCallSeconds(0);
+    setCallMuted(false);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      stopTommzyCall();
+    };
+  }, [stopTommzyCall]);
+
+  const schedulePlaybackPcm24k = (b64: string) => {
+    const ctx = callOutputCtxRef.current;
+    if (!ctx || !b64) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const floats = pcm16Base64ToFloat32(b64);
+    const audioBuf = ctx.createBuffer(1, floats.length, 24000);
+    audioBuf.copyToChannel(floats, 0);
+
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(ctx.destination);
+
+    const now = ctx.currentTime;
+    const startAt = Math.max(now, callNextStartTimeRef.current);
+    src.start(startAt);
+    callNextStartTimeRef.current = startAt + audioBuf.duration;
+
+    callActiveSourcesRef.current.push(src);
+    src.onended = () => {
+      callActiveSourcesRef.current = callActiveSourcesRef.current.filter((s) => s !== src);
+    };
+  };
+
+  const startTommzyCall = React.useCallback(async () => {
+    if (callState !== "idle") return;
+    setCallError(null);
+    setCallState("connecting");
+    setCallTranscriptLines([]);
+    setCallMatches([]);
+    setCallDirectTargets([]);
+
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        throw new Error("Admin sign-in is required to call Tommzy.");
+      }
+
+      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      callMicStreamRef.current = micStream;
+
+      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      const outputCtx = new AudioContext({ sampleRate: 24000 });
+      callInputCtxRef.current = inputCtx;
+      callOutputCtxRef.current = outputCtx;
+      callNextStartTimeRef.current = 0;
+
+      const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${wsProto}//${window.location.host}/ws/tommzy-call?token=${encodeURIComponent(idToken)}`);
+      callWsRef.current = ws;
+
+      ws.onopen = () => {
+        const dataset = buildCompactUserContext();
+        ws.send(JSON.stringify({ type: "context", usersContext: dataset }));
+
+        const source = inputCtx.createMediaStreamSource(micStream);
+        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+        callProcessorRef.current = processor;
+
+        source.connect(processor);
+        processor.connect(inputCtx.destination);
+
+        processor.onaudioprocess = (evt) => {
+          if (callMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+          const channel = evt.inputBuffer.getChannelData(0);
+          const pcmB64 = float32ToPcm16Base64(channel);
+          ws.send(JSON.stringify({ type: "audio", data: pcmB64 }));
+        };
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "ready") {
+            setCallState("active");
+            callDurationTimerRef.current = window.setInterval(() => {
+              setCallSeconds((s) => s + 1);
+            }, 1000);
+          } else if (msg.type === "audio" && msg.data) {
+            schedulePlaybackPcm24k(msg.data);
+          } else if (msg.type === "interrupted") {
+            callActiveSourcesRef.current.forEach((s) => {
+              try {
+                s.stop();
+              } catch {
+                // Ignore
+              }
+            });
+            callActiveSourcesRef.current = [];
+            callNextStartTimeRef.current = 0;
+          } else if (msg.type === "inputTranscript" && msg.text) {
+            setCallTranscriptLines((prev) => [...prev.slice(-8), { speaker: "You", text: msg.text }]);
+          } else if (msg.type === "outputTranscript" && msg.text) {
+            setCallTranscriptLines((prev) => [...prev.slice(-8), { speaker: "Tommzy", text: msg.text }]);
+          } else if (msg.type === "intelligenceMatches") {
+            if (Array.isArray(msg.matchedUsers)) setCallMatches(msg.matchedUsers);
+            if (Array.isArray(msg.directTargets)) setCallDirectTargets(msg.directTargets);
+          } else if (msg.type === "error") {
+            setCallError(msg.message || "Call ended unexpectedly.");
+            stopTommzyCall();
+          } else if (msg.type === "closed") {
+            stopTommzyCall();
+          }
+        } catch {
+          // Ignore invalid packet
+        }
+      };
+
+      ws.onerror = () => {
+        setCallError("Live voice call connection failed. You can also ask Tommzy by voice note.");
+        stopTommzyCall();
+      };
+    } catch (err: any) {
+      setCallError(err?.message || "Unable to start live voice call with Tommzy.");
+      stopTommzyCall();
+    }
+  }, [callState, buildCompactUserContext, stopTommzyCall]);
+
+  React.useEffect(() => {
+    if (autoStartCall && !autoCallStartedRef.current && callState === "idle") {
+      autoCallStartedRef.current = true;
+      void startTommzyCall();
+    }
+  }, [autoStartCall, callState, startTommzyCall]);
+
+  const handleTestWhatsAppQuery = async () => {
+    const clean = waTestInput.trim();
+    if (!clean || loading) return;
+    setLoading(true);
+    setWaTestPreview(null);
+    setChatActionError(null);
+    try {
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const userDataset = buildCompactUserContext();
+      const res = await fetch("/api/admin/tommzy-whatsapp-simulate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        },
+        body: JSON.stringify({
+          prompt: clean,
+          usersContext: userDataset,
+          sendToRealWhatsApp: waSendReal
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "WhatsApp query failed.");
+      }
+      setWaTestPreview(data.formattedWhatsAppMessage || data.answer);
+      setWaTestInput("");
+      void fetchWhatsAppStatus();
+    } catch (err: any) {
+      setChatActionError(err?.message || "Could not run WhatsApp query.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyText = (val: string, key: string) => {
+    void navigator.clipboard?.writeText(val).catch(() => {});
+    setWaCopiedKey(key);
+    window.setTimeout(() => setWaCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+  };
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
   return (
@@ -1192,27 +1920,97 @@ export default function AdminAiAssistantPanel({
       {/* Top Header */}
       <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-zinc-950/60">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center shrink-0">
-            <Sparkles className="w-4 h-4" />
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500 to-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <Sparkles className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
-              AI User &amp; Product Intelligence
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight">
+                Tommzy
+              </h3>
+              <span className="px-2 py-0.5 rounded bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 text-[10px] font-bold uppercase tracking-wider">
+                Admin Intelligence
+              </span>
+            </div>
             <p className="text-xs text-slate-600 dark:text-zinc-400">
-              Persistent AI audit sessions · Auto-groups every 10 prompts into a saved titled chat
+              Direct dossier jumps · Website voice notes &amp; calls · WhatsApp (08147204142) · Auto-groups every 10 prompts
             </p>
           </div>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           {!viewedSession && (
             <span className="px-2.5 py-1 rounded-md bg-slate-900 dark:bg-zinc-800 text-white text-[11px] font-bold tabular-nums">
               Prompts: {activePromptCount} / {MAX_PROMPTS_PER_CHAT}
             </span>
           )}
-          <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 tabular-nums hidden sm:inline">
-            {users.length} Active · {deletedArchives.length} Archived · {reports.length} Reports
-          </span>
+
+          {/* Live Voice Call Button */}
+          {callState === "idle" ? (
+            <button
+              type="button"
+              onClick={() => void startTommzyCall()}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Call Tommzy</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={stopTommzyCall}
+              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer animate-pulse"
+            >
+              <PhoneOff className="w-3.5 h-3.5" />
+              <span>End Call ({formatTimer(callSeconds)})</span>
+            </button>
+          )}
+
+          {/* WhatsApp Integration Drawer Button */}
+          <button
+            type="button"
+            onClick={() => setShowWhatsAppPanel((prev) => !prev)}
+            className={cn(
+              "px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors",
+              showWhatsAppPanel
+                ? "bg-green-600 border-green-600 text-white"
+                : "bg-white dark:bg-zinc-800 border-green-500/50 text-green-700 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-950/30"
+            )}
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>WhatsApp · 08147204142</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAutoSpeakReplies((v) => !v)}
+            title="Speak Tommzy responses aloud automatically"
+            className={cn(
+              "px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer",
+              autoSpeakReplies
+                ? "bg-orange-600 border-orange-600 text-white"
+                : "bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
+            )}
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Voice Reply</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAutoJumpDirect((v) => !v)}
+            title="Automatically open exact dossier/tab when a single direct match is found"
+            className={cn(
+              "px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer",
+              autoJumpDirect
+                ? "bg-indigo-600 border-indigo-600 text-white"
+                : "bg-white dark:bg-zinc-800 border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300"
+            )}
+          >
+            <Navigation className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Auto-Jump</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowSidebarMobile((prev) => !prev)}
@@ -1223,6 +2021,290 @@ export default function AdminAiAssistantPanel({
           </button>
         </div>
       </div>
+
+      {/* Live Website Phone Call Overlay Bar */}
+      {(callState !== "idle" || callError) && (
+        <div className="p-4 sm:px-6 border-b border-slate-200 dark:border-zinc-800 bg-slate-900 text-white space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div
+                className={cn(
+                  "w-10 h-10 rounded-full flex items-center justify-center",
+                  callState === "active"
+                    ? "bg-emerald-500 animate-pulse"
+                    : callState === "connecting"
+                    ? "bg-amber-500 animate-pulse"
+                    : "bg-red-600"
+                )}
+              >
+                <Phone className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <p className="text-sm font-black">
+                  {callState === "connecting"
+                    ? "Connecting live voice call to Tommzy..."
+                    : callState === "active"
+                    ? `Live Call with Tommzy · ${formatTimer(callSeconds)}`
+                    : "Tommzy Voice Call"}
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  Speak naturally — Tommzy searches live records and pushes clickable user shortcuts right here.
+                </p>
+              </div>
+            </div>
+
+            {callState !== "idle" && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCallMuted((m) => !m)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer",
+                    callMuted ? "bg-amber-500 text-slate-950" : "bg-white/15 hover:bg-white/25 text-white"
+                  )}
+                >
+                  {callMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  <span>{callMuted ? "Muted" : "Mute Mic"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={stopTommzyCall}
+                  className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  <span>Hang Up</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {callError && (
+            <div className="p-2.5 rounded-lg bg-red-500/20 border border-red-400/40 text-xs text-red-200 flex items-center justify-between gap-2">
+              <span>{callError}</span>
+              <button type="button" onClick={() => setCallError(null)} className="cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {callTranscriptLines.length > 0 && (
+            <div className="bg-black/30 rounded-lg p-3 space-y-1 max-h-32 overflow-y-auto text-xs">
+              {callTranscriptLines.map((line, idx) => (
+                <p key={idx} className={line.speaker === "Tommzy" ? "text-emerald-300" : "text-slate-200"}>
+                  <strong>{line.speaker}:</strong> {line.text}
+                </p>
+              ))}
+            </div>
+          )}
+
+          {(callDirectTargets.length > 0 || callMatches.length > 0) && (
+            <div className="space-y-2 pt-1">
+              {callDirectTargets.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {callDirectTargets.slice(0, 4).map((t, i) => (
+                    <button
+                      key={`${t.urlPath}_${i}`}
+                      type="button"
+                      onClick={() => handleExecuteDirectTarget(t)}
+                      className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {callMatches.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {callMatches.slice(0, 6).map((mu) => (
+                    <button
+                      key={`call_${mu.uid}`}
+                      type="button"
+                      onClick={() => handleOpenMatchedUserDirect(mu)}
+                      className="p-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-left space-y-1 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <span className="font-mono font-bold text-amber-300">{mu.userCode}</span>
+                        <span className="uppercase text-[10px] text-slate-300">{mu.role}</span>
+                      </div>
+                      <p className="text-xs font-bold text-white truncate">{mu.displayName}</p>
+                      <p className="text-[10px] text-emerald-300 font-semibold flex items-center gap-1">
+                        <ExternalLink className="w-3 h-3" />
+                        {mu.directSectionLabel || "Open User Dossier"}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* WhatsApp Integration & Voice Bridge Drawer (08147204142) */}
+      {showWhatsAppPanel && (
+        <div className="p-4 sm:p-6 border-b border-slate-200 dark:border-zinc-800 bg-emerald-50/50 dark:bg-emerald-950/15 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-green-600" />
+                <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                  Tommzy WhatsApp &amp; Voice Line (+234 814 720 4142)
+                </h4>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-zinc-400">
+                Only messages, voice notes, and calls from <strong>08147204142</strong> (+2348147204142) are authorized to query Tommzy on WhatsApp.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {waStatus?.businessWhatsAppNumber && (
+                <>
+                  <a
+                    href={`https://wa.me/${waStatus.businessWhatsAppNumber.replace(/^\+/, "")}?text=${encodeURIComponent("Hi Tommzy, show reported users")}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Open WhatsApp Chat</span>
+                  </a>
+                  <a
+                    href={`tel:${waStatus.businessWhatsAppNumber}`}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call Tommzy Line</span>
+                  </a>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void fetchWhatsAppStatus()}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={cn("w-3.5 h-3.5", waLoading && "animate-spin")} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Webhook Endpoints & Live Sync Status */}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-900 dark:text-white">
+                  WhatsApp Webhook Endpoints
+                </span>
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  {waStatus ? `${waStatus.syncedUsersCount} accounts synced` : "Syncing..."}
+                </span>
+              </div>
+
+              {waStatus?.webhookUrls && (
+                <div className="space-y-1.5">
+                  {[
+                    { key: "meta", label: "Meta Cloud API (Text & Voice Notes)", url: waStatus.webhookUrls.metaWhatsApp },
+                    { key: "twilioWa", label: "Twilio WhatsApp Webhook", url: waStatus.webhookUrls.twilioWhatsApp },
+                    { key: "twilioVoice", label: "Twilio Voice Call Bridge", url: waStatus.webhookUrls.twilioVoiceCall }
+                  ].map((item) => (
+                    <div key={item.key} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase text-slate-500">{item.label}</p>
+                        <p className="font-mono text-[11px] text-slate-800 dark:text-zinc-200 truncate">{item.url}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(item.url, item.key)}
+                        className="px-2 py-1 rounded bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-[10px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        {waCopiedKey === item.key ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        <span>{waCopiedKey === item.key ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                Connect either Meta WhatsApp Cloud API or Twilio credentials in Server Secrets (`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`) to route live WhatsApp texts, voice notes, and calls from <strong>08147204142</strong>.
+              </p>
+            </div>
+
+            {/* Test WhatsApp Dispatch & Recent Logs */}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5 text-xs">
+              <p className="font-bold text-slate-900 dark:text-white">
+                Preview / Send WhatsApp Reply to 08147204142
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={waTestInput}
+                  onChange={(e) => setWaTestInput(e.target.value)}
+                  placeholder="Ask Tommzy as 08147204142..."
+                  className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-xs text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={loading || !waTestInput.trim()}
+                  onClick={() => void handleTestWhatsAppQuery()}
+                  className="px-3 py-2 rounded-lg bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                >
+                  Run
+                </button>
+              </div>
+              {waStatus?.metaCloudConfigured && (
+                <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={waSendReal}
+                    onChange={(e) => setWaSendReal(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span>Also deliver this reply directly to +234 814 720 4142 on WhatsApp</span>
+                </label>
+              )}
+
+              {waTestPreview && (
+                <pre className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] whitespace-pre-wrap font-sans text-slate-800 dark:text-zinc-200 max-h-40 overflow-y-auto">
+                  {waTestPreview}
+                </pre>
+              )}
+
+              {waStatus && waStatus.recentWhatsAppLogs.length > 0 && (
+                <div className="space-y-1.5 pt-1 max-h-32 overflow-y-auto">
+                  <span className="text-[10px] font-bold uppercase text-slate-500">
+                    Recent WhatsApp &amp; Voice Inquiries
+                  </span>
+                  {waStatus.recentWhatsAppLogs.slice(0, 4).map((log) => (
+                    <div
+                      key={log.id}
+                      className="p-2 rounded-lg bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-slate-900 dark:text-white truncate">
+                          [{log.inputType}] {log.promptText}
+                        </p>
+                        <p className="text-[10px] text-slate-500 truncate">
+                          {log.matchedCount} match(es) · {new Date(log.createdAt).toLocaleTimeString()}
+                        </p>
+                      </div>
+                      {log.directTargets?.[0] && (
+                        <button
+                          type="button"
+                          onClick={() => handleExecuteDirectTarget(log.directTargets[0])}
+                          className="px-2 py-1 rounded bg-orange-600 text-white text-[10px] font-bold shrink-0 cursor-pointer"
+                        >
+                          Go Direct
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Workspace: Saved Chats & Groups Sidebar + Chat Thread */}
       <div className="flex flex-col lg:flex-row min-h-[560px]">
@@ -1265,7 +2347,6 @@ export default function AdminAiAssistantPanel({
               </div>
             ) : (
               <>
-                {/* Ongoing Saved Chats (< 10 prompts) */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
@@ -1274,7 +2355,7 @@ export default function AdminAiAssistantPanel({
                   </div>
                   {ongoingChats.length === 0 ? (
                     <p className="text-[11px] text-slate-500 dark:text-zinc-500 px-1 py-1">
-                      Your active prompts auto-save here.
+                      Your Tommzy prompts auto-save here.
                     </p>
                   ) : (
                     ongoingChats.map((chat) => {
@@ -1387,7 +2468,7 @@ export default function AdminAiAssistantPanel({
 
                   {groupedChats.length === 0 ? (
                     <p className="text-[11px] text-slate-500 dark:text-zinc-500 px-1 py-1">
-                      Chats automatically group with a title when they reach {MAX_PROMPTS_PER_CHAT} prompts.
+                      Chats automatically group under a title when they reach {MAX_PROMPTS_PER_CHAT} prompts.
                     </p>
                   ) : (
                     groupedChats.map((grp) => {
@@ -1506,7 +2587,7 @@ export default function AdminAiAssistantPanel({
 
         {/* Right Chat Workspace */}
         <div className="flex-1 min-w-0 flex flex-col">
-          {/* Sub-header when viewing an archived Group Chat OR Quick Prompts */}
+          {/* Sub-header */}
           {viewedSession ? (
             <div className="px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-zinc-800 bg-orange-50/60 dark:bg-orange-950/20 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -1571,14 +2652,14 @@ export default function AdminAiAssistantPanel({
             </div>
           )}
 
-          {/* Auto-Grouped Banner when 10 Prompts Completed & New Chat Started */}
+          {/* Auto-Grouped Banner */}
           {!viewedSession && recentlyGroupedNotice && (
             <div className="mx-4 sm:mx-6 mt-3 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <FolderArchive className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                    10-Prompt Chat Grouped &amp; Saved: &ldquo;{recentlyGroupedNotice.title}&rdquo;
+                    10-Prompt Tommzy Chat Grouped &amp; Saved: &ldquo;{recentlyGroupedNotice.title}&rdquo;
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1605,7 +2686,7 @@ export default function AdminAiAssistantPanel({
             </div>
           )}
 
-          {/* Confirm Delete Banner if clicked inside viewed group header */}
+          {/* Confirm Delete Banner */}
           {viewedSession && confirmDeleteId === viewedSession.id && (
             <div className="mx-4 sm:mx-6 mt-3 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex items-center justify-between gap-3">
               <span className="text-xs font-semibold text-red-700 dark:text-red-300">
@@ -1644,7 +2725,7 @@ export default function AdminAiAssistantPanel({
                 <div
                   className={
                     turn.role === "user"
-                      ? "max-w-[85%] sm:max-w-lg px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs sm:text-sm leading-relaxed"
+                      ? "max-w-[85%] sm:max-w-lg px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-orange-600 text-white text-xs sm:text-sm leading-relaxed space-y-1"
                       : "w-full max-w-4xl space-y-3"
                   }
                 >
@@ -1656,16 +2737,63 @@ export default function AdminAiAssistantPanel({
                           : "p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700/80 space-y-3"
                       }
                     >
-                      <div className="flex items-start gap-2.5">
-                        {turn.error ? (
-                          <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                        ) : (
-                          <Bot className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0 mt-0.5" />
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2.5 flex-1">
+                          {turn.error ? (
+                            <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                          ) : (
+                            <Bot className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="space-y-1 flex-1">
+                            {turn.id !== "welcome" && !turn.error && (
+                              <span className="text-[10px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400 block">
+                                Tommzy
+                              </span>
+                            )}
+                            <p className="text-xs sm:text-sm text-slate-800 dark:text-zinc-100 leading-relaxed whitespace-pre-line">
+                              {turn.text}
+                            </p>
+                          </div>
+                        </div>
+                        {!turn.error && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSpeakTurn(turn)}
+                            title="Listen to Tommzy"
+                            className={cn(
+                              "p-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 shrink-0 cursor-pointer",
+                              playingTurnId === turn.id
+                                ? "bg-orange-600 border-orange-600 text-white"
+                                : "bg-white dark:bg-zinc-900 border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:border-orange-500"
+                            )}
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
-                        <p className="text-xs sm:text-sm text-slate-800 dark:text-zinc-100 leading-relaxed whitespace-pre-line">
-                          {turn.text}
-                        </p>
                       </div>
+
+                      {/* Direct Jump Buttons straight to exact module or dossier section */}
+                      {turn.directTargets && turn.directTargets.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {turn.directTargets.map((target, idx) => (
+                            <button
+                              key={`${turn.id}_dir_${idx}`}
+                              type="button"
+                              onClick={() => handleExecuteDirectTarget(target)}
+                              className={cn(
+                                "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors",
+                                idx === 0
+                                  ? "bg-orange-600 hover:bg-orange-700 text-white shadow-sm"
+                                  : "bg-white dark:bg-zinc-900 border border-orange-300 dark:border-orange-800 text-orange-700 dark:text-orange-300 hover:bg-orange-50 dark:hover:bg-orange-950/30"
+                              )}
+                            >
+                              <Navigation className="w-3.5 h-3.5" />
+                              <span>{target.label}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {turn.matchedUsers && turn.matchedUsers.length > 0 && (
                         <div className="space-y-2 pt-1">
@@ -1741,15 +2869,17 @@ export default function AdminAiAssistantPanel({
                                   )}
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => onInspectUserById(mu.uid)}
-                                  className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                                >
-                                  <UserCheck className="w-3.5 h-3.5" />
-                                  <span>Open User Dossier</span>
-                                  <ExternalLink className="w-3 h-3" />
-                                </button>
+                                <div className="flex flex-col gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenMatchedUserDirect(mu)}
+                                    className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <UserCheck className="w-3.5 h-3.5" />
+                                    <span>{mu.directSectionLabel || "Open User Dossier"}</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1775,7 +2905,15 @@ export default function AdminAiAssistantPanel({
                         )}
                     </div>
                   ) : (
-                    <span>{turn.text}</span>
+                    <>
+                      {turn.isVoiceNote && (
+                        <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-200 dark:text-amber-100">
+                          <Mic className="w-3 h-3" />
+                          <span>Voice Note Transcript</span>
+                        </div>
+                      )}
+                      <span className="block">{turn.text}</span>
+                    </>
                   )}
                 </div>
               </div>
@@ -1785,44 +2923,84 @@ export default function AdminAiAssistantPanel({
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-400 px-2">
                 <Loader2 className="w-4 h-4 animate-spin text-orange-600" />
                 <span>
-                  Auditing verification flags, user reports, disputes, courier defaults, and saving conversation...
+                  Tommzy is searching user records, verification status, reports, wishlists, and direct links...
                 </span>
               </div>
             )}
           </div>
 
-          {/* Input Form (always sends into active conversation) */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitQuery();
-            }}
-            className="p-3 sm:p-4 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-              placeholder={
-                viewedSession
-                  ? "Type a new prompt to continue in your active chat..."
-                  : `Ask AI (${activePromptCount}/${MAX_PROMPTS_PER_CHAT} prompts in this chat)...`
-              }
-              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/40"
-            />
-            <button
-              type="submit"
-              disabled={loading || !queryText.trim()}
-              className="px-4 py-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          {/* Input Bar + Voice Note Recorder */}
+          {isRecordingVoiceNote ? (
+            <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-zinc-800 bg-red-50 dark:bg-red-950/30 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-3 h-3 rounded-full bg-red-600 animate-ping" />
+                <span className="text-xs sm:text-sm font-bold text-red-700 dark:text-red-300 tabular-nums">
+                  Recording Voice Note for Tommzy · {formatTimer(voiceNoteSeconds)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancelVoiceNoteRecording}
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-semibold text-slate-700 dark:text-zinc-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={stopAndSendVoiceNote}
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <span>Send Voice Note</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitQuery();
+              }}
+              className="p-3 sm:p-4 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 flex items-center gap-2"
             >
-              {loading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Send className="w-4 h-4" />
-              )}
-              <span className="hidden sm:inline">Ask AI</span>
-            </button>
-          </form>
+              <button
+                type="button"
+                onClick={() => void startVoiceNoteRecording()}
+                disabled={loading || callState !== "idle"}
+                title="Tap to record a voice note for Tommzy"
+                aria-label="Record voice note for Tommzy"
+                className="p-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-orange-500 hover:text-orange-600 text-slate-700 dark:text-zinc-200 disabled:opacity-50 shrink-0 cursor-pointer transition-colors"
+              >
+                <Mic className="w-4 h-4" />
+              </button>
+
+              <input
+                type="text"
+                value={queryText}
+                onChange={(e) => setQueryText(e.target.value)}
+                placeholder={
+                  viewedSession
+                    ? "Ask Tommzy a new question in your active chat..."
+                    : `Ask Tommzy or tap the voice note mic (${activePromptCount}/${MAX_PROMPTS_PER_CHAT} prompts)...`
+                }
+                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-xs sm:text-sm text-slate-900 dark:text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-orange-500/40"
+              />
+              <button
+                type="submit"
+                disabled={loading || !queryText.trim()}
+                className="px-4 py-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">Ask Tommzy</span>
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </div>

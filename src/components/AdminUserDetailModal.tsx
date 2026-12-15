@@ -73,6 +73,8 @@ import {
   UserDossierExportPayload
 } from "../utils/documentExport";
 
+export type DossierFocusArea = "overview" | "documents" | "profile" | "moderation" | "activity";
+
 interface AdminUserDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -84,6 +86,9 @@ interface AdminUserDetailModalProps {
   onOpenSuspendModal: (user: UserProfile) => void;
   onToggleVerification: (userId: string, currentStatus: boolean) => Promise<void> | void;
   onModerationSuccess?: (message: string) => void;
+  initialSection?: InteractionTabId;
+  initialSearch?: string;
+  initialFocusArea?: DossierFocusArea;
 }
 
 type InteractionTabId =
@@ -205,11 +210,14 @@ export default function AdminUserDetailModal({
   userInteractions,
   onOpenSuspendModal,
   onToggleVerification,
-  onModerationSuccess
+  onModerationSuccess,
+  initialSection = "all",
+  initialSearch = "",
+  initialFocusArea = "overview"
 }: AdminUserDetailModalProps) {
   const [copiedCode, setCopiedCode] = React.useState(false);
-  const [activeSection, setActiveSection] = React.useState<InteractionTabId>("all");
-  const [activitySearch, setActivitySearch] = React.useState("");
+  const [activeSection, setActiveSection] = React.useState<InteractionTabId>(initialSection);
+  const [activitySearch, setActivitySearch] = React.useState(initialSearch);
   const [moderationReason, setModerationReason] = React.useState("");
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
   const [confirmDeleteStep, setConfirmDeleteStep] = React.useState(false);
@@ -224,17 +232,42 @@ export default function AdminUserDetailModal({
   } | null>(null);
   const [localVerifiedOverride, setLocalVerifiedOverride] = React.useState<boolean | null>(null);
 
+  const moderationSectionRef = React.useRef<HTMLDivElement | null>(null);
+  const profileSectionRef = React.useRef<HTMLDivElement | null>(null);
+  const documentsSectionRef = React.useRef<HTMLDivElement | null>(null);
+  const activitySectionRef = React.useRef<HTMLDivElement | null>(null);
+
   const uid = user?.uid || user?.id || "";
 
   React.useEffect(() => {
     setConfirmDeleteStep(false);
     setLocalNotice(null);
     setModerationReason("");
-    setActiveSection("all");
-    setActivitySearch("");
+    setActiveSection(initialSection || "all");
+    setActivitySearch(initialSearch || "");
     setPreviewDocUrl(null);
     setLocalVerifiedOverride(null);
-  }, [uid, isOpen]);
+  }, [uid, isOpen, initialSection, initialSearch]);
+
+  React.useEffect(() => {
+    if (!isOpen || !uid) return;
+    const timer = window.setTimeout(() => {
+      const targetEl =
+        initialFocusArea === "documents"
+          ? documentsSectionRef.current
+          : initialFocusArea === "profile"
+          ? profileSectionRef.current
+          : initialFocusArea === "moderation"
+          ? moderationSectionRef.current
+          : initialFocusArea === "activity" || (initialSection && initialSection !== "all")
+          ? activitySectionRef.current
+          : null;
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, uid, initialSection, initialFocusArea]);
 
   React.useEffect(() => {
     setLocalVerifiedOverride(null);
@@ -1896,7 +1929,7 @@ export default function AdminUserDetailModal({
       </div>
 
       {/* Reactive Moderation Control Bar */}
-      <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-sm">
+      <div ref={moderationSectionRef} className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-3 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             {isArchivedDeleted ? (
@@ -2237,7 +2270,7 @@ export default function AdminUserDetailModal({
       )}
 
       {/* COMPLETE USER-PROVIDED INFORMATION */}
-      <div className="space-y-3">
+      <div ref={profileSectionRef} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
             <UserIcon className="w-5 h-5 text-orange-600" />
@@ -2316,7 +2349,7 @@ export default function AdminUserDetailModal({
           </div>
 
           {/* Card 3: Bank Details, ID Verification & Logistics Company */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-1">
+          <div ref={documentsSectionRef} className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-1">
             <h3 className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-1.5 pb-2 border-b border-slate-200 dark:border-zinc-800">
               <Landmark className="w-4 h-4 text-blue-500" />
               Banking, ID Verification &amp; Logistics
@@ -2455,7 +2488,7 @@ export default function AdminUserDetailModal({
       )}
 
       {/* COMPLETE USER ACTIVITY & INTERACTION LEDGER (ALL ROLES) */}
-      <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm">
+      <div ref={activitySectionRef} className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 dark:border-zinc-800 pb-4">
           <div>
             <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">

@@ -1,6 +1,8 @@
 import express from "express";
+import http from "http";
 import path from "path";
 import crypto from "crypto";
+import { WebSocketServer, WebSocket } from "ws";
 import { Resend } from "resend";
 import nodemailer from "nodemailer";
 import cors from "cors";
@@ -11,7 +13,15 @@ import { getFirestore, Firestore } from "firebase-admin/firestore";
 import fs from "fs";
 import dns from "node:dns/promises";
 import net from "node:net";
-import { GoogleGenAI, Type } from "@google/genai";
+import {
+  Behavior,
+  FunctionDeclaration,
+  GoogleGenAI,
+  LiveServerMessage,
+  Modality,
+  ThinkingLevel,
+  Type
+} from "@google/genai";
 import {
   SHOPIVERSITY_EMAIL_TEMPLATES,
   getEmailTemplateById,
@@ -33,22 +43,51 @@ import {
 import {
   AdminAiUserRecord,
   analyzeQueryAndFilterUsers,
+  DirectAdminTarget,
   formatMatchedUser,
   serializeBoundedUsersJson
 } from "./shared/adminIntelligenceFilter.js";
 
 dotenv.config();
 
+const MODULE_GEMINI_API_KEY = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
+
+const sharedTommzyAi = MODULE_GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: MODULE_GEMINI_API_KEY,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    })
+  : null;
+
+// Audio transcription (gemini-3.5-transcribe) & TTS (gemini-3.8-flash-lite-tts) require v1beta
+const audioAi = MODULE_GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: MODULE_GEMINI_API_KEY,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    })
+  : null;
+
+// Live API (BidiGenerateContent / gemini-4-live) requires v1beta
+const liveAi = MODULE_GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: MODULE_GEMINI_API_KEY,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    })
+  : null;
+
 export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(cors());
 app.use(express.json({
-  limit: "4mb",
+  limit: "12mb",
   verify: (req: any, _res, buf) => {
     req.rawBody = buf;
   }
 }));
+app.use(express.urlencoded({ extended: true, limit: "8mb" }));
 
 // Generic request logger
 app.use((req, res, next) => {
@@ -11283,22 +11322,189 @@ const FALLBACK_BANKS = [
     });
   });
 
-  app.post("/api/admin/ai-user-query", async (req, res) => {
-    const authCheck = await verifyAdminBearerRequest(req);
-    if ("error" in authCheck) {
-      return res.status(authCheck.status).json({ error: authCheck.error });
-    }
-    const { prompt, usersContext } = req.body || {};
-    const cleanPrompt = String(prompt || "").trim();
-    if (!cleanPrompt) {
-      return res.status(400).json({ error: "Query prompt is required." });
-    }
+  // =========================================================================
+  // TOMMZY ADMIN INTELLIGENCE, VOICE NOTES, LIVE CALLS & WHATSAPP (08147204142)
+  // =========================================================================
+  const TOMMZY_SNAPSHOT_FILE = "/tmp/tommzy-snapshot.json";
+  const TOMMZY_WHATSAPP_LOG_FILE = "/tmp/tommzy-whatsapp-log.json";
 
-    const contextList: AdminAiUserRecord[] = Array.isArray(usersContext)
-      ? usersContext.slice(0, 500)
-      : [];
+  interface TommzyWhatsAppLogEntry {
+    id: string;
+    channel: "meta_whatsapp" | "twilio_whatsapp" | "twilio_call" | "simulator";
+    fromPhone: string;
+    inputType: "text" | "voice_note" | "voice_call";
+    promptText: string;
+    answerText: string;
+    matchedCount: number;
+    matchedUsers: Array<{ uid: string; userCode: string; displayName: string; role: string; directUrlPath?: string }>;
+    directTargets: DirectAdminTarget[];
+    createdAt: string;
+  }
 
-    // 1. Run strict predicate & semantic analysis on the complete dataset first
+  let tommzyCachedSnapshot: { updatedAt: string; syncedByEmail: string; users: AdminAiUserRecord[] } = {
+    updatedAt: "",
+    syncedByEmail: "",
+    users: [],
+  };
+
+  let tommzyWhatsAppLogs: TommzyWhatsAppLogEntry[] = [];
+
+  try {
+    if (fs.existsSync(TOMMZY_SNAPSHOT_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TOMMZY_SNAPSHOT_FILE, "utf-8"));
+      if (parsed && Array.isArray(parsed.users)) {
+        tommzyCachedSnapshot = {
+          updatedAt: String(parsed.updatedAt || ""),
+          syncedByEmail: String(parsed.syncedByEmail || ""),
+          users: parsed.users.slice(0, 600),
+        };
+      }
+    }
+  } catch {
+    // Optional warm cache
+  }
+
+  try {
+    if (fs.existsSync(TOMMZY_WHATSAPP_LOG_FILE)) {
+      const parsedLogs = JSON.parse(fs.readFileSync(TOMMZY_WHATSAPP_LOG_FILE, "utf-8"));
+      if (Array.isArray(parsedLogs)) {
+        tommzyWhatsAppLogs = parsedLogs.slice(0, 60);
+      }
+    }
+  } catch {
+    // Optional log cache
+  }
+
+  function recordTommzyWhatsAppLog(entry: TommzyWhatsAppLogEntry) {
+    tommzyWhatsAppLogs.unshift(entry);
+    if (tommzyWhatsAppLogs.length > 60) {
+      tommzyWhatsAppLogs = tommzyWhatsAppLogs.slice(0, 60);
+    }
+    try {
+      fs.writeFileSync(TOMMZY_WHATSAPP_LOG_FILE, JSON.stringify(tommzyWhatsAppLogs, null, 2), "utf-8");
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function normalizeNigerianWhatsAppDigits(raw: string): string {
+    const clean = String(raw || "").replace(/^whatsapp:/i, "").replace(/\D/g, "");
+    if (!clean) return "";
+    if (clean.startsWith("0") && clean.length === 11) {
+      return `234${clean.slice(1)}`;
+    }
+    if (clean.length === 10 && /^[789]\d{9}$/.test(clean)) {
+      return `234${clean}`;
+    }
+    return clean;
+  }
+
+  function getAuthorizedWhatsAppNumbers(): Set<string> {
+    const envRaw = String(process.env.TOMMZY_ADMIN_WHATSAPP_NUMBERS || "2348147204142,08147204142");
+    const set = new Set<string>(["2348147204142"]);
+    envRaw.split(",").forEach((part) => {
+      const norm = normalizeNigerianWhatsAppDigits(part);
+      if (norm) set.add(norm);
+    });
+    return set;
+  }
+
+  function resolvePublicOrigin(req?: express.Request): string {
+    const envUrl = String(process.env.APP_URL || process.env.VITE_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "");
+    if (req) {
+      const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+      const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim();
+      if (host && !host.startsWith("127.0.0.1") && !host.startsWith("localhost")) {
+        return `${proto}://${host}`.replace(/\/+$/, "");
+      }
+    }
+    return envUrl || DEFAULT_PUBLIC_WEBSITE_ORIGIN;
+  }
+
+  async function resolveTommzyContextDataset(explicitContext?: any[]): Promise<AdminAiUserRecord[]> {
+    if (Array.isArray(explicitContext) && explicitContext.length > 0) {
+      return explicitContext.slice(0, 600);
+    }
+    if (tommzyCachedSnapshot.users.length > 0) {
+      return tommzyCachedSnapshot.users;
+    }
+    // Only query Firestore Admin SDK if user-provided service account granted IAM access
+    if (firebaseAdminDb && isAdminDbAuthorized) {
+      try {
+        const [usersSnap, archivesSnap, reportsSnap] = await Promise.all([
+          firebaseAdminDb.collection("users").limit(250).get(),
+          firebaseAdminDb.collection("deleted_user_archives").limit(150).get(),
+          firebaseAdminDb.collection("reports").limit(200).get(),
+        ]);
+        const reportsByUid = new Map<string, string[]>();
+        reportsSnap.docs.forEach((d) => {
+          const r = d.data() as any;
+          const tUid = String(r.reportedUserId || r.vendorId || r.targetUserId || "").trim();
+          if (!tUid) return;
+          const list = reportsByUid.get(tUid) || [];
+          list.push(String(r.reason || r.details || "Reported"));
+          reportsByUid.set(tUid, list);
+        });
+        const built: AdminAiUserRecord[] = [];
+        usersSnap.docs.forEach((d) => {
+          const u = d.data() as any;
+          const rList = reportsByUid.get(d.id) || [];
+          built.push({
+            uid: d.id,
+            userCode: String(u.userCode || `USR-${d.id.slice(0, 6).toUpperCase()}`),
+            displayName: String(u.displayName || u.businessName || "Member"),
+            businessName: String(u.businessName || ""),
+            email: String(u.email || ""),
+            phoneNumber: String(u.phoneNumber || u.phone || ""),
+            role: String(u.state === "Logistics Partner" ? "logistics" : u.role || "buyer"),
+            schoolName: String(u.schoolName || u.campus || ""),
+            state: String(u.state || ""),
+            status: u.isBanned ? "banned" : u.isSuspended ? "suspended" : "active",
+            isVerified: Boolean(u.isVerified),
+            isProfileComplete: Boolean(u.profileCompleted),
+            isSuspended: Boolean(u.isSuspended),
+            isBanned: Boolean(u.isBanned),
+            suspensionReason: String(u.suspensionReason || ""),
+            reportCount: Math.max(Number(u.reportCount || 0), rList.length),
+            activeReportCount: rList.length,
+            reportReasons: rList.slice(0, 6),
+          });
+        });
+        archivesSnap.docs.forEach((d) => {
+          const a = d.data() as any;
+          if (built.some((x) => x.uid === d.id)) return;
+          built.push({
+            uid: d.id,
+            userCode: String(a.userCode || `USR-${d.id.slice(0, 6).toUpperCase()}`),
+            displayName: String(a.displayName || a.profile?.displayName || "Archived User"),
+            email: String(a.email || a.profile?.email || ""),
+            role: String(a.role || "buyer"),
+            status: "deleted_archived",
+            isVerified: Boolean(a.profile?.isVerified),
+            isDeleted: true,
+            reportCount: Array.isArray(a.reportsSnapshot) ? a.reportsSnapshot.length : 0,
+            wishlisted: Array.isArray(a.wishlistedProducts) ? a.wishlistedProducts.slice(0, 10) : [],
+            viewed: Array.isArray(a.viewedProducts) ? a.viewedProducts.slice(0, 10) : [],
+            ordered: Array.isArray(a.orderedProducts) ? a.orderedProducts.slice(0, 10) : [],
+            sold: Array.isArray(a.soldProducts) ? a.soldProducts.slice(0, 10) : [],
+          });
+        });
+        if (built.length > 0) {
+          tommzyCachedSnapshot = {
+            updatedAt: new Date().toISOString(),
+            syncedByEmail: SOLE_EXECUTIVE_ADMIN_EMAIL,
+            users: built,
+          };
+          return built;
+        }
+      } catch (err: any) {
+        console.warn("[TOMMZY ADMIN SNAPSHOT FALLBACK] Could not query Admin DB:", err?.message || err);
+      }
+    }
+    return [];
+  }
+
+  async function runTommzyQuery(cleanPrompt: string, contextList: AdminAiUserRecord[]) {
     const analysis = analyzeQueryAndFilterUsers(cleanPrompt, contextList);
 
     const buildFallbackPayload = () => ({
@@ -11306,26 +11512,19 @@ const FALLBACK_BANKS = [
       matchedUsers: analysis.formattedMatches,
       totalMatchCount: analysis.totalMatchCount,
       followUpSuggestions: analysis.followUpSuggestions,
+      directTargets: analysis.directTargets,
+      provider: "local-index",
     });
 
-    const geminiApiKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
-    if (!geminiApiKey) {
-      return res.status(200).json({ success: true, ...buildFallbackPayload(), provider: "local-index" });
+    if (!sharedTommzyAi) {
+      return buildFallbackPayload();
     }
 
-    // Fast path when strict filter matches zero accounts (avoid hallucinated suggestions)
     if (analysis.strictFilterActive && analysis.totalMatchCount === 0) {
-      return res.status(200).json({ success: true, ...buildFallbackPayload(), provider: "strict-audit" });
+      return { ...buildFallbackPayload(), provider: "strict-audit" };
     }
 
     try {
-      const ai = new GoogleGenAI({
-        apiKey: geminiApiKey,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-      });
-
-      // When a strict predicate matched, pass ONLY those verified candidate records so Gemini cannot leak non-matching accounts.
-      // For open-ended questions, pass top scored / active records inside valid bounded JSON.
       const candidatePool: AdminAiUserRecord[] =
         analysis.strictFilterActive
           ? analysis.matchedRecords.slice(0, 90)
@@ -11343,7 +11542,6 @@ const FALLBACK_BANKS = [
                 )
                 .slice(0, 80);
 
-      // Compact candidate records further for token efficiency while keeping every report/verification/moderation/commerce signal
       const slimCandidates = candidatePool.map((u) => ({
         uid: u.uid,
         userCode: u.userCode,
@@ -11380,6 +11578,7 @@ const FALLBACK_BANKS = [
         deliveredCount: u.deliveredCount,
         cartCount: u.cartCount,
         wishlistCount: u.wishlistCount,
+        viewCount: u.viewCount,
         highestBoughtProduct: u.highestBoughtProduct,
         highestSoldProduct: u.highestSoldProduct,
         highestDeliveredProduct: u.highestDeliveredProduct,
@@ -11387,24 +11586,26 @@ const FALLBACK_BANKS = [
         sold: (u.sold || []).slice(0, 5),
         delivered: (u.delivered || []).slice(0, 5),
         carted: (u.carted || []).slice(0, 5),
+        viewed: (u.viewed || []).slice(0, 5),
         wishlisted: (u.wishlisted || []).slice(0, 5),
         deletedProducts: (u.deletedProducts || []).slice(0, 5),
       }));
 
       const boundedCandidatesJson = serializeBoundedUsersJson(slimCandidates, 58000);
 
-      const interaction = await ai.interactions.create({
+      const interaction = await sharedTommzyAi.interactions.create({
         model: "gemini-4-hydrogen",
         store: false,
-        system_instruction: `You are the Shopiversity Executive Admin User & Product Intelligence Engine.
+        system_instruction: `You are Tommzy, the Shopiversity Executive Admin User & Product Intelligence Engine.
 Analyze platform users (buyers, sellers, delivery partners/logistics, and deleted archives) using ONLY verified facts from the JSON provided.
 
 STRICT ACCURACY & DECISION RULES:
-1. NEVER include un-reported users when the admin asks for reported users (reportCount > 0 or activeReportCount > 0 or logisticsDefaultCount > 0).
-2. NEVER include already-verified users (isVerified === true) when the admin asks for unverified / no-verification users.
-3. Respect role scope accurately: "logistics" represents delivery partners/companies. If multiple roles are named ("buyer or sellers or delivery") or no role restriction is specified, evaluate across all named roles.
-4. For every matched user, copy exact "uid" and "userCode" from the record, provide a concise factual "reason" (citing report reasons, missing verification/deposit items, strikes, or product activity), and set an informative "highlightLabel" and "highlightValue".
-5. In "answer", state the exact match count, key breakdown across buyers/sellers/delivery, risk observations, and concrete recommended next admin actions (e.g. verify, suspend, forfeit default, inspect dossier).`,
+1. Identify yourself naturally as Tommzy when appropriate and stay concise, factual, and action-oriented.
+2. NEVER include un-reported users when asked for reported users (reportCount > 0 or activeReportCount > 0 or logisticsDefaultCount > 0).
+3. NEVER include already-verified users (isVerified === true) when asked for unverified / no-verification users.
+4. Respect role scope accurately: "logistics" represents delivery partners/companies.
+5. For every matched user, copy exact "uid" and "userCode" from the record, provide a concise factual "reason", and set "highlightLabel" and "highlightValue".
+6. In "answer", state the exact match count, key breakdown across buyers/sellers/delivery, findings, and recommended next admin actions.`,
         input: `Admin Query: "${cleanPrompt}"
 Detected Filter Criteria: ${analysis.intentSummary.join(" | ") || "general intelligence"}
 Exact Pre-Verified Match Count: ${analysis.strictFilterActive ? analysis.totalMatchCount : "open search"}
@@ -11453,7 +11654,6 @@ ${boundedCandidatesJson}`,
 
       const parsed = JSON.parse(String(interaction.output_text || "{}").trim() || "{}");
 
-      // Post-AI Ground-Truth Verification & Guardrail Enforcement
       const byUid = new Map<string, AdminAiUserRecord>();
       const byCode = new Map<string, AdminAiUserRecord>();
       const byEmail = new Map<string, AdminAiUserRecord>();
@@ -11477,7 +11677,6 @@ ${boundedCandidatesJson}`,
         const gtUid = String(gt.uid);
         if (seenUids.has(gtUid)) continue;
 
-        // Enforce strict filter guardrail so AI can NEVER leak false positives
         if (analysis.strictFilterActive && !analysis.strictCandidateUids.has(gtUid)) {
           continue;
         }
@@ -11502,7 +11701,6 @@ ${boundedCandidatesJson}`,
         if (verifiedMatches.length >= 30) break;
       }
 
-      // Ensure strict matches omitted by AI are still surfaced up to 30 results
       if (analysis.strictFilterActive && verifiedMatches.length < Math.min(30, analysis.formattedMatches.length)) {
         for (const strictUser of analysis.formattedMatches) {
           if (!seenUids.has(strictUser.uid)) {
@@ -11513,14 +11711,11 @@ ${boundedCandidatesJson}`,
         }
       }
 
-      const finalAnswer =
-        typeof parsed.answer === "string" && parsed.answer.trim()
-          ? parsed.answer.trim()
-          : analysis.answer;
-
-      return res.status(200).json({
-        success: true,
-        answer: finalAnswer,
+      return {
+        answer:
+          typeof parsed.answer === "string" && parsed.answer.trim()
+            ? parsed.answer.trim()
+            : analysis.answer,
         matchedUsers: verifiedMatches,
         totalMatchCount: analysis.strictFilterActive
           ? analysis.totalMatchCount
@@ -11529,16 +11724,639 @@ ${boundedCandidatesJson}`,
           Array.isArray(parsed.followUpSuggestions) && parsed.followUpSuggestions.length > 0
             ? parsed.followUpSuggestions
             : analysis.followUpSuggestions,
+        directTargets: analysis.directTargets,
         provider: "gemini-4-hydrogen",
-      });
+      };
     } catch (aiErr: any) {
-      console.warn("[ADMIN AI QUERY] Falling back to strict local index:", aiErr?.message || aiErr);
-      return res.status(200).json({
-        success: true,
-        ...buildFallbackPayload(),
-        provider: "local-index",
+      console.warn("[TOMMZY QUERY] Falling back to strict local index:", aiErr?.message || aiErr);
+      return buildFallbackPayload();
+    }
+  }
+
+  function formatWhatsAppTommzyReply(
+    promptText: string,
+    result: Awaited<ReturnType<typeof runTommzyQuery>>,
+    origin: string
+  ): string {
+    const lines: string[] = [];
+    lines.push(`*Tommzy · Shopiversity Admin Intelligence*`);
+    lines.push(`Query: _"${promptText.slice(0, 140)}"_`);
+    lines.push("");
+    lines.push(result.answer);
+
+    if (result.matchedUsers.length > 0) {
+      lines.push("");
+      lines.push(`*Matched Users (${result.totalMatchCount}):*`);
+      result.matchedUsers.slice(0, 5).forEach((u, i) => {
+        const directUrl = `${origin}${u.directUrlPath || `/?tab=admin&dossier=${encodeURIComponent(u.uid)}`}`;
+        lines.push(
+          `${i + 1}. *${u.displayName}* (${u.userCode || u.uid}) · ${u.role}\n   ${u.highlightLabel}: ${u.highlightValue}\n   Open ${u.directSectionLabel}: ${directUrl}`
+        );
       });
     }
+
+    const tabTargets = (result.directTargets || []).filter((t) => t.type === "admin_tab").slice(0, 2);
+    if (tabTargets.length > 0) {
+      lines.push("");
+      lines.push(`*Direct Admin Jump Links:*`);
+      tabTargets.forEach((t) => {
+        lines.push(`• ${t.label}: ${origin}${t.urlPath}`);
+      });
+    }
+    return lines.join("\n").slice(0, 3800);
+  }
+
+  async function transcribeAudioWithTommzy(audioBase64: string, mimeType: string): Promise<string> {
+    if (!audioAi) {
+      throw new Error("Audio transcription service is not configured yet.");
+    }
+    const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+    const interaction = await audioAi.interactions.create({
+      model: "gemini-3.5-transcribe",
+      input: [
+        {
+          type: "audio",
+          data: audioBase64,
+          mime_type: cleanMime,
+        },
+        {
+          type: "text",
+          text: "Transcribe this voice note from the Shopiversity administrator asking Tommzy a question. Return only the clean transcript.",
+        },
+      ],
+      store: false,
+    });
+    return String(interaction.output_text || "").trim();
+  }
+
+  async function synthesizeTommzySpeechWav(textToSpeak: string): Promise<string | null> {
+    if (!audioAi || !textToSpeak.trim()) return null;
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: "gemini-3.8-flash-lite-tts",
+        input: [
+          {
+            type: "text",
+            text: textToSpeak.slice(0, 900),
+            annotations: [
+              {
+                type: "speech_metadata",
+                style: "Clear, helpful, authoritative executive intelligence assistant named Tommzy",
+              },
+            ],
+          },
+        ],
+        response_format: { type: "audio" },
+        generation_config: {
+          speech_config: [
+            {
+              language: "en-US",
+              voice: "Puck",
+            },
+          ],
+        },
+        store: false,
+      });
+      return interaction.output_audio?.data || null;
+    } catch (err: any) {
+      console.warn("[TOMMZY TTS] Unable to synthesize speech:", err?.message || err);
+      return null;
+    }
+  }
+
+  async function sendMetaWhatsAppReply(toDigits: string, textBody: string, wavBase64?: string | null) {
+    const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
+    const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
+    if (!accessToken || !phoneNumberId) {
+      return { sent: false, reason: "WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID not set" };
+    }
+
+    await axios.post(
+      `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
+      {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: toDigits,
+        type: "text",
+        text: { preview_url: false, body: textBody },
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        timeout: 10000,
+      }
+    );
+
+    if (wavBase64) {
+      try {
+        const audioBuf = Buffer.from(wavBase64, "base64");
+        const form = new FormData();
+        form.append("messaging_product", "whatsapp");
+        form.append("file", new Blob([audioBuf], { type: "audio/mpeg" }), "tommzy-reply.wav");
+        const uploadRes = await axios.post(
+          `https://graph.facebook.com/v21.0/${phoneNumberId}/media`,
+          form,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            timeout: 15000,
+          }
+        );
+        const mediaId = uploadRes.data?.id;
+        if (mediaId) {
+          await axios.post(
+            `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
+            {
+              messaging_product: "whatsapp",
+              to: toDigits,
+              type: "audio",
+              audio: { id: mediaId },
+            },
+            {
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+              },
+              timeout: 10000,
+            }
+          );
+        }
+      } catch (mediaErr: any) {
+        console.warn("[WHATSAPP AUDIO REPLY] Text sent, voice upload skipped:", mediaErr?.message || mediaErr);
+      }
+    }
+    return { sent: true };
+  }
+
+  app.post("/api/admin/tommzy-sync", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { usersContext } = req.body || {};
+    if (!Array.isArray(usersContext)) {
+      return res.status(400).json({ error: "usersContext array is required." });
+    }
+    tommzyCachedSnapshot = {
+      updatedAt: new Date().toISOString(),
+      syncedByEmail: authCheck.email,
+      users: usersContext.slice(0, 600),
+    };
+    try {
+      fs.writeFileSync(TOMMZY_SNAPSHOT_FILE, JSON.stringify(tommzyCachedSnapshot), "utf-8");
+    } catch {
+      // Non-fatal
+    }
+    return res.status(200).json({
+      success: true,
+      syncedCount: tommzyCachedSnapshot.users.length,
+      updatedAt: tommzyCachedSnapshot.updatedAt,
+    });
+  });
+
+  app.get("/api/admin/tommzy-status", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const origin = resolvePublicOrigin(req);
+    const authorizedNumbers = Array.from(getAuthorizedWhatsAppNumbers());
+    return res.status(200).json({
+      success: true,
+      aiName: "Tommzy",
+      authorizedWhatsAppNumbers: authorizedNumbers,
+      primaryWhatsAppNumberDisplay: "+234 814 720 4142",
+      syncedUsersCount: tommzyCachedSnapshot.users.length,
+      snapshotUpdatedAt: tommzyCachedSnapshot.updatedAt || null,
+      metaCloudConfigured: Boolean(
+        (process.env.WHATSAPP_ACCESS_TOKEN || "").trim() &&
+          (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim()
+      ),
+      twilioConfigured: Boolean(
+        (process.env.TWILIO_ACCOUNT_SID || "").trim() &&
+          (process.env.TWILIO_AUTH_TOKEN || "").trim()
+      ),
+      businessWhatsAppNumber: (
+        process.env.WHATSAPP_BUSINESS_NUMBER ||
+        process.env.TWILIO_WHATSAPP_NUMBER ||
+        ""
+      )
+        .replace(/^whatsapp:/i, "")
+        .replace(/[^\d+]/g, ""),
+      webhookUrls: {
+        metaWhatsApp: `${origin}/api/whatsapp/webhook`,
+        twilioWhatsApp: `${origin}/api/whatsapp/twilio-webhook`,
+        twilioVoiceCall: `${origin}/api/voice/twilio-call`,
+        webSocketCall: `${origin.replace(/^http/, "ws")}/ws/tommzy-call`,
+      },
+      recentWhatsAppLogs: tommzyWhatsAppLogs.slice(0, 20),
+    });
+  });
+
+  app.post("/api/admin/ai-user-query", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { prompt, usersContext } = req.body || {};
+    const cleanPrompt = String(prompt || "").trim();
+    if (!cleanPrompt) {
+      return res.status(400).json({ error: "Query prompt is required." });
+    }
+
+    const contextList = await resolveTommzyContextDataset(usersContext);
+    if (Array.isArray(usersContext) && usersContext.length > 0) {
+      tommzyCachedSnapshot = {
+        updatedAt: new Date().toISOString(),
+        syncedByEmail: authCheck.email,
+        users: contextList,
+      };
+    }
+
+    const result = await runTommzyQuery(cleanPrompt, contextList);
+    return res.status(200).json({ success: true, ...result });
+  });
+
+  app.post("/api/admin/tommzy-voice-note", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { audioBase64, mimeType, usersContext, includeAudioReply } = req.body || {};
+    const cleanAudio = String(audioBase64 || "").trim();
+    if (!cleanAudio) {
+      return res.status(400).json({ error: "Audio voice note data is required." });
+    }
+
+    try {
+      const transcript = await transcribeAudioWithTommzy(cleanAudio, String(mimeType || "audio/webm"));
+      if (!transcript) {
+        return res.status(422).json({ error: "Could not detect speech in the voice note. Please try again." });
+      }
+      const contextList = await resolveTommzyContextDataset(usersContext);
+      const result = await runTommzyQuery(transcript, contextList);
+      const replyAudioBase64 = includeAudioReply
+        ? await synthesizeTommzySpeechWav(result.answer)
+        : null;
+
+      return res.status(200).json({
+        success: true,
+        transcript,
+        ...result,
+        replyAudioBase64,
+        replyAudioMimeType: replyAudioBase64 ? "audio/wav" : null,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Tommzy could not process your voice note." });
+    }
+  });
+
+  app.post("/api/admin/tommzy-tts", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const cleanText = String(req.body?.text || "").trim();
+    if (!cleanText) {
+      return res.status(400).json({ error: "Text is required for Tommzy voice playback." });
+    }
+    const wavBase64 = await synthesizeTommzySpeechWav(cleanText);
+    if (!wavBase64) {
+      return res.status(503).json({ error: "Tommzy voice synthesis unavailable right now." });
+    }
+    return res.status(200).json({
+      success: true,
+      audioBase64: wavBase64,
+      mimeType: "audio/wav",
+    });
+  });
+
+  app.post("/api/admin/tommzy-whatsapp-simulate", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const { prompt, audioBase64, mimeType, usersContext, sendToRealWhatsApp } = req.body || {};
+    const origin = resolvePublicOrigin(req);
+    let finalPrompt = String(prompt || "").trim();
+    let inputType: "text" | "voice_note" = "text";
+
+    try {
+      if (!finalPrompt && audioBase64) {
+        inputType = "voice_note";
+        finalPrompt = await transcribeAudioWithTommzy(String(audioBase64), String(mimeType || "audio/webm"));
+      }
+      if (!finalPrompt) {
+        return res.status(400).json({ error: "Enter a message or record a voice note to ask Tommzy." });
+      }
+      const contextList = await resolveTommzyContextDataset(usersContext);
+      const result = await runTommzyQuery(finalPrompt, contextList);
+      const formattedMessage = formatWhatsAppTommzyReply(finalPrompt, result, origin);
+
+      let dispatchStatus: { sent: boolean; reason?: string } = { sent: false };
+      if (sendToRealWhatsApp) {
+        const replyWav = inputType === "voice_note" ? await synthesizeTommzySpeechWav(result.answer) : null;
+        dispatchStatus = await sendMetaWhatsAppReply("2348147204142", formattedMessage, replyWav);
+      }
+
+      recordTommzyWhatsAppLog({
+        id: `wa_sim_${Date.now()}`,
+        channel: "simulator",
+        fromPhone: "2348147204142",
+        inputType,
+        promptText: finalPrompt,
+        answerText: result.answer,
+        matchedCount: result.totalMatchCount,
+        matchedUsers: result.matchedUsers.slice(0, 6).map((u) => ({
+          uid: u.uid,
+          userCode: u.userCode,
+          displayName: u.displayName,
+          role: u.role,
+          directUrlPath: u.directUrlPath,
+        })),
+        directTargets: result.directTargets || [],
+        createdAt: new Date().toISOString(),
+      });
+
+      return res.status(200).json({
+        success: true,
+        transcript: inputType === "voice_note" ? finalPrompt : undefined,
+        formattedWhatsAppMessage: formattedMessage,
+        dispatchStatus,
+        ...result,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "WhatsApp query failed." });
+    }
+  });
+
+  // Meta WhatsApp Cloud API Webhook Verification
+  app.get("/api/whatsapp/webhook", (req, res) => {
+    const mode = String(req.query["hub.mode"] || "");
+    const token = String(req.query["hub.verify_token"] || "");
+    const challenge = String(req.query["hub.challenge"] || "");
+    const expectedToken = (process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
+
+    if (mode === "subscribe" && expectedToken && token === expectedToken) {
+      return res.status(200).send(challenge);
+    }
+    return res.status(403).send("Verification failed");
+  });
+
+  // Meta WhatsApp Cloud API Incoming Messages (Text + Voice Notes + Calling) from 08147204142
+  app.post("/api/whatsapp/webhook", async (req: any, res) => {
+    const appSecret = (process.env.WHATSAPP_APP_SECRET || "").trim();
+    if (appSecret) {
+      const sigHeader = String(req.headers["x-hub-signature-256"] || "");
+      const rawBuf: Buffer = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+      const expectedSig = `sha256=${crypto.createHmac("sha256", appSecret).update(rawBuf).digest("hex")}`;
+      if (!sigHeader || sigHeader.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sigHeader), Buffer.from(expectedSig))) {
+        return res.status(401).json({ error: "Invalid Meta WhatsApp signature" });
+      }
+    }
+
+    // Acknowledge Meta immediately, process safely
+    res.status(200).json({ received: true });
+
+    try {
+      const entryList = Array.isArray(req.body?.entry) ? req.body.entry : [];
+      const authorizedNumbers = getAuthorizedWhatsAppNumbers();
+      const origin = resolvePublicOrigin(req);
+
+      for (const entry of entryList) {
+        const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+        for (const change of changes) {
+          const val = change?.value || {};
+          const messagesList = Array.isArray(val.messages) ? val.messages : [];
+          for (const msg of messagesList) {
+            const fromDigits = normalizeNigerianWhatsAppDigits(msg.from || "");
+            if (!authorizedNumbers.has(fromDigits)) {
+              console.warn(`[WHATSAPP REJECTED] Unauthorized number ${fromDigits}`);
+              continue;
+            }
+
+            let promptText = "";
+            let inputType: "text" | "voice_note" | "voice_call" = "text";
+
+            if (msg.type === "text" && msg.text?.body) {
+              promptText = String(msg.text.body).trim();
+            } else if ((msg.type === "audio" || msg.type === "voice") && msg.audio?.id) {
+              inputType = "voice_note";
+              const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
+              if (accessToken) {
+                const mediaMeta = await axios.get(`https://graph.facebook.com/v21.0/${msg.audio.id}`, {
+                  headers: { Authorization: `Bearer ${accessToken}` },
+                  timeout: 10000,
+                });
+                const mediaUrl = mediaMeta.data?.url;
+                if (mediaUrl) {
+                  const bin = await axios.get(mediaUrl, {
+                    headers: { Authorization: `Bearer ${accessToken}` },
+                    responseType: "arraybuffer",
+                    timeout: 15000,
+                  });
+                  const b64 = Buffer.from(bin.data).toString("base64");
+                  const mime = String(msg.audio.mime_type || mediaMeta.data?.mime_type || "audio/ogg");
+                  promptText = await transcribeAudioWithTommzy(b64, mime);
+                }
+              }
+            }
+
+            if (!promptText) {
+              await sendMetaWhatsAppReply(
+                fromDigits,
+                "Hi! I am Tommzy. Send me a text question or tap the mic to send a voice note about any Shopiversity user, report, verification, wishlist, or order."
+              );
+              continue;
+            }
+
+            // If user asks to call Tommzy inside WhatsApp, provide direct live call web link + voice reply
+            const wantsLiveCallLink = /^(call|call tommzy|voice call|ring me)\b/i.test(promptText);
+            if (wantsLiveCallLink) {
+              const callUrl = `${origin}/?tab=admin&adminTab=ai-assistant&tommzyCall=1`;
+              await sendMetaWhatsAppReply(
+                fromDigits,
+                `Tap here to start a live voice call with Tommzy right now: ${callUrl}\n\nOr tap & hold the WhatsApp mic icon to send me a voice note directly here!`,
+                await synthesizeTommzySpeechWav("Hello! This is Tommzy. Tap the link I sent to talk live, or send me a voice note right here on WhatsApp and I will answer immediately.")
+              );
+              continue;
+            }
+
+            const contextList = await resolveTommzyContextDataset();
+            const result = await runTommzyQuery(promptText, contextList);
+            const replyText = formatWhatsAppTommzyReply(promptText, result, origin);
+            const replyAudio = inputType === "voice_note" ? await synthesizeTommzySpeechWav(result.answer) : null;
+
+            await sendMetaWhatsAppReply(fromDigits, replyText, replyAudio);
+
+            recordTommzyWhatsAppLog({
+              id: `wa_meta_${Date.now()}`,
+              channel: "meta_whatsapp",
+              fromPhone: fromDigits,
+              inputType,
+              promptText,
+              answerText: result.answer,
+              matchedCount: result.totalMatchCount,
+              matchedUsers: result.matchedUsers.slice(0, 6).map((u) => ({
+                uid: u.uid,
+                userCode: u.userCode,
+                displayName: u.displayName,
+                role: u.role,
+                directUrlPath: u.directUrlPath,
+              })),
+              directTargets: result.directTargets || [],
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+    } catch (err: any) {
+      console.error("[META WHATSAPP WEBHOOK ERROR]", err?.message || err);
+    }
+  });
+
+  // Twilio WhatsApp Webhook (supports text & voice notes from 08147204142)
+  app.post("/api/whatsapp/twilio-webhook", async (req, res) => {
+    const authToken = (process.env.TWILIO_AUTH_TOKEN || "").trim();
+    if (authToken) {
+      const sig = String(req.headers["x-twilio-signature"] || "");
+      const url = `${resolvePublicOrigin(req)}${req.originalUrl}`;
+      const sortedKeys = Object.keys(req.body || {}).sort();
+      const dataStr = sortedKeys.reduce((acc, k) => acc + k + String(req.body[k] ?? ""), url);
+      const expected = crypto.createHmac("sha1", authToken).update(dataStr).digest("base64");
+      if (!sig || sig !== expected) {
+        return res.status(403).type("text/plain").send("Unauthorized Twilio signature");
+      }
+    }
+
+    const fromDigits = normalizeNigerianWhatsAppDigits(String(req.body?.From || ""));
+    if (!getAuthorizedWhatsAppNumbers().has(fromDigits)) {
+      return res.status(200).type("text/xml").send("<Response></Response>");
+    }
+
+    try {
+      const origin = resolvePublicOrigin(req);
+      let promptText = String(req.body?.Body || "").trim();
+      let inputType: "text" | "voice_note" = "text";
+
+      const mediaUrl0 = String(req.body?.MediaUrl0 || "").trim();
+      const mediaType0 = String(req.body?.MediaContentType0 || "").toLowerCase();
+      if (!promptText && mediaUrl0 && mediaType0.startsWith("audio/")) {
+        inputType = "voice_note";
+        const sid = (process.env.TWILIO_ACCOUNT_SID || "").trim();
+        const twilioHeaders: Record<string, string> = {};
+        if (sid && authToken) {
+          twilioHeaders.Authorization = `Basic ${Buffer.from(`${sid}:${authToken}`).toString("base64")}`;
+        }
+        const bin = await axios.get(mediaUrl0, {
+          headers: twilioHeaders,
+          responseType: "arraybuffer",
+          timeout: 15000,
+        });
+        promptText = await transcribeAudioWithTommzy(Buffer.from(bin.data).toString("base64"), mediaType0);
+      }
+
+      if (!promptText) {
+        return res
+          .status(200)
+          .type("text/xml")
+          .send("<Response><Message>Hi! Tommzy is ready. Ask a question by text or voice note.</Message></Response>");
+      }
+
+      const contextList = await resolveTommzyContextDataset();
+      const result = await runTommzyQuery(promptText, contextList);
+      const replyText = formatWhatsAppTommzyReply(promptText, result, origin);
+
+      recordTommzyWhatsAppLog({
+        id: `wa_tw_${Date.now()}`,
+        channel: "twilio_whatsapp",
+        fromPhone: fromDigits,
+        inputType,
+        promptText,
+        answerText: result.answer,
+        matchedCount: result.totalMatchCount,
+        matchedUsers: result.matchedUsers.slice(0, 6).map((u) => ({
+          uid: u.uid,
+          userCode: u.userCode,
+          displayName: u.displayName,
+          role: u.role,
+          directUrlPath: u.directUrlPath,
+        })),
+        directTargets: result.directTargets || [],
+        createdAt: new Date().toISOString(),
+      });
+
+      return res
+        .status(200)
+        .type("text/xml")
+        .send(`<Response><Message>${escapeHtml(replyText)}</Message></Response>`);
+    } catch (err: any) {
+      return res
+        .status(200)
+        .type("text/xml")
+        .send(`<Response><Message>Tommzy encountered an error: ${escapeHtml(err?.message || "Try again")}</Message></Response>`);
+    }
+  });
+
+  // Twilio Voice Call Bridge (Calling Tommzy via phone/WhatsApp voice gateway from 08147204142)
+  app.post("/api/voice/twilio-call", (req, res) => {
+    const fromDigits = normalizeNigerianWhatsAppDigits(String(req.body?.From || ""));
+    if (!getAuthorizedWhatsAppNumbers().has(fromDigits)) {
+      return res
+        .status(200)
+        .type("text/xml")
+        .send("<Response><Say>This Tommzy executive line is restricted to authorized administrators.</Say><Hangup/></Response>");
+    }
+    const origin = resolvePublicOrigin(req);
+    return res
+      .status(200)
+      .type("text/xml")
+      .send(
+        `<Response><Gather input="speech" action="${escapeHtml(origin)}/api/voice/twilio-gather" method="POST" speechTimeout="auto"><Say>Hello, this is Tommzy, your Shopiversity Admin assistant. Ask me anything about users, reports, verification, or deliveries.</Say></Gather><Say>I did not catch that. Goodbye.</Say></Response>`
+      );
+  });
+
+  app.post("/api/voice/twilio-gather", async (req, res) => {
+    const fromDigits = normalizeNigerianWhatsAppDigits(String(req.body?.From || ""));
+    if (!getAuthorizedWhatsAppNumbers().has(fromDigits)) {
+      return res.status(200).type("text/xml").send("<Response><Hangup/></Response>");
+    }
+    const speechPrompt = String(req.body?.SpeechResult || "").trim();
+    if (!speechPrompt) {
+      return res
+        .status(200)
+        .type("text/xml")
+        .send('<Response><Say>I did not hear a question. Please call back anytime.</Say><Hangup/></Response>');
+    }
+    const origin = resolvePublicOrigin(req);
+    const contextList = await resolveTommzyContextDataset();
+    const result = await runTommzyQuery(speechPrompt, contextList);
+    const spoken = result.answer.slice(0, 700);
+    recordTommzyWhatsAppLog({
+      id: `wa_call_${Date.now()}`,
+      channel: "twilio_call",
+      fromPhone: fromDigits,
+      inputType: "voice_call",
+      promptText: speechPrompt,
+      answerText: result.answer,
+      matchedCount: result.totalMatchCount,
+      matchedUsers: result.matchedUsers.slice(0, 6).map((u) => ({
+        uid: u.uid,
+        userCode: u.userCode,
+        displayName: u.displayName,
+        role: u.role,
+        directUrlPath: u.directUrlPath,
+      })),
+      directTargets: result.directTargets || [],
+      createdAt: new Date().toISOString(),
+    });
+    return res
+      .status(200)
+      .type("text/xml")
+      .send(
+        `<Response><Gather input="speech" action="${escapeHtml(origin)}/api/voice/twilio-gather" method="POST" speechTimeout="auto"><Say>${escapeHtml(spoken)} Ask another question or hang up when ready.</Say></Gather><Hangup/></Response>`
+      );
   });
 
   app.post("/api/admin/ai-chat-title", async (req, res) => {
@@ -11738,6 +12556,197 @@ ${boundedCandidatesJson}`,
   }
 
   export async function startServer() {
+    const httpServer = http.createServer(app);
+
+    // WebSocket Live Voice Call Bridge for Tommzy (/ws/tommzy-call)
+    const tommzyWss = new WebSocketServer({ noServer: true });
+
+    httpServer.on("upgrade", (req, socket, head) => {
+      try {
+        const reqUrl = new URL(req.url || "/", "http://localhost");
+        if (reqUrl.pathname === "/ws/tommzy-call") {
+          tommzyWss.handleUpgrade(req, socket, head, (ws) => {
+            tommzyWss.emit("connection", ws, req);
+          });
+        }
+      } catch {
+        socket.destroy();
+      }
+    });
+
+    tommzyWss.on("connection", async (clientWs: WebSocket, req: http.IncomingMessage) => {
+      let liveSession: any = null;
+      let sessionUsersContext: AdminAiUserRecord[] = [];
+
+      const safeSend = (obj: any) => {
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(JSON.stringify(obj));
+        }
+      };
+
+      try {
+        const reqUrl = new URL(req.url || "/", "http://localhost");
+        const token = String(reqUrl.searchParams.get("token") || "").trim();
+        if (!token) {
+          safeSend({ type: "error", message: "Authentication token required for Tommzy call." });
+          clientWs.close();
+          return;
+        }
+        const decoded = await admin.auth().verifyIdToken(token);
+        const email = String(decoded.email || "").trim().toLowerCase();
+        if (email !== SOLE_EXECUTIVE_ADMIN_EMAIL) {
+          safeSend({ type: "error", message: "Access denied. Executive Admin account required." });
+          clientWs.close();
+          return;
+        }
+      } catch {
+        safeSend({ type: "error", message: "Invalid or expired session token." });
+        clientWs.close();
+        return;
+      }
+
+      sessionUsersContext = await resolveTommzyContextDataset();
+
+      if (!liveAi) {
+        safeSend({ type: "error", message: "Tommzy Live Voice engine is not configured." });
+        clientWs.close();
+        return;
+      }
+
+      const searchTool: FunctionDeclaration = {
+        name: "searchShopiversityUsers",
+        description:
+          "Searches Shopiversity buyers, sellers, delivery companies, deleted archives, reports, verification statuses, wishlists, orders, and views, returning exact matching accounts and direct navigation links.",
+        behavior: Behavior.NON_BLOCKING,
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            query: {
+              type: Type.STRING,
+              description: "The user question or filter criteria (e.g., reported users, unverified sellers, buyers who wishlisted sneakers, courier defaults).",
+            },
+          },
+          required: ["query"],
+        },
+      };
+
+      try {
+        liveSession = await liveAi.live.connect({
+          model: "gemini-4-live",
+          config: {
+            responseModalities: [Modality.AUDIO],
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            thinkingConfig: {
+              thinkingLevel: ThinkingLevel.LOW,
+            },
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: "Puck" },
+              },
+            },
+            tools: [{ functionDeclarations: [searchTool] }],
+            systemInstruction:
+              "You are Tommzy, the Shopiversity Executive Admin voice assistant. Whenever the administrator asks about users, buyers, sellers, delivery couriers, verification status, reports, disputes, wishlists, views, cart items, orders, or deleted archives, ALWAYS invoke searchShopiversityUsers with their exact question so you speak verified facts AND push clickable user cards and direct navigation links onto their screen. Keep spoken answers crisp, helpful, and natural.",
+          },
+          callbacks: {
+            onopen: () => {
+              safeSend({ type: "ready", aiName: "Tommzy" });
+            },
+            onmessage: async (message: LiveServerMessage) => {
+              const content = message.serverContent;
+              if (content?.inputTranscription?.text) {
+                safeSend({ type: "inputTranscript", text: content.inputTranscription.text });
+              }
+              if (content?.outputTranscription?.text) {
+                safeSend({ type: "outputTranscript", text: content.outputTranscription.text });
+              }
+              for (const part of content?.modelTurn?.parts ?? []) {
+                if (part.inlineData?.data) {
+                  safeSend({ type: "audio", data: part.inlineData.data });
+                }
+              }
+              if (content?.interrupted) {
+                safeSend({ type: "interrupted" });
+              }
+              for (const call of message.toolCall?.functionCalls ?? []) {
+                if (call.name === "searchShopiversityUsers") {
+                  const qArg = String((call.args as any)?.query || "").trim();
+                  const dataset =
+                    sessionUsersContext.length > 0
+                      ? sessionUsersContext
+                      : await resolveTommzyContextDataset();
+                  const result = analyzeQueryAndFilterUsers(qArg, dataset);
+                  safeSend({
+                    type: "intelligenceMatches",
+                    query: qArg,
+                    answer: result.answer,
+                    matchedUsers: result.formattedMatches.slice(0, 12),
+                    totalMatchCount: result.totalMatchCount,
+                    directTargets: result.directTargets,
+                  });
+                  liveSession?.sendToolResponse({
+                    functionResponses: [
+                      {
+                        id: call.id,
+                        name: call.name,
+                        response: {
+                          summary: result.answer,
+                          totalMatches: result.totalMatchCount,
+                          topMatches: result.formattedMatches.slice(0, 8).map((u) => ({
+                            userCode: u.userCode,
+                            displayName: u.displayName,
+                            role: u.role,
+                            highlight: `${u.highlightLabel}: ${u.highlightValue}`,
+                            reason: u.reason,
+                          })),
+                        },
+                      },
+                    ],
+                  });
+                }
+              }
+            },
+            onerror: (err: any) => {
+              safeSend({ type: "error", message: err?.message || "Tommzy call connection error" });
+            },
+            onclose: () => {
+              safeSend({ type: "closed" });
+            },
+          },
+        });
+      } catch (err: any) {
+        safeSend({ type: "error", message: err?.message || "Could not connect to Tommzy Live Voice." });
+        clientWs.close();
+        return;
+      }
+
+      clientWs.on("message", (raw: any) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type === "context" && Array.isArray(msg.usersContext)) {
+            sessionUsersContext = msg.usersContext.slice(0, 600);
+          } else if (msg.type === "audio" && typeof msg.data === "string" && liveSession) {
+            liveSession.sendRealtimeInput({
+              audio: { data: msg.data, mimeType: "audio/pcm;rate=16000" },
+            });
+          } else if (msg.type === "text" && typeof msg.text === "string" && liveSession) {
+            liveSession.sendRealtimeInput({ text: msg.text });
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      });
+
+      clientWs.on("close", () => {
+        try {
+          liveSession?.close();
+        } catch {
+          // Already closed
+        }
+      });
+    });
+
     // Vite middleware for development (loaded dynamically so Vercel production never loads Vite)
     if (process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1" && !process.env.NOW_REGION) {
       const vitePkg = "vite";
@@ -11755,7 +12764,7 @@ ${boundedCandidatesJson}`,
       });
     }
 
-    app.listen(PORT, "0.0.0.0", () => {
+    httpServer.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
   }

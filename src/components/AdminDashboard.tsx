@@ -77,6 +77,7 @@ import AdminOneDollarTab from "./AdminOneDollarTab";
 import AdminEscrowPayTab from "./AdminEscrowPayTab";
 import AdminAiAssistantPanel from "./AdminAiAssistantPanel";
 import AdminMailInboxTab from "./AdminMailInboxTab";
+import { DirectAdminTarget, DossierFocusArea, DossierSectionId } from "../../shared/adminIntelligenceFilter";
 import { triggerTemplatedEmail } from "../utils/orderEmailNotifications";
 import {
   cascadeDeleteUserAccount,
@@ -173,6 +174,10 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [selectedUserForSuspend, setSelectedUserForSuspend] = useState<UserProfile | null>(null);
   const [isSuspendModalOpen, setIsSuspendModalOpen] = useState(false);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
+  const [dossierInitialSection, setDossierInitialSection] = useState<DossierSectionId>("all");
+  const [dossierInitialSearch, setDossierInitialSearch] = useState("");
+  const [dossierInitialFocusArea, setDossierInitialFocusArea] = useState<DossierFocusArea>("overview");
+  const [autoStartTommzyCall, setAutoStartTommzyCall] = useState(false);
   const [isSecurityRenewalOpen, setIsSecurityRenewalOpen] = useState(false);
 
   // Payout inline rejection state
@@ -688,12 +693,23 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
     return archivesByUid.get(selectedUserDetailId) || fetchedDossierArchive;
   }, [selectedUserDetailId, archivesByUid, fetchedDossierArchive]);
 
-  const openUserDossier = async (identifier?: string | null) => {
+  const openUserDossier = async (
+    identifier?: string | null,
+    options?: {
+      section?: DossierSectionId;
+      search?: string;
+      focusArea?: DossierFocusArea;
+    }
+  ) => {
     const clean = (identifier || "").trim();
     if (!clean || clean.toLowerCase() === "guest") {
       showToastError("No registered user account is linked to this entry.");
       return;
     }
+
+    setDossierInitialSection(options?.section || "all");
+    setDossierInitialSearch(options?.search || "");
+    setDossierInitialFocusArea(options?.focusArea || "overview");
 
     const lower = clean.toLowerCase();
     const upper = clean.toUpperCase();
@@ -856,6 +872,72 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       setLoadingDossierUser(false);
     }
   };
+
+  const handleNavigateAdminTarget = (target: DirectAdminTarget) => {
+    if (target.type === "dossier" && target.uid) {
+      void openUserDossier(target.uid, {
+        section: target.section || "all",
+        search: target.searchQuery || "",
+        focusArea: target.focusArea || "overview",
+      });
+      return;
+    }
+    if (target.type === "admin_tab" && target.adminTab) {
+      setIsDetailModalOpen(false);
+      const validTab = target.adminTab as AdminTabId;
+      setActiveTab(validTab);
+      if (validTab === "users") {
+        if (
+          target.userCategoryFilter &&
+          ["all", "buyer", "seller", "logistics", "admin", "deleted"].includes(target.userCategoryFilter)
+        ) {
+          setUserCategoryFilter(target.userCategoryFilter as any);
+        }
+        if (target.searchQuery !== undefined) {
+          setUserSearchQuery(target.searchQuery);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  // Consume deep-link query params sent by Tommzy via WhatsApp (e.g. ?tab=admin&dossier=...&section=wishlisted)
+  const consumedDeepLinkRef = React.useRef(false);
+  useEffect(() => {
+    if (consumedDeepLinkRef.current) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const dossierId = (urlParams.get("dossier") || "").trim();
+    const adminTabParam = (urlParams.get("adminTab") || "").trim();
+    const sectionParam = (urlParams.get("section") || "all").trim() as DossierSectionId;
+    const focusParam = (urlParams.get("focus") || "overview").trim() as DossierFocusArea;
+    const qParam = (urlParams.get("q") || "").trim();
+    const userFilterParam = (urlParams.get("userFilter") || "").trim();
+    const tommzyCallParam = urlParams.get("tommzyCall") === "1";
+
+    if (dossierId || adminTabParam || tommzyCallParam) {
+      consumedDeepLinkRef.current = true;
+      if (tommzyCallParam) {
+        setActiveTab("ai-assistant");
+        setAutoStartTommzyCall(true);
+      } else if (dossierId) {
+        setActiveTab("ai-assistant");
+        void openUserDossier(dossierId, {
+          section: sectionParam || "all",
+          search: qParam,
+          focusArea: focusParam || "overview",
+        });
+      } else if (adminTabParam) {
+        handleNavigateAdminTarget({
+          type: "admin_tab",
+          adminTab: adminTabParam,
+          userCategoryFilter: userFilterParam || undefined,
+          searchQuery: qParam || undefined,
+          label: adminTabParam,
+          urlPath: window.location.search,
+        });
+      }
+    }
+  }, []);
 
   // Filtered and Alphabetically Sorted Users (active + deleted archives)
   const processedUsers = useMemo(() => {
@@ -1384,6 +1466,9 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           }}
           onToggleVerification={handleToggleVerification}
           onModerationSuccess={showToastSuccess}
+          initialSection={dossierInitialSection}
+          initialSearch={dossierInitialSearch}
+          initialFocusArea={dossierInitialFocusArea}
         />
       ) : (
         <>
@@ -1504,7 +1589,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             <option value="logistics-defaults">
               Courier Defaults &amp; Forfeitures ({logisticsDefaults.filter((d) => d.status !== "settled" && d.status !== "appealed_resolved").length})
             </option>
-            <option value="ai-assistant">AI Intelligence Assistant</option>
+            <option value="ai-assistant">Tommzy AI Intelligence &amp; WhatsApp</option>
             <option value="inbox">Mail Desk Inbox ({openInboxCount})</option>
             <option value="products">Products Catalog ({allProducts.length})</option>
             <option value="one-dollar">One Dollar ($1) Listings</option>
@@ -1523,7 +1608,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         <AdminAnalyticsCharts orders={orders} products={allProducts} />
       )}
 
-      {/* TAB: AI INTELLIGENCE */}
+      {/* TAB: AI INTELLIGENCE (TOMMZY) */}
       {activeTab === "ai-assistant" && (
         <AdminAiAssistantPanel
           currentUser={currentUser}
@@ -1538,6 +1623,8 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           logisticsDefaults={logisticsDefaults}
           moderationLogs={moderationLogs}
           onInspectUserById={openUserDossier}
+          onNavigateAdminTarget={handleNavigateAdminTarget}
+          autoStartCall={autoStartTommzyCall}
         />
       )}
 

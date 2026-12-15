@@ -63,6 +63,33 @@ export interface AdminAiUserRecord {
   deletedProducts?: any[];
 }
 
+export type DossierSectionId =
+  | "all"
+  | "viewed"
+  | "wishlisted"
+  | "carted"
+  | "ordered"
+  | "sold"
+  | "delivered"
+  | "deleted"
+  | "trust";
+
+export type DossierFocusArea = "overview" | "documents" | "profile" | "moderation" | "activity";
+
+export interface DirectAdminTarget {
+  type: "dossier" | "admin_tab";
+  label: string;
+  uid?: string;
+  userCode?: string;
+  displayName?: string;
+  section?: DossierSectionId;
+  focusArea?: DossierFocusArea;
+  adminTab?: string;
+  userCategoryFilter?: string;
+  searchQuery?: string;
+  urlPath: string;
+}
+
 export interface FormattedMatchedAiUser {
   uid: string;
   userCode: string;
@@ -83,6 +110,11 @@ export interface FormattedMatchedAiUser {
   highlightValue: string;
   totalSpent: number;
   totalRevenue: number;
+  directSection: DossierSectionId;
+  directSectionLabel: string;
+  directFocusArea: DossierFocusArea;
+  directSearchQuery?: string;
+  directUrlPath?: string;
 }
 
 export interface QueryAnalysisResult {
@@ -95,6 +127,7 @@ export interface QueryAnalysisResult {
   followUpSuggestions: string[];
   intentSummary: string[];
   stats: Record<string, any>;
+  directTargets: DirectAdminTarget[];
 }
 
 const STOP_AND_META_WORDS = new Set([
@@ -232,13 +265,139 @@ export function computeContextSummaryStats(contextList: AdminAiUserRecord[]) {
   return stats;
 }
 
+export function buildDossierDeepLinkPath(
+  uid: string,
+  section: DossierSectionId = "all",
+  focusArea: DossierFocusArea = "overview",
+  searchQuery = ""
+): string {
+  const params = new URLSearchParams();
+  params.set("tab", "admin");
+  params.set("dossier", uid);
+  if (section && section !== "all") params.set("section", section);
+  if (focusArea && focusArea !== "overview") params.set("focus", focusArea);
+  if (searchQuery && searchQuery.trim()) params.set("q", searchQuery.trim());
+  return `/?${params.toString()}`;
+}
+
+export function inferDirectDossierTarget(
+  cleanPrompt: string,
+  role: "buyer" | "seller" | "logistics" | "admin",
+  topicTokens: string[] = []
+): {
+  section: DossierSectionId;
+  sectionLabel: string;
+  focusArea: DossierFocusArea;
+  searchQuery: string;
+} {
+  const q = cleanPrompt.toLowerCase();
+  const searchQuery = topicTokens.slice(0, 3).join(" ").trim();
+
+  if (/\b(wishlist|wishlisted|saved items?|favorite)\b/i.test(q)) {
+    return {
+      section: "wishlisted",
+      sectionLabel: "Go to User Wishlist",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (/\b(viewed|view history|browsed|browse|checked|looked at|visited)\b/i.test(q)) {
+    return {
+      section: "viewed",
+      sectionLabel: "Go to Viewed Products",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (/\b(cart|carted|abandon|checkout)\b/i.test(q)) {
+    return {
+      section: "carted",
+      sectionLabel: "Go to Cart History",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (/\b(report|reported|dispute|disputed|complaint|chat|moderation|violation|payout|review)\b/i.test(q)) {
+    return {
+      section: "trust",
+      sectionLabel: "Go to Reports, Disputes & Trust Logs",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (/\b(deleted product|removed listing|deleted item)\b/i.test(q)) {
+    return {
+      section: "deleted",
+      sectionLabel: "Go to Deleted Items",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (/\b(verif|unverified|identity|document|id card|face|selfie|rc number|kyc|nin)\b/i.test(q)) {
+    return {
+      section: "all",
+      sectionLabel: "Go to Verification & KYC Docs",
+      focusArea: "documents",
+      searchQuery: ""
+    };
+  }
+  if (/\b(suspend|banned|ban|strike|hibernate|restore)\b/i.test(q)) {
+    return {
+      section: "trust",
+      sectionLabel: "Go to Moderation & Strikes",
+      focusArea: "moderation",
+      searchQuery: ""
+    };
+  }
+  if (/\b(bank|account number|phone|address|campus|school|email|profile)\b/i.test(q)) {
+    return {
+      section: "all",
+      sectionLabel: "Go to User Profile & Details",
+      focusArea: "profile",
+      searchQuery: ""
+    };
+  }
+  if (role === "logistics" || /\b(deliver|courier|dispatch|logistics|deposit|default)\b/i.test(q)) {
+    return {
+      section: "delivered",
+      sectionLabel: "Go to Delivery Jobs & Collateral",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (role === "seller" || /\b(sold|sell|listing|revenue|store)\b/i.test(q)) {
+    return {
+      section: "sold",
+      sectionLabel: "Go to Seller Listings & Sales",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  if (/\b(bought|order|ordered|purchase|spent|paid)\b/i.test(q)) {
+    return {
+      section: "ordered",
+      sectionLabel: "Go to Buyer Orders",
+      focusArea: "activity",
+      searchQuery
+    };
+  }
+  return {
+    section: "all",
+    sectionLabel: "Open Full Dossier",
+    focusArea: "overview",
+    searchQuery
+  };
+}
+
 export function formatMatchedUser(
   u: AdminAiUserRecord,
   cleanPrompt: string,
-  matchedReasons: string[] = []
+  matchedReasons: string[] = [],
+  topicTokens: string[] = []
 ): FormattedMatchedAiUser {
   const q = cleanPrompt.toLowerCase();
   const role = normalizeRole(u);
+  const directTarget = inferDirectDossierTarget(cleanPrompt, role, topicTokens);
   const activeReports = Number(u.activeReportCount || 0);
   const totalReports = Number(u.reportCount || 0);
   const logDefaults = Number(u.logisticsDefaultCount || 0);
@@ -377,7 +536,17 @@ export function formatMatchedUser(
     highlightLabel,
     highlightValue,
     totalSpent: Number(u.totalSpent || 0),
-    totalRevenue: Number(u.totalRevenue || 0)
+    totalRevenue: Number(u.totalRevenue || 0),
+    directSection: directTarget.section,
+    directSectionLabel: directTarget.sectionLabel,
+    directFocusArea: directTarget.focusArea,
+    directSearchQuery: directTarget.searchQuery,
+    directUrlPath: buildDossierDeepLinkPath(
+      String(u.uid || ""),
+      directTarget.section,
+      directTarget.focusArea,
+      directTarget.searchQuery
+    )
   };
 }
 
@@ -658,18 +827,133 @@ export function analyzeQueryAndFilterUsers(
   const strictCandidateUids = new Set(matchedRecords.map((u) => String(u.uid)));
   const formattedMatches = evaluated
     .slice(0, 30)
-    .map(({ u, matchedPredicates }) => formatMatchedUser(u, cleanPrompt, matchedPredicates));
+    .map(({ u, matchedPredicates }) => formatMatchedUser(u, cleanPrompt, matchedPredicates, topicTokens));
+
+  // Build Direct Navigation Targets so clicking takes Admin straight to what they asked about
+  const directTargets: DirectAdminTarget[] = [];
+  if (formattedMatches.length > 0) {
+    const topUser = formattedMatches[0];
+    directTargets.push({
+      type: "dossier",
+      label: `${topUser.directSectionLabel}: ${topUser.displayName}`,
+      uid: topUser.uid,
+      userCode: topUser.userCode,
+      displayName: topUser.displayName,
+      section: topUser.directSection,
+      focusArea: topUser.directFocusArea,
+      searchQuery: topUser.directSearchQuery,
+      urlPath:
+        topUser.directUrlPath ||
+        buildDossierDeepLinkPath(
+          topUser.uid,
+          topUser.directSection,
+          topUser.directFocusArea,
+          topUser.directSearchQuery
+        )
+    });
+  }
+
+  const topicSearchStr = topicTokens.slice(0, 3).join(" ").trim();
+  const buildTabUrl = (tab: string, extra?: Record<string, string>) => {
+    const params = new URLSearchParams({ tab: "admin", adminTab: tab, ...(extra || {}) });
+    return `/?${params.toString()}`;
+  };
+
+  if (wantsReported) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "reports",
+      label: "Open User Reports Queue",
+      urlPath: buildTabUrl("reports")
+    });
+  }
+  if (wantsMissingDeposit || wantsStrikesOrDefaults || (rolesMentioned.has("logistics") && /\bdefault|forfeit|deposit|appeal\b/i.test(q))) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "logistics-defaults",
+      label: "Open Courier Defaults & Forfeitures",
+      urlPath: buildTabUrl("logistics-defaults")
+    });
+  }
+  if (/\bpayout\b|\bwithdraw\b/i.test(q)) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "payouts",
+      label: "Open Payout Requests",
+      urlPath: buildTabUrl("payouts")
+    });
+  }
+  if (/\bescrow\b/i.test(q)) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "escrowpay",
+      label: "Open EscrowPay Ledger",
+      urlPath: buildTabUrl("escrowpay")
+    });
+  }
+  if (/\bmoderation\b|\bchat violation\b|\bblocked message\b/i.test(q)) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "moderation",
+      label: "Open Contact Moderation Logs",
+      urlPath: buildTabUrl("moderation")
+    });
+  }
+  if (/\binbox\b|\bticket\b|\bsupport\b/i.test(q)) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "inbox",
+      label: "Open Mail Desk Inbox",
+      urlPath: buildTabUrl("inbox")
+    });
+  }
+  if (/\bproduct\b|\bitem\b|\bprice\b|\blisting\b|\bcatalog\b/i.test(q) && topicSearchStr) {
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "products",
+      label: `Search Products Catalog for "${topicSearchStr}"`,
+      searchQuery: topicSearchStr,
+      urlPath: buildTabUrl("products", { q: topicSearchStr })
+    });
+  }
+  if (wantsUnverified || wantsSuspendedOrBanned || wantsDeleted || rolesMentioned.size > 0) {
+    const cat = wantsSuspendedOrBanned
+      ? "banned"
+      : wantsDeleted
+      ? "deleted"
+      : rolesMentioned.size === 1
+      ? Array.from(rolesMentioned)[0]
+      : "all";
+    directTargets.push({
+      type: "admin_tab",
+      adminTab: "users",
+      userCategoryFilter: cat,
+      searchQuery: wantsUnverified ? "unverified" : topicSearchStr,
+      label:
+        cat === "banned"
+          ? "Open Suspended / Banned Users"
+          : cat === "deleted"
+          ? "Open Deleted User Archives"
+          : wantsUnverified
+          ? "Open Unverified Users Directory"
+          : "Open Filtered User Directory",
+      urlPath: buildTabUrl("users", {
+        ...(cat !== "all" ? { userFilter: cat } : {}),
+        ...(topicSearchStr ? { q: topicSearchStr } : {})
+      })
+    });
+  }
 
   // Build accurate plain-language summary
   let answer = "";
   const totalCount = matchedRecords.length;
   if (totalCount === 0) {
     if (wantsReported) {
-      answer = `Audited all ${contextList.length} user records (${stats.byRole.buyer} buyers, ${stats.byRole.seller} sellers, ${stats.byRole.logistics} delivery). Currently 0 accounts have active reports matching your filter.`;
+      answer = `Tommzy audited all ${contextList.length} user records (${stats.byRole.buyer} buyers, ${stats.byRole.seller} sellers, ${stats.byRole.logistics} delivery). Currently 0 accounts have active reports matching your filter.`;
     } else if (wantsUnverified) {
-      answer = `Audited all ${contextList.length} user records. All matching accounts are currently verified (0 unverified accounts found for that filter).`;
+      answer = `Tommzy audited all ${contextList.length} user records. All matching accounts are currently verified (0 unverified accounts found for that filter).`;
     } else {
-      answer = `No user accounts matched "${cleanPrompt}" across ${contextList.length} active and archived records. Try searching by USR-code, email, role, report status, verification status, or product name.`;
+      answer = `Tommzy searched ${contextList.length} active and archived records for "${cleanPrompt}" and found 0 matching user accounts. Try asking by USR-code, email, role, report status, verification status, wishlist item, or product name.`;
     }
   } else {
     const roleBreakdown: string[] = [];
@@ -684,7 +968,7 @@ export function analyzeQueryAndFilterUsers(
 
     const lead = formattedMatches[0];
     const shownNote = totalCount > formattedMatches.length ? ` (showing top ${formattedMatches.length})` : "";
-    answer = `Found ${totalCount} matching account${totalCount === 1 ? "" : "s"}${shownNote} [${roleBreakdown.join(", ")}]. Top match: ${lead.userCode} · ${lead.displayName} (${lead.highlightLabel}: ${lead.highlightValue}). Open any user's dossier below for full evidence and actions.`;
+    answer = `Found ${totalCount} matching account${totalCount === 1 ? "" : "s"}${shownNote} [${roleBreakdown.join(", ")}]. Top match: ${lead.userCode} · ${lead.displayName} (${lead.highlightLabel}: ${lead.highlightValue}). Tap any direct action below to jump straight to what you asked about.`;
   }
 
   return {
@@ -697,11 +981,12 @@ export function analyzeQueryAndFilterUsers(
     followUpSuggestions: [
       "Show users with no verification across buyers, sellers, and delivery",
       "Find all users that are reported and list their reasons",
-      "Show delivery companies missing verification or ₦5,000 deposit",
-      "Show suspended or banned accounts and reasons"
+      "Show buyers who wishlisted items recently",
+      "Show delivery companies missing verification or ₦5,000 deposit"
     ],
     intentSummary,
-    stats
+    stats,
+    directTargets
   };
 }
 
