@@ -44,10 +44,43 @@ export function isSellerVerified(sellerProfile?: UserProfile | null): boolean {
   );
 }
 
+export function buildProductHookLine(
+  product: Product,
+  sellerProfile?: UserProfile | null
+): string {
+  const title = getProductDisplayTitle(product);
+  const discountPct = getProductDiscountPercent(product);
+  const verified = isSellerVerified(sellerProfile);
+  const isOutOfStock = product.type === "good" && (product.stock === 0 || product.status === "inactive");
+  const isLowStock =
+    product.type === "good" && !isOutOfStock && typeof product.stock === "number" && product.stock > 0 && product.stock < 5;
+
+  if (isOutOfStock) {
+    return `Heads up! ${title} is currently sold out — check similar campus deals or watch for a restock.`;
+  }
+  if (discountPct >= 10) {
+    return `Hot deal alert! Grab ${title} at ${discountPct}% OFF before it's gone${isLowStock ? ` — only ${product.stock} left!` : "!"}`;
+  }
+  if (isLowStock) {
+    return `Selling fast! Only ${product.stock} left in stock — don't miss ${title} on Shopiversity.`;
+  }
+  if (product.promoCode?.trim()) {
+    return `Special offer! Use code ${product.promoCode.trim().toUpperCase()} and grab ${title} today.`;
+  }
+  if (verified) {
+    return `Verified campus deal! Get ${title} safely from a trusted Shopiversity seller today.`;
+  }
+  if (product.category === "Food & Drinks") {
+    return `Craving something great? Order ${title} fresh and fast on Shopiversity!`;
+  }
+  return `Upgrade your day! Check out ${title} on Shopiversity — tap below to view or buy in cart.`;
+}
+
 export function buildProductShareCaption(
   product: Product,
   sellerProfile?: UserProfile | null,
-  channel: "whatsapp" | "instagram" = "whatsapp"
+  channel: "whatsapp" | "instagram" = "whatsapp",
+  customHook?: string
 ): string {
   const title = getProductDisplayTitle(product);
   const priceText = `₦${Math.floor(Number(product.price || 0)).toLocaleString()}`;
@@ -63,36 +96,51 @@ export function buildProductShareCaption(
   const buyUrl = getProductShareUrl(product.id, "buy");
   const promoPart = product.promoCode?.trim() ? `\n🏷️ Promo Code: ${product.promoCode.trim()}` : "";
   const locationPart = product.location?.trim() ? `\n📍 ${product.location.trim()}` : "";
+  const hookLine = (customHook && customHook.trim()) || buildProductHookLine(product, sellerProfile);
+  const isOutOfStock = product.type === "good" && (product.stock === 0 || product.status === "inactive");
 
   if (channel === "instagram") {
     return [
+      `✨ ${hookLine}`,
+      "",
       `🛍️ ${title}`,
       `💰 Price: ${priceLine}`,
       `📦 ${product.category}${product.condition ? ` • Condition: ${product.condition}` : ""}`,
       `🏪 Sold by ${sellerLine}${promoPart}${locationPart}`,
       "",
-      `🔎 Show More: ${showMoreUrl}`,
-      `🛒 Buy in Cart: ${buyUrl}`,
+      isOutOfStock
+        ? `🔎 Show More: ${showMoreUrl}`
+        : `Tap a link below to explore or order right away:`,
+      ...(isOutOfStock
+        ? []
+        : [
+            `🔎 Show More ↗ ${showMoreUrl}`,
+            `🛒 Buy in Cart ↗ ${buyUrl}`,
+          ]),
       "",
       "#Shopiversity #CampusMarketplace #StudentDeals",
     ].join("\n");
   }
 
   return [
+    `🔥 ${hookLine}`,
+    "",
     `*${title}* — ${priceLine}`,
     `📦 ${product.category}${product.condition ? ` • ${String(product.condition).toUpperCase()}` : ""}`,
     `🏪 Seller: ${sellerLine}${promoPart}${locationPart}`,
     "",
-    `🔎 *Show More:* ${showMoreUrl}`,
-    `🛒 *Buy in Cart:* ${buyUrl}`,
+    isOutOfStock
+      ? `🔎 *Show More ↗* ${showMoreUrl}`
+      : `👇 *Tap a button link below:*\n🔎 *Show More ↗* ${showMoreUrl}\n🛒 *Buy in Cart ↗* ${buyUrl}`,
   ].join("\n");
 }
 
 export function buildWhatsAppProductShareUrl(
   product: Product,
-  sellerProfile?: UserProfile | null
+  sellerProfile?: UserProfile | null,
+  customHook?: string
 ): string {
-  const caption = buildProductShareCaption(product, sellerProfile, "whatsapp");
+  const caption = buildProductShareCaption(product, sellerProfile, "whatsapp", customHook);
   return `https://wa.me/?text=${encodeURIComponent(caption)}`;
 }
 
@@ -215,7 +263,8 @@ async function loadImageForCanvas(rawUrl?: string | null): Promise<HTMLImageElem
 export async function generateMarketplaceCardPngBlob(
   product: Product,
   sellerProfile?: UserProfile | null,
-  brandColor = "#ff6b00"
+  brandColor = "#ff6b00",
+  customHook?: string
 ): Promise<Blob | null> {
   if (typeof document === "undefined") return null;
 
@@ -281,7 +330,7 @@ export async function generateMarketplaceCardPngBlob(
   const imgX = cardX + pad;
   const imgY = cardY + pad;
   const imgW = cardW - pad * 2;
-  const imgH = 590;
+  const imgH = 530;
 
   drawRoundedRectPath(ctx, imgX, imgY, imgW, imgH, 30);
   ctx.fillStyle = "#f8fafc";
@@ -452,30 +501,74 @@ export async function generateMarketplaceCardPngBlob(
   ctx.fillStyle = verified ? "#15803d" : "#b45309";
   ctx.fillText(badgeTxt, imgX + imgW - badgeW + 16, cursorY + 22);
 
-  // Two Visual CTA Buttons at bottom of card (Show More + Buy in Cart)
-  const btnY = cardY + cardH - 106;
-  const btnGap = 20;
+  // Customer-Attracting Callout Strip directly above the two Telegram-Style Inline Linked Buttons
+  const btnY = cardY + cardH - 102;
+  const btnGap = 18;
   const btnW = (imgW - btnGap) / 2;
   const btnH = 70;
 
-  // Button 1: Show More
-  drawRoundedRectPath(ctx, imgX, btnY, btnW, btnH, 22);
-  ctx.fillStyle = "#f1f5f9";
+  const hookText = (customHook && customHook.trim()) || buildProductHookLine(product, sellerProfile);
+  const hookBoxH = 60;
+  const hookBoxY = btnY - hookBoxH - 14;
+  drawRoundedRectPath(ctx, imgX, hookBoxY, imgW, hookBoxH, 16);
+  ctx.fillStyle = "#fff7ed";
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#fed7aa";
+  ctx.stroke();
+
+  ctx.fillStyle = "#9a3412";
+  ctx.font = "800 20px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.textAlign = "center";
+  const hookLines = wrapCanvasText(ctx, hookText, imgW - 40, 2);
+  if (hookLines.length === 1) {
+    ctx.fillText(hookLines[0], imgX + imgW / 2, hookBoxY + 37);
+  } else {
+    ctx.font = "800 18px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.fillText(hookLines[0], imgX + imgW / 2, hookBoxY + 25);
+    ctx.fillText(hookLines[1], imgX + imgW / 2, hookBoxY + 47);
+  }
+  ctx.textAlign = "left";
+
+  const drawCornerArrow = (rightX: number, topY: number, color: string) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(rightX - 18, topY + 18);
+    ctx.lineTo(rightX - 4, topY + 4);
+    ctx.moveTo(rightX - 14, topY + 4);
+    ctx.lineTo(rightX - 4, topY + 4);
+    ctx.lineTo(rightX - 4, topY + 14);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Button 1: Show More (linked)
+  drawRoundedRectPath(ctx, imgX, btnY, btnW, btnH, 18);
+  ctx.fillStyle = "#f0f9ff";
   ctx.fill();
   ctx.lineWidth = 2;
-  ctx.strokeStyle = "#cbd5e1";
+  ctx.strokeStyle = "#7dd3fc";
   ctx.stroke();
+  drawCornerArrow(imgX + btnW - 14, btnY + 12, "#0284c7");
   ctx.fillStyle = "#0f172a";
-  ctx.font = "900 24px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.font = "800 24px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("SHOW MORE", imgX + btnW / 2, btnY + 44);
+  ctx.fillText("Show More", imgX + btnW / 2, btnY + 45);
 
-  // Button 2: Buy in Cart
-  drawRoundedRectPath(ctx, imgX + btnW + btnGap, btnY, btnW, btnH, 22);
+  // Button 2: Buy in Cart (linked)
+  const btn2X = imgX + btnW + btnGap;
+  drawRoundedRectPath(ctx, btn2X, btnY, btnW, btnH, 18);
   ctx.fillStyle = isOutOfStock ? "#94a3b8" : accent;
   ctx.fill();
+  if (!isOutOfStock) {
+    drawCornerArrow(btn2X + btnW - 14, btnY + 12, "rgba(255,255,255,0.88)");
+  }
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(isOutOfStock ? "SOLD OUT" : "BUY IN CART", imgX + btnW + btnGap + btnW / 2, btnY + 44);
+  ctx.fillText(isOutOfStock ? "Sold Out" : "Buy in Cart", btn2X + btnW / 2, btnY + 45);
   ctx.textAlign = "left";
 
   return new Promise((resolve) => {

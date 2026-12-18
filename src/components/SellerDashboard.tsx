@@ -150,6 +150,11 @@ import {
   getCachedNotifications,
   setCachedNotifications
 } from "../lib/profileCache";
+import {
+  fetchCatalogMirror,
+  upsertSellerProductsMirror,
+  mergeProductsById
+} from "../lib/catalogMirrorClient";
 import { scanPublicFieldsForContactInfo, PUBLIC_CONTACT_POLICY_ERROR } from "../lib/contentFilter";
 import { logBlockedAttempt } from "../lib/moderationLogger";
 import { compressImage } from "../lib/imageUtils";
@@ -429,6 +434,7 @@ export default function SellerDashboard({
     }
 
     // Hydrate cached data immediately so quota limits or slow networks never blank out the dashboard
+    let isCancelled = false;
     const cachedOrders = getCachedSellerOrders<Order>(uid);
     if (cachedOrders.length > 0) setOrders(cachedOrders);
     const cachedProducts = getCachedSellerProducts(uid);
@@ -440,6 +446,17 @@ export default function SellerDashboard({
     if (cachedPayouts.length > 0) setPayouts(cachedPayouts);
     const cachedAnalytics = getCachedSellerAnalytics(uid);
     if (cachedAnalytics.length > 0) setAnalytics(cachedAnalytics);
+
+    // Also hydrate seller listings (including drafts for the verified owner) from zero-Firestore-read server mirror
+    void fetchCatalogMirror({ sellerId: uid, includeAuth: true }).then((mirror) => {
+      if (isCancelled || !mirror || mirror.products.length === 0) return;
+      setProducts((prev) => {
+        const merged = mergeProductsById(prev, mirror.products);
+        setCachedSellerProducts(uid, merged);
+        return merged;
+      });
+      setLoading(false);
+    });
 
     // Only subscribe to users/{uid} if App.tsx didn't already pass userProfile
     const unsubscribeUser = userProfile === undefined
@@ -484,9 +501,19 @@ export default function SellerDashboard({
         return [d.id, d];
       })).values())
       .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setProducts(productsData);
-      setCachedSellerProducts(uid, productsData);
+      setProducts((prev) => {
+        const pendingLocal = prev.filter((p) => (p as any).syncPending === true && !productsData.some((d) => d.id === p.id));
+        const merged = pendingLocal.length > 0 ? mergeProductsById(pendingLocal, productsData) : productsData;
+        setCachedSellerProducts(uid, merged);
+        return merged;
+      });
       setLoading(false);
+      if (productsData.length > 0) {
+        void upsertSellerProductsMirror({
+          products: productsData,
+          sellerProfile: userProfile || currentUser || undefined,
+        });
+      }
     }, (error) => {
       if (isFirestoreQuotaError(error)) setQuotaExceeded(true);
       handleListenerError(error, OperationType.GET, "products", () => setLoading(false));
@@ -566,6 +593,7 @@ export default function SellerDashboard({
       : () => {};
 
     return () => {
+      isCancelled = true;
       unsubscribeUser();
       unsubscribeOrders();
       unsubscribeProducts();
@@ -919,6 +947,7 @@ export default function SellerDashboard({
         isDeleted: true,
         deletedAt: new Date().toISOString()
       });
+      void upsertSellerProductsMirror({ deleteProductIds: [productToDelete] });
       void notifyProductLifecycleChange({
         productId: productToDelete,
         productName: deletedProd?.name || "Product Listing",
@@ -951,6 +980,12 @@ export default function SellerDashboard({
         isDeleted: false,
         deletedAt: null
       });
+      if (targetProd) {
+        void upsertSellerProductsMirror({
+          products: [{ ...targetProd, isDeleted: false, deletedAt: null } as Product],
+          sellerProfile: currentUser || undefined,
+        });
+      }
       void notifyProductLifecycleChange({
         productId,
         productName: targetProd?.name || "Product Listing",
@@ -1044,6 +1079,7 @@ export default function SellerDashboard({
         notes: "Permanently deleted by seller"
       });
       await deleteDoc(doc(db, "products", deletedId));
+      void upsertSellerProductsMirror({ deleteProductIds: [deletedId] });
 
       // 4. Send automated seller product deletion email confirmation
       const sellerEmail = currentUser?.email || auth.currentUser?.email || "";
@@ -1111,6 +1147,7 @@ export default function SellerDashboard({
     setDraftDeleteLoading(true);
     try {
       await deleteDoc(doc(db, "products", draftToDelete));
+      void upsertSellerProductsMirror({ deleteProductIds: [draftToDelete] });
       setDraftToDelete(null);
     } catch (error: any) {
       console.error("Error deleting draft:", error);
@@ -6766,6 +6803,10 @@ function AddProductForm({
         createdAt: editingProduct?.createdAt || draftCreatedAtRef.current || new Date().toISOString()
       });
       await setDoc(draftRef, draftData, { merge: true });
+      void upsertSellerProductsMirror({
+        products: [draftData as Product],
+        sellerProfile: currentUser || undefined,
+      });
       if (redirectOnSuccess) {
         isPublishedRef.current = true; // prevent duplicate unmount save after manual save & leave
         onDraftUpserted?.(draftData);
@@ -6773,10 +6814,29 @@ function AddProductForm({
       }
     } catch (err) {
       console.warn("Failed to save draft:", err);
-      if (redirectOnSuccess) {
-        if (isFirestoreQuotaError(err)) {
-          notifyFirestoreQuotaExceeded(`products/${activeDraftIdRef.current || "draft"}`);
+      if (isFirestoreQuotaError(err)) {
+        const fallbackTargetId = activeDraftIdRef.current || (isEditingExistingDraft ? editingProduct?.id : null) || doc(collection(db, "products")).id;
+        activeDraftIdRef.current = fallbackTargetId;
+        const localDraftData = stripUndefinedDeep({
+          ...buildProductPayload(true, fallbackTargetId),
+          sellerId: auth.currentUser?.uid || currentUser?.uid || "",
+          createdAt: editingProduct?.createdAt || draftCreatedAtRef.current || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          syncPending: true,
+        });
+        await upsertSellerProductsMirror({
+          products: [localDraftData as Product],
+          sellerProfile: currentUser || undefined,
+        });
+        onDraftUpserted?.(localDraftData as Product);
+        if (redirectOnSuccess) {
+          isPublishedRef.current = true;
+          notifyFirestoreQuotaExceeded(`products/${fallbackTargetId}`);
+          onDraftSaved?.();
         }
+        return;
+      }
+      if (redirectOnSuccess) {
         revealError(getFirestoreErrorMessage(err) || "Could not save draft. Please try again.");
       }
     } finally {
@@ -7052,6 +7112,10 @@ function AddProductForm({
       await setDoc(productRef, productData, { merge: true });
       isPublishedRef.current = true;
       activeDraftIdRef.current = null;
+      void upsertSellerProductsMirror({
+        products: [productData as Product],
+        sellerProfile: currentUser || undefined,
+      });
 
       let publishedToOneDollar = false;
       const sellerUid = auth.currentUser?.uid || currentUser?.uid || "";
@@ -7192,6 +7256,33 @@ function AddProductForm({
     } catch (error) {
       console.warn("Submission error:", error);
       if (isFirestoreQuotaError(error)) {
+        const targetId =
+          activeDraftIdRef.current ||
+          (editingProduct ? editingProduct.id : null) ||
+          doc(collection(db, "products")).id;
+        const mirrorData = stripUndefinedDeep({
+          ...buildProductPayload(false, targetId),
+          sellerId: auth.currentUser?.uid || currentUser?.uid || "",
+          createdAt: editingProduct?.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          syncPending: true,
+        });
+        const mirrorResult = await upsertSellerProductsMirror({
+          products: [mirrorData as Product],
+          sellerProfile: currentUser || undefined,
+        });
+        if (mirrorResult.ok) {
+          isPublishedRef.current = true;
+          activeDraftIdRef.current = null;
+          onDraftUpserted?.(mirrorData as Product);
+          setLastCreatedProduct(mirrorData);
+          setNewProductId(targetId);
+          setSuccessMessage(
+            "Listing saved & displayed via Shopiversity's instant mirror! Firebase's daily free quota is currently reached, so it will sync to Firestore after quota resets."
+          );
+          notifyFirestoreQuotaExceeded(`products/${targetId}`);
+          return;
+        }
         notifyFirestoreQuotaExceeded(editingProduct ? `products/${editingProduct.id}` : "products");
       }
       setError(getFirestoreErrorMessage(error));

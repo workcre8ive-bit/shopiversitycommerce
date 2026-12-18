@@ -45,6 +45,11 @@ import {
   getCachedNotifications,
   setCachedNotifications
 } from "./lib/profileCache";
+import {
+  fetchCatalogMirror,
+  pushPublicCatalogMirror,
+  mergeProductsById
+} from "./lib/catalogMirrorClient";
 import SellerStorefront from "./components/SellerStorefront";
 import LogisticsHub from "./components/LogisticsHub";
 import Sidebar from "./components/Sidebar";
@@ -1177,29 +1182,39 @@ export default function App() {
     const productAction = (urlParams.get('action') || "").trim().toLowerCase();
 
     if (productId) {
+      const handleLoadedProduct = (loadedProduct: Product) => {
+        if (loadedProduct.isDeleted) return;
+        const hasMenuOptions =
+          loadedProduct.category === "Food & Drinks" &&
+          Array.isArray(loadedProduct.menuItems) &&
+          loadedProduct.menuItems.length > 0;
+
+        if (productAction === "buy") {
+          if (hasMenuOptions) {
+            setViewingProduct(loadedProduct);
+          } else {
+            window.setTimeout(() => {
+              handleAddToCartRef.current?.(loadedProduct);
+            }, 80);
+          }
+        } else {
+          setSharedSpotlightProduct(loadedProduct);
+        }
+      };
+
       getDoc(doc(db, "products", productId)).then((docSnap) => {
         if (docSnap.exists()) {
-          const loadedProduct = { id: docSnap.id, ...docSnap.data() } as Product;
-          if (loadedProduct.isDeleted) return;
-          const hasMenuOptions =
-            loadedProduct.category === "Food & Drinks" &&
-            Array.isArray(loadedProduct.menuItems) &&
-            loadedProduct.menuItems.length > 0;
-
-          if (productAction === "buy") {
-            if (hasMenuOptions) {
-              setViewingProduct(loadedProduct);
-            } else {
-              window.setTimeout(() => {
-                handleAddToCartRef.current?.(loadedProduct);
-              }, 80);
-            }
-          } else {
-            setSharedSpotlightProduct(loadedProduct);
-          }
+          handleLoadedProduct({ id: docSnap.id, ...docSnap.data() } as Product);
+        } else {
+          void fetchCatalogMirror({ productId, includeAuth: true }).then((mirror) => {
+            if (mirror?.products?.[0]) handleLoadedProduct(mirror.products[0]);
+          });
         }
       }).catch((err) => {
-        console.error("Error loading deep-linked product:", err);
+        console.warn("Deep-linked product Firestore lookup fell back to mirror:", err);
+        void fetchCatalogMirror({ productId, includeAuth: true }).then((mirror) => {
+          if (mirror?.products?.[0]) handleLoadedProduct(mirror.products[0]);
+        });
       });
     }
 
@@ -1861,11 +1876,49 @@ export default function App() {
       }
     });
 
+    let isUnmounted = false;
     const cachedInitialProducts = getCachedProducts();
     if (cachedInitialProducts.length > 0) {
       setProducts(cachedInitialProducts);
       setLoading(false);
     }
+
+    // Hydrate from zero-Firestore-read server mirror immediately so products show even when Firebase free-tier quota is hit
+    void fetchCatalogMirror().then((mirror) => {
+      if (isUnmounted || !mirror) return;
+      if (mirror.products.length > 0) {
+        const publicMirrored = mirror.products.filter((p) => !p.isDeleted && !p.isDraft && p.status !== "draft");
+        if (publicMirrored.length > 0) {
+          setProducts((prev) => {
+            const merged = mergeProductsById(prev, publicMirrored);
+            setCachedProducts(merged);
+            return merged;
+          });
+        }
+      }
+      if (mirror.sellers.length > 0) {
+        const validMirroredSellers = mirror.sellers.filter((u) => hasValidSellerStorefront(u));
+        if (validMirroredSellers.length > 0) {
+          setSellers((prev) => {
+            const map = new Map<string, UserProfile>();
+            validMirroredSellers.forEach((s) => map.set(s.uid, s));
+            prev.forEach((s) => map.set(s.uid, s));
+            const merged = Array.from(map.values());
+            setCachedSellers(merged);
+            return merged;
+          });
+          setExistingUserIds((prev) => {
+            const next = new Set(prev);
+            validMirroredSellers.forEach((s) => {
+              if (s.uid) next.add(s.uid);
+            });
+            return next;
+          });
+        }
+      }
+      setLoading(false);
+    });
+
     const productsQ = query(collection(db, "products"), limit(80)); 
     const unsubscribeProducts = onSnapshot(productsQ, (snapshot) => {
       const productsData = Array.from(new Map(snapshot.docs.map(doc => {
@@ -1874,18 +1927,25 @@ export default function App() {
       })).values())
         .filter(p => !p.isDeleted && !p.isDraft && p.status !== "draft")
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()); 
-      setProducts(productsData);
-      setCachedProducts(productsData);
+      setProducts((prev) => {
+        const pendingLocal = prev.filter((p) => (p as any).syncPending === true && !productsData.some((d) => d.id === p.id));
+        const merged = pendingLocal.length > 0 ? mergeProductsById(pendingLocal, productsData) : productsData;
+        setCachedProducts(merged);
+        return merged;
+      });
       setLoading(false);
+      if (productsData.length > 0) {
+        void pushPublicCatalogMirror({ products: productsData });
+      }
     }, (error) => {
       setLoading(false);
       if (isFirestoreQuotaError(error)) {
         setFirestoreQuotaExceeded(true);
         const cachedProducts = getCachedProducts();
         if (cachedProducts.length > 0) {
-          setProducts(cachedProducts);
+          setProducts((prev) => mergeProductsById(prev, cachedProducts));
         }
-        console.warn("Firestore daily read quota exceeded while subscribing to products; using cached catalog.");
+        console.warn("Firestore daily read quota exceeded while subscribing to products; serving cached & mirrored catalog.");
         return;
       }
       handleFirestoreError(error, OperationType.LIST, "products");
@@ -1912,7 +1972,6 @@ export default function App() {
     });
 
     // Fetch sellers with a short cache across both `role in ["seller", "both"]` and `activeRole == "seller"`
-    let isUnmounted = false;
     const { sellers: cachedSellers, isFresh: sellersCacheFresh } = getCachedSellers();
     if (cachedSellers.length > 0) {
       const validCachedSellers = cachedSellers.filter(u => hasValidSellerStorefront(u));
@@ -1952,6 +2011,9 @@ export default function App() {
         }
         setCachedSellers(validSellersList);
         setUsersLoaded(true);
+        if (validSellersList.length > 0) {
+          void pushPublicCatalogMirror({ sellers: validSellersList });
+        }
       } catch (error) {
         if (isUnmounted) return;
         setUsersLoaded(true);
@@ -3052,22 +3114,34 @@ export default function App() {
         {/* Content Area */}
         <main ref={mainContentRef} id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto overflow-x-hidden bg-white dark:bg-zinc-950 scroll-smooth outline-none">
           {firestoreQuotaExceeded && (
-            <div className="bg-red-500/10 dark:bg-red-950/50 border-b border-red-500/30 px-4 py-3 text-xs text-red-900 dark:text-red-200 flex items-start sm:items-center justify-between gap-3 font-medium">
+            <div className={cn(
+              "border-b px-4 py-3 text-xs flex items-start sm:items-center justify-between gap-3 font-medium",
+              products.length > 0
+                ? "bg-amber-500/10 dark:bg-amber-950/40 border-amber-500/30 text-amber-900 dark:text-amber-200"
+                : "bg-red-500/10 dark:bg-red-950/50 border-red-500/30 text-red-900 dark:text-red-200"
+            )}>
               <div className="flex items-start sm:items-center gap-2.5">
-                <ShieldAlert className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5 sm:mt-0" />
+                <ShieldAlert className={cn(
+                  "w-4 h-4 shrink-0 mt-0.5 sm:mt-0",
+                  products.length > 0 ? "text-amber-600 dark:text-amber-400" : "text-red-600 dark:text-red-400"
+                )} />
                 <div>
                   <p className="font-bold">
-                    Daily Firebase Firestore Free-Tier Read Quota Exceeded
+                    {products.length > 0
+                      ? "Showing Mirrored Marketplace Catalog (Firebase Free Daily Limit Reached)"
+                      : "Daily Firebase Firestore Free-Tier Read Quota Exceeded"}
                   </p>
-                  <p className="text-[11px] text-red-800/90 dark:text-red-300/90 font-normal mt-0.5">
-                    This database has reached its free daily read limit and will reset tomorrow. Cached profiles and catalog data remain active so you can continue signing in and browsing; site owners can upgrade the Firestore plan in Firebase Console to remove the daily cap.
+                  <p className="text-[11px] opacity-90 font-normal mt-0.5">
+                    {products.length > 0
+                      ? "Products remain visible via Shopiversity's instant mirror and cache without consuming Firebase reads. Live database sync resumes automatically when the daily quota resets (midnight Pacific)."
+                      : "This database has reached its free daily read limit and will reset tomorrow (midnight Pacific). Once quota resets or new listings are published, they are mirrored automatically so they stay visible even without a Firebase subscription."}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setFirestoreQuotaExceeded(false)}
-                className="p-1 text-red-700 dark:text-red-300 hover:bg-red-500/15 rounded-lg transition-colors shrink-0"
+                className="p-1 opacity-80 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 rounded-lg transition-colors shrink-0 cursor-pointer"
                 aria-label="Dismiss notice"
               >
                 <X className="w-4 h-4" />

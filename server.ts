@@ -69,6 +69,12 @@ import {
   recordServerRuntimeError,
 } from "./server/shopiversityAnalyticsService.js";
 import { getTelegramVoicePipelineCapabilities } from "./server/telegramVoiceService.js";
+import {
+  getCatalogMirrorData,
+  getMirroredProductById,
+  upsertPublicCatalogMirror,
+  upsertSellerMirror,
+} from "./server/catalogMirrorService.js";
 
 dotenv.config();
 
@@ -2482,6 +2488,39 @@ ${trimmed}
   }
 
   let firestoreQuotaBackoffUntil = 0;
+  let lastFirestoreQuotaWarnAt = 0;
+
+  function isFirestorePermissionErrorLike(err: any): boolean {
+    const code = err?.code;
+    const msg = String(err?.message || "");
+    return code === 7 || msg.includes("PERMISSION_DENIED");
+  }
+
+  function isFirestoreQuotaErrorLike(err: any): boolean {
+    const code = err?.code;
+    const msg = String(err?.message || "").toLowerCase();
+    return (
+      code === 8 ||
+      code === 429 ||
+      err?.status === "RESOURCE_EXHAUSTED" ||
+      msg.includes("resource_exhausted") ||
+      msg.includes("quota exceeded") ||
+      msg.includes("quota limit exceeded") ||
+      msg.includes("free daily read units") ||
+      msg.includes("free daily write units")
+    );
+  }
+
+  function recordFirestoreQuotaBackoff(source: string, err: any, durationMs = 30 * 60 * 1000): void {
+    const now = Date.now();
+    firestoreQuotaBackoffUntil = Math.max(firestoreQuotaBackoffUntil, now + durationMs);
+    if (now - lastFirestoreQuotaWarnAt >= 15 * 60 * 1000) {
+      lastFirestoreQuotaWarnAt = now;
+      const mins = Math.round(durationMs / 60000);
+      const summary = String(err?.message || err || "Quota exceeded").split("\n")[0].slice(0, 220);
+      console.warn(`[${source}] Firestore quota limit reached. Pausing background Firestore scans for ${mins}m: ${summary}`);
+    }
+  }
 
   async function runAdminDbWithTimeout<T>(op: () => Promise<T>, timeoutMs = 2500): Promise<T | null> {
     if (!firebaseAdminDb || !isAdminDbAuthorized) return null;
@@ -2498,17 +2537,13 @@ ${trimmed}
       return result;
     } catch (err: any) {
       const msg = String(err?.message || "");
-      const code = err?.code;
-      if (code === 7 || msg.includes("PERMISSION_DENIED")) {
+      if (isFirestorePermissionErrorLike(err)) {
         isAdminDbAuthorized = false;
-      } else if (
-        code === 8 ||
-        msg.includes("RESOURCE_EXHAUSTED") ||
-        msg.toLowerCase().includes("quota") ||
-        msg === "ADMIN_DB_TIMEOUT"
-      ) {
-        firestoreQuotaBackoffUntil = Date.now() + 3 * 60 * 1000;
-        console.warn("[FIRESTORE ADMIN] Backing off optional Admin DB calls for 3m:", msg);
+      } else if (isFirestoreQuotaErrorLike(err)) {
+        recordFirestoreQuotaBackoff("FIRESTORE ADMIN", err, 30 * 60 * 1000);
+      } else if (msg === "ADMIN_DB_TIMEOUT") {
+        firestoreQuotaBackoffUntil = Math.max(firestoreQuotaBackoffUntil, Date.now() + 3 * 60 * 1000);
+        console.warn("[FIRESTORE ADMIN] Backing off optional Admin DB calls for 3m: ADMIN_DB_TIMEOUT");
       }
       return null;
     } finally {
@@ -3263,11 +3298,40 @@ ${trimmed}
       if (err?.response?.status === 404) {
         return { exists: false };
       }
+      // Fallback to zero-read server catalog mirror when Firestore quota is reached or unavailable
+      const mirrored = getMirroredProductById(cleanId);
+      if (mirrored && !mirrored.isDeleted) {
+        const firstImg =
+          Array.isArray(mirrored.imageUrls) && mirrored.imageUrls.length > 0
+            ? String(mirrored.imageUrls[0] || "")
+            : "";
+        return {
+          exists: true,
+          stock: mirrored.stock,
+          price: mirrored.price,
+          priceBefore: mirrored.priceBefore,
+          discountPercent: mirrored.discountPercent,
+          status: mirrored.status,
+          isDeleted: Boolean(mirrored.isDeleted),
+          isHibernated: Boolean(mirrored.isHibernated),
+          isDraft: Boolean(mirrored.isDraft),
+          name: mirrored.name,
+          businessName: mirrored.businessName,
+          sellerName: mirrored.sellerName,
+          category: mirrored.category,
+          condition: mirrored.condition,
+          description: mirrored.description,
+          location: mirrored.location,
+          imageUrl: firstImg || mirrored.imageUrl || "",
+        };
+      }
       return null;
     }
   }
 
   let isProcessingReminders = false;
+  let lastReminderFirestoreScanAt = 0;
+  const REMINDER_FIRESTORE_SCAN_INTERVAL_MS = 60 * 60 * 1000;
 
   async function processScheduledEmailReminders(): Promise<{
     unpaidSent: number;
@@ -3297,10 +3361,17 @@ ${trimmed}
     try {
       const origin = resolveRequestOrigin();
       const now = Date.now();
+      const shouldScanFirestore =
+        Boolean(firebaseAdminDb && isAdminDbAuthorized) &&
+        now >= firestoreQuotaBackoffUntil &&
+        now - lastReminderFirestoreScanAt >= REMINDER_FIRESTORE_SCAN_INTERVAL_MS;
+      if (shouldScanFirestore) {
+        lastReminderFirestoreScanAt = now;
+      }
 
-      if (firebaseAdminDb && isAdminDbAuthorized && Date.now() >= firestoreQuotaBackoffUntil) {
+      if (shouldScanFirestore) {
         const recentOrdersSnap = await runAdminDbWithTimeout(
-          () => firebaseAdminDb!.collection("orders").where("paymentStatus", "!=", "paid").limit(120).get(),
+          () => firebaseAdminDb!.collection("orders").where("paymentStatus", "!=", "paid").limit(25).get(),
           3500
         );
         if (recentOrdersSnap && !recentOrdersSnap.empty) {
@@ -3465,14 +3536,14 @@ ${trimmed}
       }
 
       // 3. Check Incomplete Profiles Weekly (Every 1 Week / 7 Days)
-      if (firebaseAdminDb && isAdminDbAuthorized && Date.now() >= firestoreQuotaBackoffUntil) {
+      if (shouldScanFirestore && Date.now() >= firestoreQuotaBackoffUntil) {
         const [incompleteUsersSnap, logisticsSnap] = await Promise.all([
           runAdminDbWithTimeout(
-            () => firebaseAdminDb!.collection("users").where("profileCompleted", "==", false).limit(120).get(),
+            () => firebaseAdminDb!.collection("users").where("profileCompleted", "==", false).limit(25).get(),
             3000
           ),
           runAdminDbWithTimeout(
-            () => firebaseAdminDb!.collection("logistics_companies").limit(80).get(),
+            () => firebaseAdminDb!.collection("logistics_companies").limit(20).get(),
             3000
           )
         ]);
@@ -4192,10 +4263,10 @@ ${trimmed}
   if (process.env.VERCEL !== "1" && !process.env.NOW_REGION) {
     setTimeout(() => {
       processScheduledEmailReminders().catch((err) => console.warn("[REMINDER ENGINE] Initial sweep warning:", err));
-    }, 15 * 1000);
+    }, 2 * 60 * 1000);
     setInterval(() => {
       processScheduledEmailReminders().catch((err) => console.warn("[REMINDER ENGINE] Interval sweep warning:", err));
-    }, 10 * 60 * 1000);
+    }, 60 * 60 * 1000);
   }
 
   // API Routes: 6. Comprehensive Transactional Order & Lifecycle Notifications (Powered by Brevo)
@@ -8711,16 +8782,31 @@ const FALLBACK_BANKS = [
       return { success: false, message: "Firestore Admin is disabled or unauthorized" };
     }
 
+    if (Date.now() < firestoreQuotaBackoffUntil) {
+      const retryAfterMs = Math.max(0, firestoreQuotaBackoffUntil - Date.now());
+      return {
+        success: false,
+        skipped: true,
+        quotaLimited: true,
+        retryAfterMs,
+        message: "Firestore free daily quota is currently paused; skipping background payout scan until backoff expires."
+      };
+    }
+
     console.log("[PAYOUT ENGINE] Scanning for eligible orders for escrow release...");
     
     try {
       const ordersRef = firebaseAdminDb.collection("orders");
-      const snapshot = await ordersRef.where("status", "in", ["completed", "delivered", "acquired"]).get();
+      const snapshot = await ordersRef
+        .where("status", "in", ["completed", "delivered", "acquired"])
+        .limit(50)
+        .get();
       
       console.log(`[PAYOUT ENGINE] Found ${snapshot.size} potentially complete orders to inspect.`);
       
       let processedCount = 0;
       const details = [];
+      const sellerSnapCache = new Map<string, FirebaseFirestore.DocumentSnapshot>();
 
       for (const orderDoc of snapshot.docs) {
         const order = orderDoc.data();
@@ -8751,7 +8837,16 @@ const FALLBACK_BANKS = [
 
         console.log(`[PAYOUT ENGINE] Order ${orderId} is eligible for release! Initiating release for seller ${order.sellerId}`);
 
-        const sellerSnap = await firebaseAdminDb.collection("users").doc(order.sellerId).get();
+        if (!order.sellerId) {
+          console.warn(`[PAYOUT ENGINE] Order ${orderId} has no sellerId. Skipping.`);
+          continue;
+        }
+
+        let sellerSnap = sellerSnapCache.get(order.sellerId);
+        if (!sellerSnap) {
+          sellerSnap = await firebaseAdminDb.collection("users").doc(order.sellerId).get();
+          sellerSnapCache.set(order.sellerId, sellerSnap);
+        }
         if (!sellerSnap.exists) {
           console.error(`[PAYOUT ENGINE] Seller ${order.sellerId} profile doesn't exist.`);
           continue;
@@ -8933,11 +9028,35 @@ const FALLBACK_BANKS = [
           }
 
         } catch (err: any) {
+          if (isFirestorePermissionErrorLike(err)) {
+            console.warn("[PAYOUT ENGINE] Firestore Admin lacks permission. Suspending further background payout scans.");
+            isAdminDbAuthorized = false;
+            return { success: false, error: "Firestore Admin lacks permission." };
+          }
+          if (isFirestoreQuotaErrorLike(err)) {
+            recordFirestoreQuotaBackoff("PAYOUT ENGINE", err, 30 * 60 * 1000);
+            return {
+              success: false,
+              quotaLimited: true,
+              error: "Firestore daily quota exceeded. Background payout scans paused temporarily."
+            };
+          }
           console.error(`[PAYOUT ENGINE] Exception during order ${order.id} payout:`, err);
-          await orderDoc.ref.update({
-            payoutStatus: "failed",
-            payoutError: err.message
-          });
+          try {
+            await orderDoc.ref.update({
+              payoutStatus: "failed",
+              payoutError: err.message
+            });
+          } catch (updateErr: any) {
+            if (isFirestoreQuotaErrorLike(updateErr)) {
+              recordFirestoreQuotaBackoff("PAYOUT ENGINE", updateErr, 30 * 60 * 1000);
+              return {
+                success: false,
+                quotaLimited: true,
+                error: "Firestore daily quota exceeded. Background payout scans paused temporarily."
+              };
+            }
+          }
         }
       }
 
@@ -8948,20 +9067,29 @@ const FALLBACK_BANKS = [
       };
 
     } catch (err: any) {
-      if (err.message?.includes("PERMISSION_DENIED") || err.code === 7) {
+      if (isFirestorePermissionErrorLike(err)) {
         console.warn("[PAYOUT ENGINE] Firestore Admin lacks permission. Suspending further background payout scans (development container sandbox limit).");
         isAdminDbAuthorized = false;
-      } else {
-        console.error("[PAYOUT ENGINE] Error during background check:", err);
+        return { success: false, error: "Firestore Admin lacks permission." };
       }
+      if (isFirestoreQuotaErrorLike(err)) {
+        recordFirestoreQuotaBackoff("PAYOUT ENGINE", err, 30 * 60 * 1000);
+        return {
+          success: false,
+          quotaLimited: true,
+          error: "Firestore daily quota exceeded. Background payout scans paused temporarily."
+        };
+      }
+      console.error("[PAYOUT ENGINE] Error during background check:", err);
       return { success: false, error: err.message };
     }
   }
 
   if (process.env.VERCEL !== "1" && !process.env.NOW_REGION) {
     setInterval(() => {
-      releaseEligiblePayouts().catch(err => console.error("Escrow background scan failure:", err));
-    }, 5 * 60 * 1000);
+      if (Date.now() < firestoreQuotaBackoffUntil) return;
+      releaseEligiblePayouts().catch(err => console.warn("Escrow background scan warning:", err?.message || err));
+    }, 30 * 60 * 1000);
   }
 
   app.post("/api/paystack/connect-recipient", async (req, res) => {
@@ -14680,7 +14808,15 @@ WHEN TO CALL TOOLS:
     const conditionLabel = (snap.condition || "new").trim();
     const categoryLabel = (snap.category || "Marketplace").trim();
     const rawDesc = (snap.description || "").trim();
-    const fullDesc = `${priceFormatted} • ${conditionLabel.toUpperCase()} • ${categoryLabel} • Sold by ${sellerName}. ${rawDesc ? rawDesc.slice(0, 120) + " — " : ""}Tap to Show More or Buy in Cart on SHOPIVERSITY.`;
+    const priceBeforeNum = snap.priceBefore && snap.priceBefore > priceNum ? Math.floor(Number(snap.priceBefore)) : 0;
+    const discountPct = priceBeforeNum > priceNum ? Math.round(((priceBeforeNum - priceNum) / priceBeforeNum) * 100) : 0;
+    const promoHook =
+      snap.stock === 0 || snap.status === "inactive"
+        ? `Currently sold out — tap Show More to check updates.`
+        : discountPct >= 10
+          ? `Hot deal! Save ${discountPct}% on ${displayName} while stock lasts!`
+          : `Don't miss this campus find — tap Show More or Buy in Cart!`;
+    const fullDesc = `${promoHook} ${priceFormatted} • ${conditionLabel.toUpperCase()} • ${categoryLabel} • Sold by ${sellerName}${rawDesc ? " — " + rawDesc.slice(0, 95) : ""}.`;
 
     const safeTitle = `${displayName} — ${priceFormatted} | SHOPIVERSITY`;
     const canonicalUrl = `${origin}/product/${encodeURIComponent(productId)}`;
@@ -14768,26 +14904,38 @@ WHEN TO CALL TOOLS:
       .price { font-size: 24px; font-weight: 900; margin: 12px 0 6px; }
       .old-price { font-size: 14px; color: #94a3b8; text-decoration: line-through; margin-left: 8px; }
       .seller { font-size: 13px; color: #475569; font-weight: 600; margin-bottom: 16px; }
-      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      .btn { display: inline-flex; align-items: center; justify-content: center; padding: 12px 14px; border-radius: 14px; font-size: 13px; font-weight: 800; text-decoration: none; }
-      .btn-more { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
-      .btn-buy { background: #ff6b00; color: #ffffff; }
+      .promo-hook { background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa; border-radius: 14px; padding: 10px 14px; font-size: 13px; font-weight: 700; text-align: center; line-height: 1.35; margin-top: 10px; }
+      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+      .tg-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 12px 16px; border-radius: 12px; font-size: 13px; font-weight: 700; text-decoration: none; backdrop-filter: blur(8px); transition: transform 0.12s ease, background 0.12s ease; }
+      .tg-btn:active { transform: scale(0.98); }
+      .tg-arrow { position: absolute; top: 5px; right: 7px; font-size: 10px; font-weight: 800; opacity: 0.72; line-height: 1; }
+      .btn-more { background: rgba(15, 23, 42, 0.06); color: #0f172a; border: 1px solid rgba(148, 163, 184, 0.45); }
+      .btn-buy { background: rgba(255, 107, 0, 0.94); color: #ffffff; border: 1px solid rgba(255, 107, 0, 0.85); }
     </style>
   </head>
   <body>
-    <main class="card">
-      <div class="img-wrap">
-        <img src="${escapeHtml(ogImageUrl)}" alt="${escapeHtml(displayName)}" />
-      </div>
-      <span class="pill">${escapeHtml((snap.category || "Marketplace").trim())} • ${escapeHtml((snap.condition || "new").trim())}</span>
-      <h1>${escapeHtml(displayName)}</h1>
-      <div class="price">₦${priceNum.toLocaleString()}.00${priceBeforeNum > 0 ? `<span class="old-price">₦${priceBeforeNum.toLocaleString()}</span>` : ""}</div>
-      <div class="seller">Sold by ${escapeHtml((snap.sellerName || "Campus Seller").trim())} on SHOPIVERSITY</div>
+    <div style="max-width:420px;width:100%;">
+      <main class="card">
+        <div class="img-wrap">
+          <img src="${escapeHtml(ogImageUrl)}" alt="${escapeHtml(displayName)}" />
+        </div>
+        <span class="pill">${escapeHtml((snap.category || "Marketplace").trim())} • ${escapeHtml((snap.condition || "new").trim())}</span>
+        <h1>${escapeHtml(displayName)}</h1>
+        <div class="price">₦${priceNum.toLocaleString()}.00${priceBeforeNum > 0 ? `<span class="old-price">₦${priceBeforeNum.toLocaleString()}</span>` : ""}</div>
+        <div class="seller">Sold by ${escapeHtml((snap.sellerName || "Campus Seller").trim())} on SHOPIVERSITY</div>
+      </main>
+      <div class="promo-hook">${escapeHtml(
+        snap.stock === 0 || snap.status === "inactive"
+          ? `Currently sold out — tap Show More to check updates on ${displayName}.`
+          : priceBeforeNum > priceNum
+            ? `Hot deal! Save ${Math.round(((priceBeforeNum - priceNum) / priceBeforeNum) * 100)}% on ${displayName} — tap below before it's gone!`
+            : `Don't miss ${displayName} on Shopiversity — tap below to view or buy in cart!`
+      )}</div>
       <div class="actions">
-        <a class="btn btn-more" href="${escapeHtml(canonicalUrl)}">Show More</a>
-        <a class="btn btn-buy" href="${escapeHtml(buyUrl)}">Buy in Cart</a>
+        <a class="tg-btn btn-more" href="${escapeHtml(canonicalUrl)}"><span>Show More</span><span class="tg-arrow">↗</span></a>
+        <a class="tg-btn btn-buy" href="${escapeHtml(buyUrl)}"><span>Buy in Cart</span><span class="tg-arrow">↗</span></a>
       </div>
-    </main>
+    </div>
   </body>
 </html>`;
   }
@@ -14929,6 +15077,74 @@ WHEN TO CALL TOOLS:
       },
     };
   }
+
+  // Zero-Firestore-read catalog mirror endpoints so products remain visible even when Firebase free-tier daily quota is hit
+  app.get("/api/catalog/mirror", async (req, res) => {
+    let authenticatedUid: string | null = null;
+    const authHeader = String(req.headers.authorization || "");
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (token) {
+      try {
+        const decoded = await admin.auth().verifyIdToken(token);
+        authenticatedUid = decoded.uid || null;
+      } catch {
+        authenticatedUid = null;
+      }
+    }
+    const sellerId = typeof req.query.sellerId === "string" ? req.query.sellerId.trim() : undefined;
+    const productId = typeof req.query.productId === "string" ? req.query.productId.trim() : undefined;
+    const data = getCatalogMirrorData({ sellerId, productId, authenticatedUid });
+    return res.status(200).json({
+      ok: true,
+      source: "server_mirror",
+      updatedAt: data.updatedAt,
+      products: data.products,
+      sellers: data.sellers,
+    });
+  });
+
+  app.post("/api/catalog/mirror", (req, res) => {
+    try {
+      const body = req.body || {};
+      const result = upsertPublicCatalogMirror({
+        products: Array.isArray(body.products) ? body.products : undefined,
+        sellers: Array.isArray(body.sellers) ? body.sellers : undefined,
+      });
+      return res.status(200).json({ ok: true, ...result });
+    } catch (err: any) {
+      return res.status(400).json({ ok: false, error: err?.message || "Invalid mirror payload" });
+    }
+  });
+
+  app.post("/api/catalog/mirror/seller-upsert", async (req, res) => {
+    const authHeader = String(req.headers.authorization || "");
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!token) {
+      return res.status(401).json({ ok: false, error: "Authentication required." });
+    }
+    let decodedUid = "";
+    try {
+      const decoded = await admin.auth().verifyIdToken(token);
+      decodedUid = decoded.uid;
+    } catch {
+      return res.status(401).json({ ok: false, error: "Invalid or expired session token." });
+    }
+    if (!decodedUid) {
+      return res.status(401).json({ ok: false, error: "Invalid session." });
+    }
+    try {
+      const body = req.body || {};
+      const result = upsertSellerMirror({
+        sellerUid: decodedUid,
+        products: Array.isArray(body.products) ? body.products : undefined,
+        deleteProductIds: Array.isArray(body.deleteProductIds) ? body.deleteProductIds : undefined,
+        sellerProfile: body.sellerProfile && typeof body.sellerProfile === "object" ? body.sellerProfile : undefined,
+      });
+      return res.status(200).json({ ok: true, ...result });
+    } catch (err: any) {
+      return res.status(400).json({ ok: false, error: err?.message || "Could not update seller mirror" });
+    }
+  });
 
   // Telegram Bot Webhook for Private AI Admin Assistant Tommzy (@Tommzyshopiversitysmartbot)
   app.get("/api/telegram/webhook", (req, res) => {

@@ -75,12 +75,82 @@ export interface TelegramSessionTurn {
   timestamp: string;
 }
 
+export interface TelegramInlineKeyboardButton {
+  text: string;
+  url: string;
+}
+
+export interface TelegramReplyMarkup {
+  inline_keyboard: TelegramInlineKeyboardButton[][];
+}
+
+export function buildTelegramProductInlineKeyboard(
+  origin: string,
+  productId: string,
+  options?: { isOutOfStock?: boolean }
+): TelegramReplyMarkup {
+  const safeOrigin = String(origin || "https://shopiversity.app").replace(/\/+$/, "");
+  const safeId = encodeURIComponent(String(productId || "").trim());
+  const showMoreUrl = `${safeOrigin}/product/${safeId}`;
+  const buyUrl = `${safeOrigin}/product/${safeId}?action=buy`;
+  return {
+    inline_keyboard: [
+      [
+        { text: "🔎 Show More ↗", url: showMoreUrl },
+        {
+          text: options?.isOutOfStock ? "Sold Out ↗" : "🛒 Buy in Cart ↗",
+          url: options?.isOutOfStock ? showMoreUrl : buyUrl,
+        },
+      ],
+    ],
+  };
+}
+
+export function buildTelegramProductPromoCaption(product: {
+  name?: string;
+  price?: number;
+  priceBefore?: number;
+  category?: string;
+  condition?: string;
+  sellerName?: string;
+  stock?: number;
+  promoCode?: string;
+}): string {
+  const title = (product.name || "Shopiversity Item").trim();
+  const priceNum = Math.floor(Number(product.price || 0));
+  const priceLine =
+    product.priceBefore && product.priceBefore > priceNum
+      ? `₦${priceNum.toLocaleString()} (Was ₦${Math.floor(Number(product.priceBefore)).toLocaleString()})`
+      : `₦${priceNum.toLocaleString()}`;
+  const discountPct =
+    product.priceBefore && product.priceBefore > priceNum
+      ? Math.round(((product.priceBefore - priceNum) / product.priceBefore) * 100)
+      : 0;
+  const isOutOfStock = product.stock === 0;
+  const hook = isOutOfStock
+    ? `${title} is currently sold out — check similar campus deals below.`
+    : discountPct >= 10
+      ? `Hot deal! Save ${discountPct}% on ${title} while stock lasts!`
+      : `Don't miss this campus find — ${title} is available now on Shopiversity!`;
+  const promo = product.promoCode?.trim() ? `\n🏷️ Promo: ${product.promoCode.trim().toUpperCase()}` : "";
+  const seller = product.sellerName?.trim() ? `\n🏪 Seller: ${product.sellerName.trim()}` : "";
+  return [
+    `🔥 ${hook}`,
+    "",
+    `${title} — ${priceLine}`,
+    `${product.category || "Marketplace"}${product.condition ? ` • ${product.condition.toUpperCase()}` : ""}${seller}${promo}`,
+    "",
+    isOutOfStock ? "Tap Show More below to check updates:" : "Tap Show More or Buy in Cart below to order fast!",
+  ].join("\n");
+}
+
 export interface TelegramTransport {
   sendText: (
     botToken: string,
     chatId: string | number,
     text: string,
-    replyToMessageId?: number
+    replyToMessageId?: number,
+    replyMarkup?: TelegramReplyMarkup
   ) => Promise<void>;
   sendChatAction?: (
     botToken: string,
@@ -423,7 +493,7 @@ export function splitTelegramMessageChunks(text: string, maxLen = 3900): string[
 }
 
 export const defaultTelegramTransport: TelegramTransport = {
-  async sendText(botToken, chatId, text, replyToMessageId) {
+  async sendText(botToken, chatId, text, replyToMessageId, replyMarkup) {
     const cleanToken = String(botToken || "").trim();
     if (!cleanToken) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
     const chunks = splitTelegramMessageChunks(text, 3900);
@@ -435,6 +505,7 @@ export const defaultTelegramTransport: TelegramTransport = {
           text: chunks[i],
           disable_web_page_preview: true,
           ...(i === 0 && replyToMessageId ? { reply_to_message_id: replyToMessageId } : {}),
+          ...(i === chunks.length - 1 && replyMarkup ? { reply_markup: replyMarkup } : {}),
         },
         { timeout: 12000 }
       );

@@ -9,11 +9,17 @@ import {
   User as UserIcon,
   Share2,
   MapPin,
+  ArrowUpRight,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import VendorVerificationBadge from "./VendorVerificationBadge";
-import { getProductDiscountPercent, getProductDisplayTitle } from "../utils/productShareCard";
+import {
+  buildProductHookLine,
+  getProductDiscountPercent,
+  getProductDisplayTitle,
+  getProductShareUrl,
+} from "../utils/productShareCard";
 import { cn } from "../lib/utils";
 
 interface SharedProductSpotlightModalProps {
@@ -47,6 +53,8 @@ export default function SharedProductSpotlightModal({
   const imgSrc =
     (product.imageUrls && product.imageUrls.length > 0 ? product.imageUrls[0] : product.imageUrl) ||
     "/placeholder-product.png";
+  const showMoreUrl = getProductShareUrl(product.id, "show");
+  const buyInCartUrl = getProductShareUrl(product.id, "buy");
 
   return (
     <AnimatePresence>
@@ -60,8 +68,9 @@ export default function SharedProductSpotlightModal({
           exit={{ opacity: 0, scale: 0.94, y: 14 }}
           transition={{ duration: 0.2 }}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md bg-white dark:bg-zinc-900 rounded-[2.5rem] border border-slate-200/80 dark:border-zinc-800 shadow-2xl p-5 sm:p-6 my-auto text-left relative"
+          className="w-full max-w-md my-auto text-left relative"
         >
+        <div className="bg-white dark:bg-zinc-900 rounded-[2.25rem] border border-slate-200/80 dark:border-zinc-800 shadow-2xl p-5 sm:p-6">
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-2 mb-3">
             <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
@@ -199,36 +208,59 @@ export default function SharedProductSpotlightModal({
               <VendorVerificationBadge user={sellerProfile} size="xs" />
             </div>
           </div>
+        </div>
 
-          {/* Primary Action Buttons: Show More & Buy in Cart */}
-          <div className="grid grid-cols-2 gap-3 mt-5 pt-4 border-t border-slate-100 dark:border-zinc-800">
-            <button
-              type="button"
-              onClick={() => onShowMore(product)}
-              className="h-12 rounded-2xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-900 dark:text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer border border-slate-200 dark:border-zinc-700"
-            >
-              <Eye className="w-4 h-4" />
-              <span>Show More</span>
-            </button>
-            <button
-              type="button"
-              disabled={isOutOfStock}
-              onClick={() => {
-                if (isOutOfStock) return;
-                onBuyInCart(product);
-              }}
-              className={cn(
-                "h-12 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all border-none",
-                isOutOfStock
-                  ? "bg-slate-200 dark:bg-zinc-800 text-slate-400 cursor-not-allowed"
-                  : "text-white shadow-lg hover:opacity-95 active:scale-[0.98] cursor-pointer"
-              )}
-              style={{ backgroundColor: isOutOfStock ? undefined : brandColor }}
-            >
-              <ShoppingCart className="w-4 h-4" />
-              <span>{isOutOfStock ? "Sold Out" : hasMenuOptions ? "Explore & Buy" : "Buy in Cart"}</span>
-            </button>
+        {/* Telegram-Style Attract Text + Attached Inline Linked Buttons: Show More & Buy in Cart */}
+        <div className="mt-2.5 space-y-2">
+          <div className="px-3.5 py-2.5 rounded-2xl bg-white/95 dark:bg-zinc-900/95 border border-slate-200/80 dark:border-zinc-700/80 shadow-md backdrop-blur-md">
+            <p className="text-[11.5px] font-semibold text-slate-700 dark:text-zinc-200 leading-snug text-center">
+              {buildProductHookLine(product, sellerProfile)}
+            </p>
           </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <a
+              href={showMoreUrl}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                onShowMore(product);
+              }}
+              title={`Open ${showMoreUrl}`}
+              className="group relative h-12 px-3 rounded-2xl bg-white/95 dark:bg-zinc-900/95 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-slate-900 dark:text-white font-bold text-xs flex items-center justify-center gap-2 transition-all no-underline border border-slate-300/80 dark:border-zinc-700 hover:border-[#2AABEE]/70 shadow-lg backdrop-blur-md active:scale-[0.98]"
+            >
+              <Eye className="w-4 h-4 text-[#229ED9] shrink-0" />
+              <span className="truncate">Show More</span>
+              <ArrowUpRight className="w-3.5 h-3.5 absolute top-1.5 right-1.5 text-slate-400 group-hover:text-[#229ED9] transition-colors" />
+            </a>
+            {isOutOfStock ? (
+              <span
+                aria-disabled="true"
+                className="relative h-12 px-3 rounded-2xl bg-slate-200/95 dark:bg-zinc-800/95 text-slate-400 font-bold text-xs flex items-center justify-center gap-2 border border-slate-300/60 dark:border-zinc-700 shadow-lg cursor-not-allowed select-none"
+              >
+                <ShoppingCart className="w-4 h-4 shrink-0" />
+                <span className="truncate">Sold Out</span>
+              </span>
+            ) : (
+              <a
+                href={buyInCartUrl}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onBuyInCart(product);
+                }}
+                title={`Open ${buyInCartUrl}`}
+                className={cn(
+                  "group relative h-12 px-3 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-2 transition-all no-underline shadow-lg hover:opacity-95 active:scale-[0.98] border border-white/15"
+                )}
+                style={{ backgroundColor: brandColor }}
+              >
+                <ShoppingCart className="w-4 h-4 shrink-0" />
+                <span className="truncate">{hasMenuOptions ? "Explore & Buy" : "Buy in Cart"}</span>
+                <ArrowUpRight className="w-3.5 h-3.5 absolute top-1.5 right-1.5 text-white/80 group-hover:text-white transition-colors" />
+              </a>
+            )}
+          </div>
+        </div>
         </motion.div>
       </div>
     </AnimatePresence>

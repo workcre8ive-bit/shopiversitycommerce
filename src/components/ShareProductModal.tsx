@@ -14,6 +14,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  ArrowUpRight,
   Loader2,
   MapPin,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import VendorVerificationBadge from "./VendorVerificationBadge";
 import {
+  buildProductHookLine,
   buildProductShareCaption,
   buildWhatsAppProductShareUrl,
   generateMarketplaceCardPngBlob,
@@ -56,6 +58,7 @@ export default function ShareProductModal({
   const [isGeneratingCard, setIsGeneratingCard] = React.useState(false);
   const [instagramNotice, setInstagramNotice] = React.useState<"copied" | "downloaded" | null>(null);
   const [whatsappNotice, setWhatsappNotice] = React.useState<"copied" | "downloaded" | null>(null);
+  const [promoText, setPromoText] = React.useState("");
   const cachedCardBlobRef = React.useRef<{ key: string; blob: Blob | null }>({ key: "", blob: null });
 
   React.useEffect(() => {
@@ -64,6 +67,8 @@ export default function ShareProductModal({
       setCopiedLink(false);
       setInstagramNotice(null);
       setWhatsappNotice(null);
+    } else if (product) {
+      setPromoText(buildProductHookLine(product, sellerProfile));
     }
   }, [isOpen, product?.id]);
 
@@ -72,21 +77,25 @@ export default function ShareProductModal({
   React.useEffect(() => {
     if (!isOpen || !product) return;
     let cancelled = false;
-    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}`;
+    const effectiveHook = promoText.trim() || buildProductHookLine(product, sellerProfile);
+    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:${effectiveHook}`;
     if (cachedCardBlobRef.current.key === cacheKey && cachedCardBlobRef.current.blob) {
       return;
     }
-    void generateMarketplaceCardPngBlob(product, sellerProfile, brandColor)
-      .then((blob) => {
-        if (!cancelled && blob) {
-          cachedCardBlobRef.current = { key: cacheKey, blob };
-        }
-      })
-      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      void generateMarketplaceCardPngBlob(product, sellerProfile, brandColor, effectiveHook)
+        .then((blob) => {
+          if (!cancelled && blob) {
+            cachedCardBlobRef.current = { key: cacheKey, blob };
+          }
+        })
+        .catch(() => {});
+    }, 180);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [isOpen, product, sellerProfile, brandColor]);
+  }, [isOpen, product, sellerProfile, brandColor, promoText]);
 
   const showNotice = React.useCallback((msg: string) => {
     setFeedback(msg);
@@ -105,19 +114,22 @@ export default function ShareProductModal({
     (product.imageUrls && product.imageUrls.length > 0 ? product.imageUrls[0] : product.imageUrl) ||
     "/placeholder-product.png";
 
+  const defaultHook = buildProductHookLine(product, sellerProfile);
+  const activePromoText = promoText.trim() || defaultHook;
   const showMoreUrl = getProductShareUrl(product.id, "show");
-  const whatsappHref = buildWhatsAppProductShareUrl(product, sellerProfile);
-  const whatsappCaption = buildProductShareCaption(product, sellerProfile, "whatsapp");
-  const instagramCaption = buildProductShareCaption(product, sellerProfile, "instagram");
+  const buyInCartUrl = getProductShareUrl(product.id, "buy");
+  const whatsappHref = buildWhatsAppProductShareUrl(product, sellerProfile, activePromoText);
+  const whatsappCaption = buildProductShareCaption(product, sellerProfile, "whatsapp", activePromoText);
+  const instagramCaption = buildProductShareCaption(product, sellerProfile, "instagram", activePromoText);
+  const cardCacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:${activePromoText}`;
 
   const getOrCreateCardBlob = async (): Promise<Blob | null> => {
-    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}`;
-    if (cachedCardBlobRef.current.key === cacheKey && cachedCardBlobRef.current.blob) {
+    if (cachedCardBlobRef.current.key === cardCacheKey && cachedCardBlobRef.current.blob) {
       return cachedCardBlobRef.current.blob;
     }
-    const fresh = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor);
+    const fresh = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor, activePromoText);
     if (fresh) {
-      cachedCardBlobRef.current = { key: cacheKey, blob: fresh };
+      cachedCardBlobRef.current = { key: cardCacheKey, blob: fresh };
     }
     return fresh;
   };
@@ -146,9 +158,9 @@ export default function ShareProductModal({
 
   const handleCopyShareLink = async () => {
     try {
-      await navigator.clipboard.writeText(showMoreUrl);
+      await navigator.clipboard.writeText(whatsappCaption);
       setCopiedLink(true);
-      showNotice("Product link copied!");
+      showNotice("Promo text & product button links copied!");
       window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
       showNotice("Copy failed — select link manually");
@@ -193,9 +205,8 @@ export default function ShareProductModal({
     setIsGeneratingCard(true);
     try {
       const caption = channel === "whatsapp" ? whatsappCaption : instagramCaption;
-      const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}`;
       const immediateBlob =
-        cachedCardBlobRef.current.key === cacheKey ? cachedCardBlobRef.current.blob : null;
+        cachedCardBlobRef.current.key === cardCacheKey ? cachedCardBlobRef.current.blob : null;
 
       // Trigger mobile Web Share immediately with pre-cached blob to preserve user gesture activation
       const attemptWebShare = async (blobToShare: Blob | null): Promise<boolean> => {
@@ -450,12 +461,22 @@ export default function ShareProductModal({
                     <VendorVerificationBadge user={sellerProfile} size="xs" />
                   </div>
                 </div>
+              </div>
 
-                {/* Interactive Show More & Buy in Cart Buttons */}
-                <div className="grid grid-cols-2 gap-2.5 mt-4 pt-3 border-t border-slate-100 dark:border-zinc-800">
-                  <button
-                    type="button"
-                    onClick={() => {
+              {/* Customer-Attracting Callout + Telegram-Style Attached Inline Product Link Buttons */}
+              <div className="mt-2.5 space-y-2">
+                <div className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60">
+                  <p className="text-[11.5px] font-bold text-amber-900 dark:text-amber-200 text-center leading-snug">
+                    {activePromoText}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={showMoreUrl}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
                       onClose();
                       if (onShowMore) {
                         onShowMore(product);
@@ -463,35 +484,109 @@ export default function ShareProductModal({
                         window.dispatchEvent(new CustomEvent("view-product-detail", { detail: product }));
                       }
                     }}
-                    className="h-10 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-800 dark:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-slate-200 dark:border-zinc-700"
+                    title={`Open product: ${showMoreUrl}`}
+                    className="group relative h-11 px-3 rounded-xl bg-white/95 dark:bg-zinc-900/95 hover:bg-sky-50 dark:hover:bg-sky-950/35 text-slate-900 dark:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all no-underline border border-slate-300/80 dark:border-zinc-700 hover:border-[#2AABEE]/70 shadow-xs active:scale-[0.98]"
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Show More</span>
-                  </button>
+                    <Eye className="w-3.5 h-3.5 text-[#229ED9] shrink-0" />
+                    <span className="truncate">Show More</span>
+                    <ArrowUpRight className="w-3 h-3 absolute top-1.5 right-1.5 text-slate-400 group-hover:text-[#229ED9] transition-colors" />
+                  </a>
+                  {isOutOfStock ? (
+                    <span
+                      aria-disabled="true"
+                      className="relative h-11 px-3 rounded-xl bg-slate-200 dark:bg-zinc-800 text-slate-400 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-300/60 dark:border-zinc-700 cursor-not-allowed select-none"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Sold Out</span>
+                    </span>
+                  ) : (
+                    <a
+                      href={buyInCartUrl}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                        e.preventDefault();
+                        onClose();
+                        if (onBuyInCart) {
+                          onBuyInCart(product);
+                        } else {
+                          window.dispatchEvent(new CustomEvent("buy-product-in-cart", { detail: product }));
+                        }
+                      }}
+                      title={`Buy product: ${buyInCartUrl}`}
+                      className="group relative h-11 px-3 rounded-xl text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all no-underline shadow-sm hover:opacity-95 active:scale-[0.98] border border-transparent"
+                      style={{ backgroundColor: brandColor }}
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Buy in Cart</span>
+                      <ArrowUpRight className="w-3 h-3 absolute top-1.5 right-1.5 text-white/80 group-hover:text-white transition-colors" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Editable Customer-Attracting Message */}
+            <div className="space-y-2 text-left">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="share-promo-text"
+                  className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-zinc-400"
+                >
+                  Promo Text Sent With Link Buttons
+                </label>
+                {promoText !== defaultHook && (
                   <button
                     type="button"
-                    disabled={isOutOfStock}
-                    onClick={() => {
-                      if (isOutOfStock) return;
-                      onClose();
-                      if (onBuyInCart) {
-                        onBuyInCart(product);
-                      } else {
-                        window.dispatchEvent(new CustomEvent("buy-product-in-cart", { detail: product }));
-                      }
-                    }}
-                    className={cn(
-                      "h-10 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all border-none",
-                      isOutOfStock
-                        ? "bg-slate-200 dark:bg-zinc-800 text-slate-400 cursor-not-allowed"
-                        : "text-white shadow-sm hover:opacity-95 active:scale-95 cursor-pointer"
-                    )}
-                    style={{ backgroundColor: isOutOfStock ? undefined : brandColor }}
+                    onClick={() => setPromoText(defaultHook)}
+                    className="text-[10px] font-bold text-orange-600 dark:text-orange-400 hover:underline bg-transparent border-none cursor-pointer p-0"
                   >
-                    <ShoppingCart className="w-3.5 h-3.5" />
-                    <span>{isOutOfStock ? "Sold Out" : "Buy in Cart"}</span>
+                    Reset
                   </button>
-                </div>
+                )}
+              </div>
+              <textarea
+                id="share-promo-text"
+                rows={2}
+                maxLength={180}
+                value={promoText}
+                onChange={(e) => setPromoText(e.target.value)}
+                placeholder="Write a catchy line to attract buyers..."
+                className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800/70 px-3 py-2 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500/40 resize-none"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    label: "Deal Alert",
+                    text:
+                      discountPct > 0
+                        ? `Hot deal! Grab ${title} at ${discountPct}% OFF before it sells out!`
+                        : `Great campus deal! Grab ${title} at ₦${Math.floor(Number(product.price || 0)).toLocaleString()} today!`,
+                  },
+                  {
+                    label: "Limited Time",
+                    text: isOutOfStock
+                      ? `Currently sold out — tap Show More to check restock updates on ${title}.`
+                      : `Selling fast on campus! Tap below to view or buy ${title} before it's gone.`,
+                  },
+                  {
+                    label: "Short & Punchy",
+                    text: `Need ${title}? Tap below to see details or buy straight in cart!`,
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setPromoText(preset.text)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer",
+                      promoText === preset.text
+                        ? "bg-orange-500 text-white border-orange-500"
+                        : "bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:border-orange-300"
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -627,9 +722,10 @@ export default function ShareProductModal({
                   type="button"
                   onClick={handleCopyShareLink}
                   className="h-10 px-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer border-none transition-colors"
+                  title="Copy promo text with Show More & Buy in Cart links"
                 >
                   {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
-                  <span className="truncate">{copiedLink ? "Copied!" : "Copy Link"}</span>
+                  <span className="truncate">{copiedLink ? "Copied!" : "Copy Text"}</span>
                 </button>
               </div>
             </div>
