@@ -1342,6 +1342,73 @@ export default function AdminAiAssistantPanel({
         const dataset = buildCompactUserContext();
         const prodDataset = buildCompactProductContext();
         const healthSummary = buildPlatformHealthSummary(dataset, prodDataset);
+        const toIso = (val: any): string => {
+          if (!val) return "";
+          if (typeof val === "string") return val;
+          if (typeof val?.toDate === "function") return val.toDate().toISOString();
+          if (typeof val?.seconds === "number") return new Date(val.seconds * 1000).toISOString();
+          return "";
+        };
+        const ordersContext = (Array.isArray(orders) ? orders : []).slice(0, 1200).map((o: any) => ({
+          id: o.id,
+          sellerId: o.sellerId || "",
+          buyerId: o.buyerId || "",
+          productId: o.productId || "",
+          quantity: Number(o.quantity || 1),
+          status: o.status || "pending",
+          paymentStatus: o.paymentStatus || "",
+          paymentMethod: o.paymentMethod || "",
+          deliveryType: o.deliveryType || "",
+          disputeStatus: o.disputeStatus || "",
+          escrowStatus: o.escrowStatus || "",
+          itemSubtotal: Number(o.itemSubtotal ?? 0),
+          totalPrice: Number(o.totalPrice ?? 0),
+          commissionAmount: Number(o.commissionAmount ?? 0),
+          deliveryCommissionAmount: Number(o.deliveryCommissionAmount ?? 0),
+          sellerEarnings: Number(o.sellerEarnings ?? 0),
+          paystackFee: Number(o.paystackFee ?? 0),
+          createdAt: toIso(o.createdAt),
+        }));
+        const logisticsCompaniesContext = (Array.isArray(logisticsCompanies) ? logisticsCompanies : []).slice(0, 300).map((c: any) => ({
+          uid: c.uid || c.id || "",
+          companyName: c.companyName || "",
+          depositPaid: Boolean(c.depositPaid),
+          isSuspended: Boolean(c.isSuspended),
+          isBanned: Boolean(c.isBanned),
+          createdAt: toIso(c.createdAt),
+        }));
+        const logisticsDefaultsContext = (Array.isArray(logisticsDefaults) ? logisticsDefaults : []).slice(0, 300).map((d: any) => ({
+          id: d.id || "",
+          sellerCompensationStatus: d.sellerCompensationStatus || "",
+          status: d.status || "",
+          appealStatus: d.appealStatus || "",
+          createdAt: toIso(d.createdAt),
+        }));
+        const payoutsContext = (Array.isArray(payouts) ? payouts : []).slice(0, 500).map((p: any) => ({
+          id: p.id || "",
+          amount: Number(p.amount ?? 0),
+          status: p.status || "pending",
+          createdAt: toIso(p.createdAt),
+        }));
+        const supportTicketsContext = (Array.isArray(supportTickets) ? supportTickets : []).slice(0, 400).map((t: any) => ({
+          id: t.id || "",
+          status: t.status || "open",
+          category: String(t.category || "General").slice(0, 50),
+          subject: String(t.subject || "").slice(0, 100),
+          createdAt: toIso(t.createdAt),
+        }));
+        const reportsContext = (Array.isArray(reports) ? reports : []).slice(0, 400).map((r: any) => ({
+          id: r.id || "",
+          vendorId: r.vendorId || "",
+          reportedUserId: r.reportedUserId || "",
+          createdAt: toIso(r.createdAt),
+        }));
+        const userInteractionsContext = (Array.isArray(userInteractions) ? userInteractions : []).slice(0, 1200).map((i: any) => ({
+          id: i.id || "",
+          action: i.action || "",
+          userId: i.userId || "",
+          createdAt: toIso(i.createdAt),
+        }));
         await fetch("/api/admin/tommzy-sync", {
           method: "POST",
           headers: {
@@ -1351,7 +1418,15 @@ export default function AdminAiAssistantPanel({
           body: JSON.stringify({
             usersContext: dataset,
             productsContext: prodDataset,
-            platformHealth: healthSummary
+            platformHealth: healthSummary,
+            ordersContext,
+            logisticsCompaniesContext,
+            logisticsDefaultsContext,
+            payoutsContext,
+            supportTicketsContext,
+            reportsContext,
+            userInteractionsContext,
+            deletedArchivesCount: deletedArchives.length
           })
         });
       } catch {
@@ -1369,6 +1444,9 @@ export default function AdminAiAssistantPanel({
     payouts.length,
     supportTickets.length,
     inboxMessages.length,
+    logisticsCompanies.length,
+    logisticsDefaults.length,
+    userInteractions.length,
     buildCompactUserContext,
     buildCompactProductContext,
     buildPlatformHealthSummary

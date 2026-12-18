@@ -62,6 +62,14 @@ export interface AnalyticsDbContext {
     users: AdminAiUserRecord[];
     products: AdminAiProductRecord[];
     platformHealth: PlatformHealthSummary;
+    orders?: Array<Record<string, any>>;
+    logisticsCompanies?: Array<Record<string, any>>;
+    logisticsDefaults?: Array<Record<string, any>>;
+    payouts?: Array<Record<string, any>>;
+    supportTickets?: Array<Record<string, any>>;
+    reports?: Array<Record<string, any>>;
+    userInteractions?: Array<Record<string, any>>;
+    deletedArchivesCount?: number;
   };
   emailStats?: {
     totalLogged: number;
@@ -540,6 +548,59 @@ async function queryCollectionUncached(
   };
 }
 
+function isTrustedPrivateSource(source: string): boolean {
+  return source === "firebase_admin_sdk" || source === "cached_admin_snapshot";
+}
+
+function getSnapshotFallbackForCollection(
+  ctx: AnalyticsDbContext,
+  collectionName: string
+): CollectionQueryResult | null {
+  const snap = ctx.cachedSnapshot;
+  if (!snap) return null;
+  let arr: Array<Record<string, any>> | undefined;
+  let idKey = "id";
+  switch (collectionName) {
+    case "users":
+      arr = Array.isArray(snap.users) ? (snap.users.filter((u) => !u.isDeleted) as unknown as Array<Record<string, any>>) : undefined;
+      idKey = "uid";
+      break;
+    case "products":
+      arr = Array.isArray(snap.products) ? (snap.products as unknown as Array<Record<string, any>>) : undefined;
+      break;
+    case "orders":
+      arr = Array.isArray(snap.orders) ? snap.orders : undefined;
+      break;
+    case "logistics_companies":
+      arr = Array.isArray(snap.logisticsCompanies) ? snap.logisticsCompanies : undefined;
+      idKey = "uid";
+      break;
+    case "logistics_defaults":
+      arr = Array.isArray(snap.logisticsDefaults) ? snap.logisticsDefaults : undefined;
+      break;
+    case "payoutRequests":
+      arr = Array.isArray(snap.payouts) ? snap.payouts : undefined;
+      break;
+    case "supportTickets":
+      arr = Array.isArray(snap.supportTickets) ? snap.supportTickets : undefined;
+      break;
+    case "reports":
+      arr = Array.isArray(snap.reports) ? snap.reports : undefined;
+      break;
+    case "user_interactions":
+      arr = Array.isArray(snap.userInteractions) ? snap.userInteractions : undefined;
+      break;
+    default:
+      return null;
+  }
+  if (!arr || arr.length === 0) return null;
+  const docs = arr.map((item, idx) => ({
+    id: String(item?.[idKey] || item?.id || item?.uid || `${collectionName}_${idx}`),
+    data: item || {},
+  }));
+  return { docs, source: "cached_admin_snapshot", errorCategory: "none" };
+}
+
 async function queryCollectionSafe(
   ctx: AnalyticsDbContext,
   collectionName: string,
@@ -549,12 +610,21 @@ async function queryCollectionSafe(
   const cacheKey = collectionName;
   const cached = collectionCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
+    if (cached.result.source === "unavailable") {
+      const snapFallback = getSnapshotFallbackForCollection(ctx, collectionName);
+      if (snapFallback) return snapFallback;
+    }
     return cached.result;
   }
 
   const existingInflight = inflightCollectionQueries.get(cacheKey);
   if (existingInflight) {
-    return existingInflight;
+    const res = await existingInflight;
+    if (res.source === "unavailable") {
+      const snapFallback = getSnapshotFallbackForCollection(ctx, collectionName);
+      if (snapFallback) return snapFallback;
+    }
+    return res;
   }
 
   const effectiveLimit = Math.max(
@@ -568,7 +638,7 @@ async function queryCollectionSafe(
 
   const promise = queryCollectionUncached(ctx, collectionName, effectiveLimit)
     .then((result) => {
-      // Cache successful responses for 90s; cache quota/timeout briefly (20s) to stop retry storms
+      // Cache successful responses for 90s; cache quota/timeout briefly to stop retry storms
       const ttl =
         result.source === "firebase_admin_sdk" || result.source === "firestore_public_rest"
           ? COLLECTION_CACHE_TTL_MS
@@ -583,7 +653,12 @@ async function queryCollectionSafe(
     });
 
   inflightCollectionQueries.set(cacheKey, promise);
-  return promise;
+  const result = await promise;
+  if (result.source === "unavailable") {
+    const snapFallback = getSnapshotFallbackForCollection(ctx, collectionName);
+    if (snapFallback) return snapFallback;
+  }
+  return result;
 }
 
 async function queryCollectionCountSafe(
@@ -836,9 +911,15 @@ export async function queryUserRegistrationAnalytics(
       incompleteProfiles: incompleteProfilesCount,
     },
     deletedArchivesCount:
-      archivesCountRes.source === "firebase_admin_sdk" ? archivesCountRes.count : null,
+      archivesCountRes.source === "firebase_admin_sdk"
+        ? archivesCountRes.count
+        : typeof ctx.cachedSnapshot?.deletedArchivesCount === "number"
+          ? ctx.cachedSnapshot.deletedArchivesCount
+          : null,
     deletedArchivesUnavailableReason:
-      archivesCountRes.source === "unavailable" ? archivesCountRes.unavailableReason : undefined,
+      archivesCountRes.source === "unavailable" && typeof ctx.cachedSnapshot?.deletedArchivesCount !== "number"
+        ? archivesCountRes.unavailableReason
+        : undefined,
     recentUsers: parsedUsers.slice(0, sampleLimit).map(({ createdMs: _m, ...rest }) => rest),
   };
 }
@@ -928,7 +1009,7 @@ export async function queryVendorPerformanceAnalytics(
     }
   }
 
-  const ordersAvailable = ordersRes.source === "firebase_admin_sdk";
+  const ordersAvailable = isTrustedPrivateSource(ordersRes.source);
   if (ordersAvailable) {
     for (const oDoc of ordersRes.docs) {
       const o = oDoc.data;
@@ -946,7 +1027,7 @@ export async function queryVendorPerformanceAnalytics(
     }
   }
 
-  const reportsAvailable = reportsRes.source === "firebase_admin_sdk";
+  const reportsAvailable = isTrustedPrivateSource(reportsRes.source);
   if (reportsAvailable) {
     const repCounts = new Map<string, number>();
     for (const rDoc of reportsRes.docs) {
@@ -1046,7 +1127,7 @@ export async function queryProductListingsAnalytics(
   const sellerCheckAvailable = usersRes.docs.length > 0;
 
   const salesByProduct = new Map<string, { unitsSold: number; revenueNgn: number; ordersCount: number }>();
-  if (ordersRes.source === "firebase_admin_sdk") {
+  if (isTrustedPrivateSource(ordersRes.source)) {
     for (const oDoc of ordersRes.docs) {
       const o = oDoc.data;
       if (isOrderCancelled(o.status)) continue;
@@ -1144,8 +1225,8 @@ export async function queryProductListingsAnalytics(
       stock,
       sellerName: String(p.sellerName || "Vendor").slice(0, 80),
       sellerVerified: Boolean(p.sellerVerified),
-      unitsSold: ordersRes.source === "firebase_admin_sdk" ? sale?.unitsSold || 0 : Number(p.unitsSold ?? 0) || null,
-      revenueNgn: ordersRes.source === "firebase_admin_sdk" ? Math.round(sale?.revenueNgn || 0) : null,
+      unitsSold: isTrustedPrivateSource(ordersRes.source) ? sale?.unitsSold || 0 : Number(p.unitsSold ?? 0) || null,
+      revenueNgn: isTrustedPrivateSource(ordersRes.source) ? Math.round(sale?.revenueNgn || 0) : null,
       averageRating: avgRating,
       reviewCount: rev?.count || 0,
       hasImage,
@@ -1212,7 +1293,7 @@ export async function queryOrderAndDeliveryAnalytics(ctx: AnalyticsDbContext) {
   let ordersLast7Days = 0;
   let ordersLast30Days = 0;
 
-  if (ordersRes.source === "firebase_admin_sdk") {
+  if (isTrustedPrivateSource(ordersRes.source)) {
     for (const doc of ordersRes.docs) {
       const o = doc.data;
       const status = String(o.status || "pending").toLowerCase().trim();
@@ -1258,7 +1339,7 @@ export async function queryOrderAndDeliveryAnalytics(ctx: AnalyticsDbContext) {
 
   let pendingSellerCompensations = 0;
   let openLogisticsDefaults = 0;
-  if (defaultsRes.source === "firebase_admin_sdk") {
+  if (isTrustedPrivateSource(defaultsRes.source)) {
     for (const dDoc of defaultsRes.docs) {
       const ld = dDoc.data;
       if (ld.sellerCompensationStatus === "pending_5_working_days" || ld.sellerCompensationStatus === "pending_review") {
@@ -1270,12 +1351,16 @@ export async function queryOrderAndDeliveryAnalytics(ctx: AnalyticsDbContext) {
     }
   }
 
+  const ordersTrusted = isTrustedPrivateSource(ordersRes.source);
+  const defaultsTrusted = isTrustedPrivateSource(defaultsRes.source);
+
   return {
-    available: ordersRes.source === "firebase_admin_sdk" || logisticsRes.source !== "unavailable",
-    ordersAvailable: ordersRes.source === "firebase_admin_sdk",
+    available: ordersTrusted || logisticsRes.source !== "unavailable",
+    ordersAvailable: ordersTrusted,
+    ordersSource: ordersRes.source,
     ordersUnavailableReason: ordersRes.source === "unavailable" ? ordersRes.unavailableReason : undefined,
     orders:
-      ordersRes.source === "firebase_admin_sdk"
+      ordersTrusted
         ? {
             totalOrders: ordersRes.docs.length,
             completedOrders,
@@ -1297,10 +1382,10 @@ export async function queryOrderAndDeliveryAnalytics(ctx: AnalyticsDbContext) {
       couriersWithSecurityDeposit: couriersWithDeposit,
       couriersMissingDeposit,
       couriersSuspendedOrBanned,
-      defaultsTrackingAvailable: defaultsRes.source === "firebase_admin_sdk",
-      openLogisticsDefaults: defaultsRes.source === "firebase_admin_sdk" ? openLogisticsDefaults : null,
+      defaultsTrackingAvailable: defaultsTrusted,
+      openLogisticsDefaults: defaultsTrusted ? openLogisticsDefaults : null,
       pendingSellerCompensations:
-        defaultsRes.source === "firebase_admin_sdk" ? pendingSellerCompensations : null,
+        defaultsTrusted ? pendingSellerCompensations : null,
     },
   };
 }
@@ -1453,7 +1538,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
   }
 
   const buyerStats = new Map<string, { buyerId: string; orderCount: number; totalSpentNgn: number }>();
-  if (ordersRes.source === "firebase_admin_sdk") {
+  if (isTrustedPrivateSource(ordersRes.source)) {
     for (const oDoc of ordersRes.docs) {
       const o = oDoc.data;
       if (isOrderCancelled(o.status)) continue;
@@ -1492,7 +1577,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
   };
   const activeInteractionUsers = new Set<string>();
 
-  if (interactionsRes.source === "firebase_admin_sdk") {
+  if (isTrustedPrivateSource(interactionsRes.source)) {
     for (const iDoc of interactionsRes.docs) {
       const item = iDoc.data;
       const act = String(item.action || "");
@@ -1506,7 +1591,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
   let resolvedTickets = 0;
   const recentOpenTickets: Array<{ category: string; subject: string; createdAt: string }> = [];
 
-  if (ticketsRes.source === "firebase_admin_sdk") {
+  if (isTrustedPrivateSource(ticketsRes.source)) {
     for (const tDoc of ticketsRes.docs) {
       const t = tDoc.data;
       const st = String(t.status || "open").toLowerCase();
@@ -1538,7 +1623,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
       ? interactionsRes.unavailableReason
       : undefined,
     buyingActivity:
-      ordersRes.source === "firebase_admin_sdk"
+      isTrustedPrivateSource(ordersRes.source)
         ? {
             uniqueActiveBuyers: buyerStats.size,
             repeatBuyersCount: Array.from(buyerStats.values()).filter((b) => b.orderCount >= 2).length,
@@ -1546,7 +1631,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
           }
         : null,
     engagementFunnel:
-      interactionsRes.source === "firebase_admin_sdk"
+      isTrustedPrivateSource(interactionsRes.source)
         ? {
             trackedInteractionsSampled: interactionsRes.docs.length,
             uniqueUsersTracked: activeInteractionUsers.size,
@@ -1554,7 +1639,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
           }
         : null,
     supportTickets:
-      ticketsRes.source === "firebase_admin_sdk"
+      isTrustedPrivateSource(ticketsRes.source)
         ? {
             total: ticketsRes.docs.length,
             open: openTickets,
@@ -1564,7 +1649,7 @@ export async function queryCustomerActivityAndSupport(ctx: AnalyticsDbContext) {
           }
         : null,
     userReportsCount:
-      reportsRes.source === "firebase_admin_sdk" ? reportsRes.docs.length : null,
+      isTrustedPrivateSource(reportsRes.source) ? reportsRes.docs.length : null,
   };
 }
 
@@ -1583,7 +1668,7 @@ export async function queryWebsiteHealthAndErrors(ctx: AnalyticsDbContext) {
   ).length;
 
   const activeDisputesCount =
-    ordersRes.source === "firebase_admin_sdk"
+    isTrustedPrivateSource(ordersRes.source)
       ? ordersRes.docs.filter(
           (d) =>
             d.data.disputeStatus &&

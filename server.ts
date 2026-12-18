@@ -66,6 +66,7 @@ import {
 import { processTelegramWebhookUpdate } from "./server/telegramTommzyService.js";
 import {
   AnalyticsDbContext,
+  clearAnalyticsCollectionCache,
   getLastFirestoreAnalyticsDiagnostic,
   recordServerRuntimeError,
 } from "./server/shopiversityAnalyticsService.js";
@@ -11585,12 +11586,27 @@ const FALLBACK_BANKS = [
     users: AdminAiUserRecord[];
     products: AdminAiProductRecord[];
     platformHealth: PlatformHealthSummary;
+    orders: Array<Record<string, any>>;
+    logisticsCompanies: Array<Record<string, any>>;
+    logisticsDefaults: Array<Record<string, any>>;
+    payouts: Array<Record<string, any>>;
+    supportTickets: Array<Record<string, any>>;
+    reports: Array<Record<string, any>>;
+    userInteractions: Array<Record<string, any>>;
+    deletedArchivesCount?: number;
   } = {
     updatedAt: "",
     syncedByEmail: "",
     users: [],
     products: [],
     platformHealth: {},
+    orders: [],
+    logisticsCompanies: [],
+    logisticsDefaults: [],
+    payouts: [],
+    supportTickets: [],
+    reports: [],
+    userInteractions: [],
   };
 
   let tommzyWhatsAppLogs: TommzyWhatsAppLogEntry[] = [];
@@ -11608,6 +11624,14 @@ const FALLBACK_BANKS = [
           users: parsed.users.slice(0, 600),
           products: Array.isArray(parsed.products) ? parsed.products.slice(0, 300) : [],
           platformHealth: parsed.platformHealth && typeof parsed.platformHealth === "object" ? parsed.platformHealth : {},
+          orders: Array.isArray(parsed.orders) ? parsed.orders.slice(0, 1200) : [],
+          logisticsCompanies: Array.isArray(parsed.logisticsCompanies) ? parsed.logisticsCompanies.slice(0, 300) : [],
+          logisticsDefaults: Array.isArray(parsed.logisticsDefaults) ? parsed.logisticsDefaults.slice(0, 300) : [],
+          payouts: Array.isArray(parsed.payouts) ? parsed.payouts.slice(0, 500) : [],
+          supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets.slice(0, 400) : [],
+          reports: Array.isArray(parsed.reports) ? parsed.reports.slice(0, 400) : [],
+          userInteractions: Array.isArray(parsed.userInteractions) ? parsed.userInteractions.slice(0, 1200) : [],
+          deletedArchivesCount: typeof parsed.deletedArchivesCount === "number" ? parsed.deletedArchivesCount : undefined,
         };
       }
     }
@@ -11883,6 +11907,7 @@ const FALLBACK_BANKS = [
       (explicitHealth && Object.keys(explicitHealth).length > 0)
     ) {
       tommzyCachedSnapshot = {
+        ...tommzyCachedSnapshot,
         updatedAt: new Date().toISOString(),
         syncedByEmail: tommzyCachedSnapshot.syncedByEmail || SOLE_EXECUTIVE_ADMIN_EMAIL,
         users: resolvedUsers.length > 0 ? resolvedUsers : tommzyCachedSnapshot.users,
@@ -13194,22 +13219,78 @@ WHEN TO CALL TOOLS:
     if ("error" in authCheck) {
       return res.status(authCheck.status).json({ error: authCheck.error });
     }
-    const { usersContext, productsContext, platformHealth } = req.body || {};
+    const {
+      usersContext,
+      productsContext,
+      platformHealth,
+      ordersContext,
+      logisticsCompaniesContext,
+      logisticsDefaultsContext,
+      payoutsContext,
+      supportTicketsContext,
+      reportsContext,
+      userInteractionsContext,
+      deletedArchivesCount,
+    } = req.body || {};
     if (!Array.isArray(usersContext)) {
       return res.status(400).json({ error: "usersContext array is required." });
     }
+    const pickFields = (arr: any, keys: string[], maxLen: number): Array<Record<string, any>> => {
+      if (!Array.isArray(arr)) return [];
+      return arr.slice(0, maxLen).map((raw) => {
+        const out: Record<string, any> = {};
+        if (!raw || typeof raw !== "object") return out;
+        for (const k of keys) {
+          if (raw[k] !== undefined) out[k] = raw[k];
+        }
+        return out;
+      });
+    };
     tommzyCachedSnapshot = {
       updatedAt: new Date().toISOString(),
       syncedByEmail: authCheck.email,
       users: usersContext.slice(0, 600),
       products: Array.isArray(productsContext) ? productsContext.slice(0, 300) : tommzyCachedSnapshot.products,
       platformHealth: getEnrichedPlatformHealth(platformHealth),
+      orders: Array.isArray(ordersContext)
+        ? pickFields(
+            ordersContext,
+            ["id", "sellerId", "buyerId", "productId", "quantity", "status", "paymentStatus", "paymentMethod", "deliveryType", "disputeStatus", "escrowStatus", "itemSubtotal", "totalPrice", "commissionAmount", "deliveryCommissionAmount", "sellerEarnings", "paystackFee", "createdAt"],
+            1200
+          )
+        : tommzyCachedSnapshot.orders,
+      logisticsCompanies: Array.isArray(logisticsCompaniesContext)
+        ? pickFields(logisticsCompaniesContext, ["uid", "id", "companyName", "depositPaid", "isSuspended", "isBanned", "createdAt"], 300)
+        : tommzyCachedSnapshot.logisticsCompanies,
+      logisticsDefaults: Array.isArray(logisticsDefaultsContext)
+        ? pickFields(logisticsDefaultsContext, ["id", "sellerCompensationStatus", "status", "appealStatus", "createdAt"], 300)
+        : tommzyCachedSnapshot.logisticsDefaults,
+      payouts: Array.isArray(payoutsContext)
+        ? pickFields(payoutsContext, ["id", "amount", "status", "createdAt"], 500)
+        : tommzyCachedSnapshot.payouts,
+      supportTickets: Array.isArray(supportTicketsContext)
+        ? pickFields(supportTicketsContext, ["id", "status", "category", "subject", "createdAt"], 400)
+        : tommzyCachedSnapshot.supportTickets,
+      reports: Array.isArray(reportsContext)
+        ? pickFields(reportsContext, ["id", "vendorId", "reportedUserId", "createdAt"], 400)
+        : tommzyCachedSnapshot.reports,
+      userInteractions: Array.isArray(userInteractionsContext)
+        ? pickFields(userInteractionsContext, ["id", "action", "userId", "createdAt"], 1200)
+        : tommzyCachedSnapshot.userInteractions,
+      deletedArchivesCount:
+        typeof deletedArchivesCount === "number" && Number.isFinite(deletedArchivesCount)
+          ? Math.max(0, Math.floor(deletedArchivesCount))
+          : tommzyCachedSnapshot.deletedArchivesCount,
     };
     persistTommzySnapshot();
+    clearAnalyticsCollectionCache();
     return res.status(200).json({
       success: true,
       syncedCount: tommzyCachedSnapshot.users.length,
       syncedProductsCount: tommzyCachedSnapshot.products.length,
+      syncedOrdersCount: tommzyCachedSnapshot.orders.length,
+      syncedLogisticsCount: tommzyCachedSnapshot.logisticsCompanies.length,
+      syncedPayoutsCount: tommzyCachedSnapshot.payouts.length,
       updatedAt: tommzyCachedSnapshot.updatedAt,
     });
   });
@@ -15087,6 +15168,14 @@ WHEN TO CALL TOOLS:
         users: tommzyCachedSnapshot.users,
         products: tommzyCachedSnapshot.products,
         platformHealth: tommzyCachedSnapshot.platformHealth,
+        orders: tommzyCachedSnapshot.orders,
+        logisticsCompanies: tommzyCachedSnapshot.logisticsCompanies,
+        logisticsDefaults: tommzyCachedSnapshot.logisticsDefaults,
+        payouts: tommzyCachedSnapshot.payouts,
+        supportTickets: tommzyCachedSnapshot.supportTickets,
+        reports: tommzyCachedSnapshot.reports,
+        userInteractions: tommzyCachedSnapshot.userInteractions,
+        deletedArchivesCount: tommzyCachedSnapshot.deletedArchivesCount,
       },
       emailStats: {
         totalLogged: emailAuditLogs.length,
@@ -15356,6 +15445,16 @@ WHEN TO CALL TOOLS:
           quotaBackoffActive: quotaBackoffRemainingSec > 0,
           quotaBackoffRemainingSeconds: quotaBackoffRemainingSec,
           lastDiagnostic: getLastFirestoreAnalyticsDiagnostic(),
+        },
+        adminDashboardSnapshot: {
+          updatedAt: tommzyCachedSnapshot.updatedAt || null,
+          usersCount: tommzyCachedSnapshot.users.length,
+          productsCount: tommzyCachedSnapshot.products.length,
+          ordersCount: tommzyCachedSnapshot.orders.length,
+          logisticsCount: tommzyCachedSnapshot.logisticsCompanies.length,
+          payoutsCount: tommzyCachedSnapshot.payouts.length,
+          supportTicketsCount: tommzyCachedSnapshot.supportTickets.length,
+          reportsCount: tommzyCachedSnapshot.reports.length,
         },
         ...(missingKeys.length > 0
           ? {
