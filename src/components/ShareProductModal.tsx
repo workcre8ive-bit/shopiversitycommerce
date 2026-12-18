@@ -74,28 +74,25 @@ export default function ShareProductModal({
 
   // Pre-build the 1080x1350 HD Marketplace Card PNG right when the modal opens
   // so mobile Web Share (`navigator.share({ files })`) executes synchronously inside the tap gesture.
+  // Caption text & pressable buttons live outside the image, so typing promo text doesn't need to re-render the PNG.
   React.useEffect(() => {
     if (!isOpen || !product) return;
     let cancelled = false;
-    const effectiveHook = promoText.trim() || buildProductHookLine(product, sellerProfile);
-    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:${effectiveHook}`;
+    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:v2`;
     if (cachedCardBlobRef.current.key === cacheKey && cachedCardBlobRef.current.blob) {
       return;
     }
-    const timer = window.setTimeout(() => {
-      void generateMarketplaceCardPngBlob(product, sellerProfile, brandColor, effectiveHook)
-        .then((blob) => {
-          if (!cancelled && blob) {
-            cachedCardBlobRef.current = { key: cacheKey, blob };
-          }
-        })
-        .catch(() => {});
-    }, 180);
+    void generateMarketplaceCardPngBlob(product, sellerProfile, brandColor)
+      .then((blob) => {
+        if (!cancelled && blob) {
+          cachedCardBlobRef.current = { key: cacheKey, blob };
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [isOpen, product, sellerProfile, brandColor, promoText]);
+  }, [isOpen, product, sellerProfile, brandColor]);
 
   const showNotice = React.useCallback((msg: string) => {
     setFeedback(msg);
@@ -121,13 +118,13 @@ export default function ShareProductModal({
   const whatsappHref = buildWhatsAppProductShareUrl(product, sellerProfile, activePromoText);
   const whatsappCaption = buildProductShareCaption(product, sellerProfile, "whatsapp", activePromoText);
   const instagramCaption = buildProductShareCaption(product, sellerProfile, "instagram", activePromoText);
-  const cardCacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:${activePromoText}`;
+  const cardCacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:v2`;
 
   const getOrCreateCardBlob = async (): Promise<Blob | null> => {
     if (cachedCardBlobRef.current.key === cardCacheKey && cachedCardBlobRef.current.blob) {
       return cachedCardBlobRef.current.blob;
     }
-    const fresh = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor, activePromoText);
+    const fresh = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor);
     if (fresh) {
       cachedCardBlobRef.current = { key: cardCacheKey, blob: fresh };
     }
@@ -355,9 +352,30 @@ export default function ShareProductModal({
               </div>
             )}
 
-            {/* Marketplace Product Card Preview (matches ProductCard.tsx + Show More & Buy in Cart) */}
-            <div className="bg-slate-50 dark:bg-zinc-950/60 p-3.5 rounded-[1.75rem] border border-slate-200/80 dark:border-zinc-800">
-              <div className="bg-white dark:bg-zinc-900 rounded-[1.5rem] border border-slate-200/80 dark:border-zinc-800 p-4 shadow-sm text-left">
+            {/* Marketplace Post Preview: Clean Branded Image Card + Separate Caption & Pressable Link Buttons */}
+            <div className="bg-slate-100/90 dark:bg-zinc-950/70 p-3.5 rounded-[1.75rem] border border-slate-200/80 dark:border-zinc-800 space-y-2.5">
+              {/* Branded Card Image Preview (matches generated PNG — no buttons or caption inside the image) */}
+              <div className="bg-gradient-to-br from-orange-50/90 via-slate-50 to-slate-100 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-950 rounded-[1.5rem] p-3 border border-slate-200/70 dark:border-zinc-800">
+                <div className="flex items-center justify-between gap-2 mb-2.5 px-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-0.5 shrink-0">
+                      <img
+                        src="/shopiversity-logo.png"
+                        alt="Shopiversity logo"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <span className="text-sm font-black tracking-tight leading-none whitespace-nowrap">
+                      <span className="text-[#141414] dark:text-white">Shopi</span>
+                      <span className="text-[#ff7a00]">versity</span>
+                    </span>
+                  </div>
+                  <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400 whitespace-nowrap">
+                    Campus Marketplace
+                  </span>
+                </div>
+
+                <div className="bg-white dark:bg-zinc-900 rounded-[1.35rem] border border-slate-200/80 dark:border-zinc-800 p-3.5 shadow-sm text-left">
                 {/* Image & Badges */}
                 <div className="aspect-[16/11] w-full bg-slate-50 dark:bg-zinc-800/50 rounded-2xl relative flex items-center justify-center overflow-hidden mb-3.5 p-2">
                   <img
@@ -461,15 +479,14 @@ export default function ShareProductModal({
                     <VendorVerificationBadge user={sellerProfile} size="xs" />
                   </div>
                 </div>
+                </div>
               </div>
 
-              {/* Customer-Attracting Callout + Telegram-Style Attached Inline Product Link Buttons */}
-              <div className="mt-2.5 space-y-2">
-                <div className="px-3.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60">
-                  <p className="text-[11.5px] font-bold text-amber-900 dark:text-amber-200 text-center leading-snug">
-                    {activePromoText}
-                  </p>
-                </div>
+              {/* Separate Caption Text (sent outside the image) + Pressable Telegram-Style Link Buttons */}
+              <div className="px-1 pt-0.5 space-y-2 text-left">
+                <p className="text-xs font-semibold text-slate-800 dark:text-zinc-200 leading-relaxed bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-2xl px-3.5 py-2.5 shadow-xs">
+                  {activePromoText}
+                </p>
 
                 <div className="grid grid-cols-2 gap-2">
                   <a

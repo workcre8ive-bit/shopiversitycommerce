@@ -73,9 +73,19 @@ export default function SharedProductSpotlightModal({
         <div className="bg-white dark:bg-zinc-900 rounded-[2.25rem] border border-slate-200/80 dark:border-zinc-800 shadow-2xl p-5 sm:p-6">
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-2 mb-3">
-            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-              Shared from SHOPIVERSITY Marketplace
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 rounded-lg bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-0.5 shrink-0">
+                <img
+                  src="/shopiversity-logo.png"
+                  alt="Shopiversity logo"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <span className="text-[10.5px] font-black tracking-tight text-slate-500 dark:text-zinc-400 truncate">
+                <span className="text-[#141414] dark:text-white">Shopi</span>
+                <span className="text-[#ff7a00]">versity</span> Marketplace
+              </span>
+            </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

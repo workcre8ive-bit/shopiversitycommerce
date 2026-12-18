@@ -14896,7 +14896,14 @@ WHEN TO CALL TOOLS:
     ${metaTagsHtml}
     <style>
       body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px; display: flex; justify-content: center; }
-      .card { max-width: 420px; width: 100%; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; padding: 20px; box-shadow: 0 18px 40px rgba(15,23,42,0.08); }
+      .brand-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding: 0 4px; }
+      .brand-lockup { display: flex; align-items: center; gap: 8px; }
+      .brand-icon { width: 30px; height: 30px; border-radius: 8px; background: #ffffff; border: 1px solid #e2e8f0; padding: 3px; box-sizing: border-box; object-fit: contain; }
+      .brand-name { font-size: 16px; font-weight: 900; letter-spacing: -0.02em; }
+      .brand-name .s-dark { color: #141414; }
+      .brand-name .s-orange { color: #ff7a00; }
+      .brand-sub { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; }
+      .card { max-width: 420px; width: 100%; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; padding: 20px; box-shadow: 0 18px 40px rgba(15,23,42,0.08); box-sizing: border-box; }
       .img-wrap { background: #f8fafc; border-radius: 18px; aspect-ratio: 1/1; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 16px; }
       .img-wrap img { max-width: 94%; max-height: 94%; object-fit: contain; }
       .pill { display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #ff6b00; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 4px 10px; margin-bottom: 8px; }
@@ -14915,6 +14922,13 @@ WHEN TO CALL TOOLS:
   </head>
   <body>
     <div style="max-width:420px;width:100%;">
+      <div class="brand-bar">
+        <div class="brand-lockup">
+          <img class="brand-icon" src="${escapeHtml(origin)}/shopiversity-logo.png" alt="Shopiversity logo" />
+          <span class="brand-name"><span class="s-dark">Shopi</span><span class="s-orange">versity</span></span>
+        </div>
+        <span class="brand-sub">Campus Marketplace</span>
+      </div>
       <main class="card">
         <div class="img-wrap">
           <img src="${escapeHtml(ogImageUrl)}" alt="${escapeHtml(displayName)}" />
