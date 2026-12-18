@@ -564,7 +564,7 @@ export default function SellerDashboard({
       unsubscribePayouts();
       unsubscribeNotifications();
     };
-  }, [auth.currentUser?.uid, userProfile === undefined, appNotifications === undefined]);
+  }, [userProfile?.uid, auth.currentUser?.uid, userProfile === undefined, appNotifications === undefined]);
 
   const handleMarkNotifRead = async (id: string, e?: React.MouseEvent | React.TouchEvent) => {
     if (e) {
@@ -1591,49 +1591,57 @@ export default function SellerDashboard({
 
               {/* Recent Products Preview */}
               <div>
-                <DashboardCard 
-                  title="My Listings" 
-                  count={products.filter(p => !p.isDeleted && !isDraftProduct(p)).length}
-                  action={
-                    <button 
-                      onClick={() => {
-                        setProductActiveType("all");
-                        setActiveSubTab("my-products");
-                      }}
-                      className="text-[11px] font-black text-indigo-650 dark:text-indigo-400 hover:text-indigo-700 hover:underline uppercase tracking-widest cursor-pointer bg-transparent border-none p-0"
+                {(() => {
+                  const nonDeletedListings = products
+                    .filter((p) => !p.isDeleted)
+                    .sort((a, b) => Number(isDraftProduct(a)) - Number(isDraftProduct(b)));
+                  return (
+                    <DashboardCard 
+                      title="My Listings" 
+                      count={nonDeletedListings.length}
+                      action={
+                        <button 
+                          onClick={() => {
+                            setProductActiveType("all");
+                            setActiveSubTab("my-products");
+                          }}
+                          className="text-[11px] font-black text-indigo-650 dark:text-indigo-400 hover:text-indigo-700 hover:underline uppercase tracking-widest cursor-pointer bg-transparent border-none p-0"
+                        >
+                          View All
+                        </button>
+                      }
                     >
-                      View All
-                    </button>
-                  }
-                >
-                  <div className="space-y-4">
-                    {products.filter(p => !p.isDeleted && !isDraftProduct(p)).length === 0 ? (
-                      <EmptyState icon={Package} message="No published products listed" />
-                    ) : (
-                      products.filter(p => !p.isDeleted && !isDraftProduct(p)).slice(0, 3).map((product, pIdx) => (
-                        <ProductRow 
-                          key={`recent-prod-${product.id || pIdx}-${pIdx}`} 
-                          product={product} 
-                          onDelete={deleteProduct} 
-                          onEdit={handleEdit} 
-                          onShare={(p: Product) => setSharingProduct(p)}
-                          onRefillStock={handleGoToRefillStock}
-                        />
-                      ))
-                    )}
-                    {products.filter(p => !p.isDeleted && !isDraftProduct(p)).length > 3 && (
-                      <button 
-                        onClick={() => {
-                          setProductActiveType("all");
-                          setActiveSubTab("my-products");
-                        }}
-                        className="w-full mt-4 h-11 border border-slate-100 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-xl text-xs font-bold text-slate-500 dark:text-zinc-400 shadow-sm transition-colors cursor-pointer"
-                      >
-                        Show More Listings (+{products.filter(p => !p.isDeleted && !isDraftProduct(p)).length - 3})
-                      </button>
-                    )}
-                  </div>
-                </DashboardCard>
+                      <div className="space-y-4">
+                        {nonDeletedListings.length === 0 ? (
+                          <EmptyState icon={Package} message="No products listed yet" />
+                        ) : (
+                          nonDeletedListings.slice(0, 3).map((product, pIdx) => (
+                            <ProductRow 
+                              key={`recent-prod-${product.id || pIdx}-${pIdx}`} 
+                              product={product} 
+                              onDelete={deleteProduct} 
+                              onDeleteDraft={(id: string) => setDraftToDelete(id)}
+                              onEdit={handleEdit} 
+                              onShare={(p: Product) => setSharingProduct(p)}
+                              onRefillStock={handleGoToRefillStock}
+                            />
+                          ))
+                        )}
+                        {nonDeletedListings.length > 3 && (
+                          <button 
+                            onClick={() => {
+                              setProductActiveType("all");
+                              setActiveSubTab("my-products");
+                            }}
+                            className="w-full mt-4 h-11 border border-slate-100 dark:border-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-xl text-xs font-bold text-slate-500 dark:text-zinc-400 shadow-sm transition-colors cursor-pointer"
+                          >
+                            Show More Listings (+{nonDeletedListings.length - 3})
+                          </button>
+                        )}
+                      </div>
+                    </DashboardCard>
+                  );
+                })()}
               </div>
 
               {/* Store Alerts & Updates Feed */}
@@ -1865,16 +1873,17 @@ export default function SellerDashboard({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {(() => {
-                const visibleProducts = products.filter(p => {
-                  if (p.isDeleted) return false;
-                  const draft = isDraftProduct(p);
-                  if (productActiveType === "drafts") return draft;
-                  if (draft) return false;
-                  if (productActiveType === "all") return true;
-                  if (productActiveType === "good") return p.type === "good";
-                  if (productActiveType === "service") return p.type === "service";
-                  return true;
-                });
+                const visibleProducts = products
+                  .filter(p => {
+                    if (p.isDeleted) return false;
+                    const draft = isDraftProduct(p);
+                    if (productActiveType === "drafts") return draft;
+                    if (productActiveType === "all") return true;
+                    if (productActiveType === "good") return p.type === "good" || !p.type;
+                    if (productActiveType === "service") return p.type === "service";
+                    return true;
+                  })
+                  .sort((a, b) => Number(isDraftProduct(a)) - Number(isDraftProduct(b)));
 
                 if (visibleProducts.length === 0) {
                   return (
@@ -6792,7 +6801,10 @@ function AddProductForm({
     e.preventDefault();
     if (!auth.currentUser) return;
 
-    if (auth.currentUser && !auth.currentUser.emailVerified) {
+    const isSellerEmailVerified = Boolean(
+      auth.currentUser.emailVerified || currentUser?.emailVerified || currentUser?.isVerified
+    );
+    if (auth.currentUser && !isSellerEmailVerified) {
       setError("Email Verification Required: Please verify your email address before publishing products or services. You can still click 'Save as Draft' for now.");
       setLoading(false);
       return;

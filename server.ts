@@ -63,6 +63,12 @@ import {
   TommzyConversationTurn,
   WebsiteHealthIssue
 } from "./shared/adminIntelligenceFilter.js";
+import { processTelegramWebhookUpdate } from "./server/telegramTommzyService.js";
+import {
+  AnalyticsDbContext,
+  recordServerRuntimeError,
+} from "./server/shopiversityAnalyticsService.js";
+import { getTelegramVoicePipelineCapabilities } from "./server/telegramVoiceService.js";
 
 dotenv.config();
 
@@ -14422,9 +14428,537 @@ WHEN TO CALL TOOLS:
     }
   });
 
+  function normalizeShareImageSourceOnServer(rawUrl?: string | null): string {
+    if (!rawUrl || typeof rawUrl !== "string") return "";
+    let trimmed = rawUrl.trim();
+    if (!trimmed || trimmed === "null" || trimmed === "undefined") return "";
+    if (
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    ) {
+      trimmed = trimmed.slice(1, -1).trim();
+    }
+    if (!trimmed) return "";
+    if (trimmed.startsWith("data:image/")) return trimmed;
+
+    if (/^(\/9j\/|iVBORw0KGgo|R0lGOD|UklGR)/.test(trimmed)) {
+      const mime = trimmed.startsWith("iVBORw0KGgo")
+        ? "image/png"
+        : trimmed.startsWith("R0lGOD")
+        ? "image/gif"
+        : trimmed.startsWith("UklGR")
+        ? "image/webp"
+        : "image/jpeg";
+      return `data:${mime};base64,${trimmed}`;
+    }
+
+    const driveMatch =
+      trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i) ||
+      trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i) ||
+      trimmed.match(/drive\.google\.com\/uc\?.*id=([a-zA-Z0-9_-]+)/i);
+    if (driveMatch?.[1]) {
+      return `https://drive.google.com/uc?export=view&id=${driveMatch[1]}`;
+    }
+    if (trimmed.startsWith("//")) {
+      return `https:${trimmed}`;
+    }
+    return trimmed;
+  }
+
+  function detectShareImageMimeType(normalizedSrc: string): string {
+    const match = normalizedSrc.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif))/i);
+    if (match?.[1]) {
+      const m = match[1].toLowerCase();
+      return m === "image/jpg" ? "image/jpeg" : m;
+    }
+    if (/\.png(?:[?#]|$)/i.test(normalizedSrc)) return "image/png";
+    if (/\.webp(?:[?#]|$)/i.test(normalizedSrc)) return "image/webp";
+    if (/\.gif(?:[?#]|$)/i.test(normalizedSrc)) return "image/gif";
+    return "image/jpeg";
+  }
+
+  function sendLocalFallbackProductImage(res: express.Response): express.Response {
+    const candidates = [
+      path.join(process.cwd(), "public", "placeholder-product.png"),
+      path.join(process.cwd(), "public", "favicon-512x512.png"),
+    ];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath)) {
+        res.setHeader("Content-Type", "image/png");
+        res.setHeader("Cache-Control", "public, max-age=120");
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        return res.status(200).send(fs.readFileSync(filePath));
+      }
+    }
+    return res.status(404).end();
+  }
+
+  // Dedicated product share image endpoint so base64/data-URI, Google Drive, and external product photos
+  // render crisply in WhatsApp, Instagram, Telegram, and Twitter link previews without requiring download.
+  app.get("/api/product-share-image/:productId", async (req, res) => {
+    const productId = String(req.params.productId || "").trim();
+    if (!productId || productId.length > 128 || /[\/?#\\\r\n\t]/.test(productId)) {
+      return sendLocalFallbackProductImage(res);
+    }
+
+    try {
+      const snap = await fetchPublicProductSnapshot(productId).catch(() => null);
+      if (!snap || !snap.exists || snap.isDeleted) {
+        return sendLocalFallbackProductImage(res);
+      }
+
+      const normalized = normalizeShareImageSourceOnServer(snap.imageUrl);
+      if (!normalized) {
+        return sendLocalFallbackProductImage(res);
+      }
+
+      // 1. Data-URI / inline base64 uploaded by seller directly into Firestore
+      const dataMatch = normalized.match(
+        /^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i
+      );
+      if (dataMatch?.[1] && dataMatch?.[2]) {
+        const mime = dataMatch[1].toLowerCase() === "image/jpg" ? "image/jpeg" : dataMatch[1].toLowerCase();
+        const buf = Buffer.from(dataMatch[2].replace(/\s+/g, ""), "base64");
+        if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+          res.setHeader("Content-Type", mime);
+          res.setHeader("Content-Length", String(buf.length));
+          res.setHeader("Cache-Control", "public, max-age=300");
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          return res.status(200).send(buf);
+        }
+      }
+
+      // 2. Local public asset path
+      if (normalized.startsWith("/")) {
+        const cleanRel = normalized.split("?")[0].replace(/^\/+/, "");
+        const resolvedPublic = path.resolve(process.cwd(), "public", cleanRel);
+        const publicRoot = path.resolve(process.cwd(), "public") + path.sep;
+        if (resolvedPublic.startsWith(publicRoot) && fs.existsSync(resolvedPublic)) {
+          res.setHeader("Content-Type", detectShareImageMimeType(resolvedPublic));
+          res.setHeader("Cache-Control", "public, max-age=300");
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+          return res.status(200).send(fs.readFileSync(resolvedPublic));
+        }
+      }
+
+      // 3. External HTTPS/HTTP image URL (Firebase Storage, CDN, Google Drive, etc.)
+      if (normalized.startsWith("https://") || normalized.startsWith("http://")) {
+        let currentUrl = (await validateSafeExternalImageUrl(normalized)).toString();
+        let upstream: any = null;
+        for (let hop = 0; hop < 4; hop++) {
+          const resp = await axios.get(currentUrl, {
+            responseType: "arraybuffer",
+            timeout: 8000,
+            maxContentLength: 8 * 1024 * 1024,
+            maxRedirects: 0,
+            validateStatus: (status) => status >= 200 && status < 400,
+            headers: {
+              "User-Agent": "Mozilla/5.0 (compatible; ShopiversityShareImage/1.0)",
+              Accept: "image/jpeg,image/png,image/webp,image/gif,image/*;q=0.8",
+            },
+          });
+          if (resp.status >= 300 && resp.status < 400 && resp.headers?.location) {
+            const nextUrl = new URL(resp.headers.location, currentUrl).toString();
+            currentUrl = (await validateSafeExternalImageUrl(nextUrl)).toString();
+            continue;
+          }
+          upstream = resp;
+          break;
+        }
+        const contentType = String(upstream?.headers?.["content-type"] || "").toLowerCase().split(";")[0].trim();
+        if (upstream && contentType.startsWith("image/")) {
+          const buf = Buffer.from(upstream.data);
+          res.setHeader("Content-Type", contentType);
+          res.setHeader("Content-Length", String(buf.length));
+          res.setHeader("Cache-Control", "public, max-age=300");
+          res.setHeader("Access-Control-Allow-Origin", "*");
+          res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          return res.status(200).send(buf);
+        }
+      }
+    } catch {
+      // Fall back cleanly to placeholder
+    }
+    return sendLocalFallbackProductImage(res);
+  });
+
+  let devViteTransformHtml: ((url: string, html: string) => Promise<string>) | null = null;
+
+  function isSocialPreviewCrawler(userAgent: string): boolean {
+    return /(WhatsApp|facebookexternalhit|Facebot|Instagram|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Pinterest|Snapchat)/i.test(
+      userAgent
+    );
+  }
+
+  function resolveShareOrigin(req: express.Request): string {
+    const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+    const proto = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : (req.protocol || "https");
+    const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim();
+    if (host) {
+      return `${proto}://${host}`.replace(/\/+$/, "");
+    }
+    return String(process.env.APP_URL || process.env.VITE_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "") || DEFAULT_PUBLIC_WEBSITE_ORIGIN;
+  }
+
+  function sanitizeShareOgImageUrl(rawUrl: string | undefined, origin: string, productId?: string): string {
+    const fallback = `${origin}/placeholder-product.png`;
+    const normalized = normalizeShareImageSourceOnServer(rawUrl);
+    if (
+      productId &&
+      normalized &&
+      (normalized.startsWith("data:image/") ||
+        normalized.startsWith("https://") ||
+        normalized.startsWith("http://") ||
+        normalized.startsWith("/"))
+    ) {
+      return `${origin}/api/product-share-image/${encodeURIComponent(productId)}?v=2`;
+    }
+    if (!normalized || normalized.startsWith("data:") || normalized.startsWith("javascript:") || normalized.startsWith("vbscript:")) {
+      return fallback;
+    }
+    if (normalized.startsWith("/")) {
+      return `${origin}${normalized}`;
+    }
+    try {
+      const parsed = new URL(normalized);
+      if (parsed.protocol === "https:") {
+        return parsed.toString();
+      }
+      if (parsed.protocol === "http:") {
+        return `${origin}/api/image-proxy?url=${encodeURIComponent(parsed.toString())}`;
+      }
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  }
+
+  function buildProductShareHeadTags(
+    origin: string,
+    productId: string,
+    snap: NonNullable<Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>
+  ): { title: string; metaTagsHtml: string; ogImageUrl: string; canonicalUrl: string } {
+    const displayName =
+      snap.category === "Food & Drinks" && snap.businessName?.trim()
+        ? snap.businessName.trim()
+        : (snap.name || "Campus Marketplace Product").trim();
+    const priceNum = Math.floor(Number(snap.price || 0));
+    const priceFormatted = `₦${priceNum.toLocaleString()}`;
+    const sellerName = (snap.sellerName || "Campus Merchant").trim();
+    const conditionLabel = (snap.condition || "new").trim();
+    const categoryLabel = (snap.category || "Marketplace").trim();
+    const rawDesc = (snap.description || "").trim();
+    const fullDesc = `${priceFormatted} • ${conditionLabel.toUpperCase()} • ${categoryLabel} • Sold by ${sellerName}. ${rawDesc ? rawDesc.slice(0, 120) + " — " : ""}Tap to Show More or Buy in Cart on SHOPIVERSITY.`;
+
+    const safeTitle = `${displayName} — ${priceFormatted} | SHOPIVERSITY`;
+    const canonicalUrl = `${origin}/product/${encodeURIComponent(productId)}`;
+    const ogImageUrl = sanitizeShareOgImageUrl(snap.imageUrl, origin, productId);
+    const ogImageType = detectShareImageMimeType(normalizeShareImageSourceOnServer(snap.imageUrl));
+
+    const jsonLd = {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: displayName,
+      description: fullDesc,
+      image: [ogImageUrl],
+      category: categoryLabel,
+      brand: {
+        "@type": "Brand",
+        name: sellerName,
+      },
+      offers: {
+        "@type": "Offer",
+        url: canonicalUrl,
+        priceCurrency: "NGN",
+        price: String(priceNum),
+        availability:
+          snap.stock === 0 || snap.status === "inactive"
+            ? "https://schema.org/OutOfStock"
+            : "https://schema.org/InStock",
+      },
+    };
+
+    const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
+    const metaTagsHtml = [
+      `<title>${escapeHtml(safeTitle)}</title>`,
+      `<meta name="description" content="${escapeHtml(fullDesc)}" />`,
+      `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+      `<meta property="og:type" content="product" />`,
+      `<meta property="og:site_name" content="SHOPIVERSITY" />`,
+      `<meta property="og:title" content="${escapeHtml(`${displayName} — ${priceFormatted}`)}" />`,
+      `<meta property="og:description" content="${escapeHtml(fullDesc)}" />`,
+      `<meta property="og:image" content="${escapeHtml(ogImageUrl)}" />`,
+      `<meta property="og:image:secure_url" content="${escapeHtml(ogImageUrl)}" />`,
+      `<meta property="og:image:type" content="${escapeHtml(ogImageType)}" />`,
+      `<meta property="og:image:width" content="1080" />`,
+      `<meta property="og:image:height" content="1080" />`,
+      `<meta property="og:image:alt" content="${escapeHtml(displayName)}" />`,
+      `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
+      `<meta name="twitter:card" content="summary_large_image" />`,
+      `<meta name="twitter:title" content="${escapeHtml(`${displayName} — ${priceFormatted}`)}" />`,
+      `<meta name="twitter:description" content="${escapeHtml(fullDesc)}" />`,
+      `<meta name="twitter:image" content="${escapeHtml(ogImageUrl)}" />`,
+      `<meta name="twitter:image:alt" content="${escapeHtml(displayName)}" />`,
+      `<script type="application/ld+json">${safeJsonLd}</script>`,
+    ].join("\n    ");
+
+    return { title: safeTitle, metaTagsHtml, ogImageUrl, canonicalUrl };
+  }
+
+  function buildProductShareCrawlerHtml(
+    req: express.Request,
+    productId: string,
+    snap: NonNullable<Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>
+  ): string {
+    const origin = resolveShareOrigin(req);
+    const { metaTagsHtml, ogImageUrl, canonicalUrl } = buildProductShareHeadTags(origin, productId, snap);
+    const displayName =
+      snap.category === "Food & Drinks" && snap.businessName?.trim()
+        ? snap.businessName.trim()
+        : (snap.name || "Campus Marketplace Product").trim();
+    const priceNum = Math.floor(Number(snap.price || 0));
+    const priceBeforeNum = snap.priceBefore && snap.priceBefore > priceNum ? Math.floor(Number(snap.priceBefore)) : 0;
+    const buyUrl = `${canonicalUrl}?action=buy`;
+
+    return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    ${metaTagsHtml}
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px; display: flex; justify-content: center; }
+      .card { max-width: 420px; width: 100%; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; padding: 20px; box-shadow: 0 18px 40px rgba(15,23,42,0.08); }
+      .img-wrap { background: #f8fafc; border-radius: 18px; aspect-ratio: 1/1; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 16px; }
+      .img-wrap img { max-width: 94%; max-height: 94%; object-fit: contain; }
+      .pill { display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #ff6b00; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 4px 10px; margin-bottom: 8px; }
+      h1 { font-size: 20px; margin: 4px 0 8px; line-height: 1.3; }
+      .price { font-size: 24px; font-weight: 900; margin: 12px 0 6px; }
+      .old-price { font-size: 14px; color: #94a3b8; text-decoration: line-through; margin-left: 8px; }
+      .seller { font-size: 13px; color: #475569; font-weight: 600; margin-bottom: 16px; }
+      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .btn { display: inline-flex; align-items: center; justify-content: center; padding: 12px 14px; border-radius: 14px; font-size: 13px; font-weight: 800; text-decoration: none; }
+      .btn-more { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+      .btn-buy { background: #ff6b00; color: #ffffff; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="img-wrap">
+        <img src="${escapeHtml(ogImageUrl)}" alt="${escapeHtml(displayName)}" />
+      </div>
+      <span class="pill">${escapeHtml((snap.category || "Marketplace").trim())} • ${escapeHtml((snap.condition || "new").trim())}</span>
+      <h1>${escapeHtml(displayName)}</h1>
+      <div class="price">₦${priceNum.toLocaleString()}.00${priceBeforeNum > 0 ? `<span class="old-price">₦${priceBeforeNum.toLocaleString()}</span>` : ""}</div>
+      <div class="seller">Sold by ${escapeHtml((snap.sellerName || "Campus Seller").trim())} on SHOPIVERSITY</div>
+      <div class="actions">
+        <a class="btn btn-more" href="${escapeHtml(canonicalUrl)}">Show More</a>
+        <a class="btn btn-buy" href="${escapeHtml(buyUrl)}">Buy in Cart</a>
+      </div>
+    </main>
+  </body>
+</html>`;
+  }
+
+  function injectSeoHeadIntoHtmlTemplate(
+    htmlTemplate: string,
+    origin: string,
+    productId: string,
+    snap: NonNullable<Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>
+  ): string {
+    const { metaTagsHtml } = buildProductShareHeadTags(origin, productId, snap);
+    const stripped = htmlTemplate
+      .replace(/<title>[\s\S]*?<\/title>/i, "")
+      .replace(/<meta[^>]+(?:name="description"|property="og:[^"]+"|name="twitter:[^"]+")[^>]*>\s*/gi, "");
+    return stripped.replace("</head>", `    ${metaTagsHtml}\n  </head>`);
+  }
+
+  async function tryServeProductSeoHtml(
+    req: express.Request,
+    res: express.Response,
+    rawProductId: string
+  ): Promise<boolean> {
+    const productId = String(rawProductId || "").trim();
+    if (!productId || productId.length > 128 || /[\/?#\\\r\n\t]/.test(productId)) {
+      return false;
+    }
+    const snap = await fetchPublicProductSnapshot(productId).catch(() => null);
+    if (!snap || !snap.exists || snap.isDeleted) {
+      return false;
+    }
+
+    const ua = String(req.headers["user-agent"] || "");
+    const forceCrawler = req.query.ssr === "1" || isSocialPreviewCrawler(ua);
+    if (forceCrawler) {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=120");
+      res.status(200).send(buildProductShareCrawlerHtml(req, productId, snap));
+      return true;
+    }
+
+    const isDevLocal =
+      process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1" && !process.env.NOW_REGION;
+    const origin = resolveShareOrigin(req);
+    const htmlPath = isDevLocal
+      ? path.join(process.cwd(), "index.html")
+      : path.join(process.cwd(), "dist", "index.html");
+    if (!fs.existsSync(htmlPath)) {
+      if (process.env.VERCEL === "1" || process.env.NOW_REGION) {
+        const actionParam = typeof req.query.action === "string" && req.query.action.trim()
+          ? `&action=${encodeURIComponent(req.query.action.trim())}`
+          : "";
+        res.redirect(302, `/?product=${encodeURIComponent(productId)}${actionParam}`);
+        return true;
+      }
+      return false;
+    }
+    const rawHtml = fs.readFileSync(htmlPath, "utf8");
+    const withSeo = injectSeoHeadIntoHtmlTemplate(rawHtml, origin, productId, snap);
+    const finalHtml =
+      isDevLocal && devViteTransformHtml
+        ? await devViteTransformHtml(req.originalUrl, withSeo)
+        : withSeo;
+
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.status(200).send(finalHtml);
+    return true;
+  }
+
+  // Dynamic SEO & Social Share route for /product/:productId and social crawlers hitting /?product=:id
+  app.get("/product/:productId", async (req, res, next) => {
+    try {
+      const served = await tryServeProductSeoHtml(req, res, req.params.productId);
+      if (served) return;
+    } catch (err) {
+      console.warn("[PRODUCT SEO] Failed to render /product/:productId metadata:", err);
+    }
+    if (process.env.VERCEL === "1" || process.env.NOW_REGION) {
+      const cleanId = encodeURIComponent(String(req.params.productId || "").trim());
+      return res.redirect(302, cleanId ? `/?product=${cleanId}` : "/");
+    }
+    return next();
+  });
+
+  app.get("/", async (req, res, next) => {
+    const qProductId = typeof req.query.product === "string" ? req.query.product.trim() : "";
+    if (qProductId) {
+      try {
+        const served = await tryServeProductSeoHtml(req, res, qProductId);
+        if (served) return;
+      } catch (err) {
+        console.warn("[PRODUCT SEO] Failed to render /?product= metadata:", err);
+      }
+    }
+    return next();
+  });
+
+  function buildTelegramAnalyticsDbContext(): AnalyticsDbContext {
+    const failedLogs = emailAuditLogs.filter((l) => l.status === "failed");
+    const hasMetaWa = Boolean(
+      (process.env.WHATSAPP_ACCESS_TOKEN || "").trim() &&
+        (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim()
+    );
+    const hasTwilioWa = Boolean(
+      (process.env.TWILIO_ACCOUNT_SID || "").trim() &&
+        (process.env.TWILIO_AUTH_TOKEN || "").trim()
+    );
+
+    return {
+      adminDb: firebaseAdminDb,
+      isAdminDbAuthorized,
+      onAdminDbPermissionDenied: () => {
+        isAdminDbAuthorized = false;
+      },
+      cachedSnapshot: {
+        updatedAt: tommzyCachedSnapshot.updatedAt,
+        users: tommzyCachedSnapshot.users,
+        products: tommzyCachedSnapshot.products,
+        platformHealth: tommzyCachedSnapshot.platformHealth,
+      },
+      emailStats: {
+        totalLogged: emailAuditLogs.length,
+        sent: emailAuditLogs.filter((l) => l.status === "sent").length,
+        failed: failedLogs.length,
+        lastBrevoError,
+        recentFailures: failedLogs.slice(0, 5).map((f) => ({
+          subject: String(f.subject || "Email"),
+          error: String(f.error || "Unknown dispatch error"),
+          timestamp: String(f.createdAt || ""),
+        })),
+        brevoConfigured: Boolean(getActiveBrevoKey()),
+      },
+      configFlags: {
+        paystackConfigured: Boolean(PAYSTACK_SECRET_KEY && PAYSTACK_PUBLIC_KEY),
+        geminiConfigured: Boolean(MODULE_GEMINI_API_KEY),
+        telegramBotConfigured: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim()),
+        telegramAdminConfigured: Boolean((process.env.TELEGRAM_ADMIN_ID || "").trim()),
+        telegramWebhookSecretConfigured: Boolean((process.env.TELEGRAM_WEBHOOK_SECRET || "").trim()),
+        whatsappConfigured: hasMetaWa || hasTwilioWa,
+      },
+    };
+  }
+
+  // Telegram Bot Webhook for Private AI Admin Assistant Tommzy (@Tommzyshopiversitysmartbot)
+  app.get("/api/telegram/webhook", (_req, res) => {
+    return res.status(200).json({
+      ok: true,
+      assistant: "Tommzy",
+      botUsername: "@Tommzyshopiversitysmartbot",
+      configured: {
+        telegramBotToken: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim()),
+        telegramAdminId: Boolean((process.env.TELEGRAM_ADMIN_ID || "").trim()),
+        telegramWebhookSecret: Boolean((process.env.TELEGRAM_WEBHOOK_SECRET || "").trim()),
+        geminiApiKey: Boolean(MODULE_GEMINI_API_KEY),
+        firebaseAdminSdk: isAdminDbAuthorized,
+      },
+      voicePipeline: getTelegramVoicePipelineCapabilities(Boolean(MODULE_GEMINI_API_KEY)),
+    });
+  });
+
+  app.post("/api/telegram/webhook", async (req, res) => {
+    try {
+      const result = await processTelegramWebhookUpdate({
+        update: req.body,
+        secretHeaderToken: req.headers["x-telegram-bot-api-secret-token"],
+        botToken: process.env.TELEGRAM_BOT_TOKEN,
+        configuredAdminId: process.env.TELEGRAM_ADMIN_ID,
+        webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET,
+        geminiAi: sharedTommzyAi,
+        audioAi,
+        dbCtx: buildTelegramAnalyticsDbContext(),
+      });
+      return res.status(result.httpStatus).json(result.body);
+    } catch (err: any) {
+      recordServerRuntimeError({
+        route: "/api/telegram/webhook",
+        method: "POST",
+        status: 500,
+        message: err?.message || "Unhandled Telegram webhook error",
+      });
+      console.error("[TELEGRAM WEBHOOK ERROR]", err?.message || err);
+      // Return 200 to prevent Telegram webhook retry storms on unexpected runtime errors
+      return res.status(200).json({
+        ok: false,
+        status: "error",
+        message: "Internal error while processing Telegram update.",
+      });
+    }
+  });
+
   // Ensure any unhandled Express/middleware error returns clean JSON instead of crashing
-  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error("[EXPRESS ERROR]", err);
+    recordServerRuntimeError({
+      route: req.path || "/unknown",
+      method: req.method || "SERVER",
+      status: err?.status || 500,
+      message: err?.message || "Internal server error",
+    });
     if (!res.headersSent) {
       res.status(err?.status || 500).json({
         success: false,
@@ -14910,178 +15444,6 @@ WHEN TO CALL TOOLS:
       });
     });
 
-    function isSocialPreviewCrawler(userAgent: string): boolean {
-      return /(WhatsApp|facebookexternalhit|Facebot|Instagram|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Pinterest|Snapchat)/i.test(
-        userAgent
-      );
-    }
-
-    function resolveShareOrigin(req: express.Request): string {
-      const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
-      const proto = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : (req.protocol || "https");
-      const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim();
-      if (host) {
-        return `${proto}://${host}`.replace(/\/+$/, "");
-      }
-      return String(process.env.APP_URL || process.env.VITE_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "") || DEFAULT_PUBLIC_WEBSITE_ORIGIN;
-    }
-
-    function sanitizeShareOgImageUrl(rawUrl: string | undefined, origin: string): string {
-      const fallback = `${origin}/favicon-512x512.png?v=3`;
-      const trimmed = String(rawUrl || "").trim();
-      if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("javascript:") || trimmed.startsWith("vbscript:")) {
-        return fallback;
-      }
-      if (trimmed.startsWith("/")) {
-        return `${origin}${trimmed}`;
-      }
-      try {
-        const parsed = new URL(trimmed);
-        if (parsed.protocol === "https:") {
-          return parsed.toString();
-        }
-        if (parsed.protocol === "http:") {
-          return `${origin}/api/image-proxy?url=${encodeURIComponent(parsed.toString())}`;
-        }
-      } catch {
-        return fallback;
-      }
-      return fallback;
-    }
-
-    function buildProductShareHeadTags(
-      origin: string,
-      productId: string,
-      snap: NonNullable<Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>
-    ): { title: string; metaTagsHtml: string; ogImageUrl: string; canonicalUrl: string } {
-      const displayName =
-        snap.category === "Food & Drinks" && snap.businessName?.trim()
-          ? snap.businessName.trim()
-          : (snap.name || "Campus Marketplace Product").trim();
-      const priceNum = Math.floor(Number(snap.price || 0));
-      const priceFormatted = `₦${priceNum.toLocaleString()}`;
-      const sellerName = (snap.sellerName || "Campus Merchant").trim();
-      const conditionLabel = (snap.condition || "new").trim();
-      const categoryLabel = (snap.category || "Marketplace").trim();
-      const rawDesc = (snap.description || "").trim();
-      const fullDesc = `${priceFormatted} • ${conditionLabel.toUpperCase()} • ${categoryLabel} • Sold by ${sellerName}. ${rawDesc ? rawDesc.slice(0, 120) + " — " : ""}Tap to Show More or Buy in Cart on SHOPIVERSITY.`;
-
-      const safeTitle = `${displayName} — ${priceFormatted} | SHOPIVERSITY`;
-      const canonicalUrl = `${origin}/product/${encodeURIComponent(productId)}`;
-      const ogImageUrl = sanitizeShareOgImageUrl(snap.imageUrl, origin);
-
-      const jsonLd = {
-        "@context": "https://schema.org",
-        "@type": "Product",
-        name: displayName,
-        description: fullDesc,
-        image: [ogImageUrl],
-        category: categoryLabel,
-        brand: {
-          "@type": "Brand",
-          name: sellerName
-        },
-        offers: {
-          "@type": "Offer",
-          url: canonicalUrl,
-          priceCurrency: "NGN",
-          price: String(priceNum),
-          availability: snap.stock === 0 || snap.status === "inactive"
-            ? "https://schema.org/OutOfStock"
-            : "https://schema.org/InStock"
-        }
-      };
-
-      const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
-      const metaTagsHtml = [
-        `<title>${escapeHtml(safeTitle)}</title>`,
-        `<meta name="description" content="${escapeHtml(fullDesc)}" />`,
-        `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
-        `<meta property="og:type" content="product" />`,
-        `<meta property="og:site_name" content="SHOPIVERSITY" />`,
-        `<meta property="og:title" content="${escapeHtml(`${displayName} — ${priceFormatted}`)}" />`,
-        `<meta property="og:description" content="${escapeHtml(fullDesc)}" />`,
-        `<meta property="og:image" content="${escapeHtml(ogImageUrl)}" />`,
-        `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
-        `<meta name="twitter:card" content="summary_large_image" />`,
-        `<meta name="twitter:title" content="${escapeHtml(`${displayName} — ${priceFormatted}`)}" />`,
-        `<meta name="twitter:description" content="${escapeHtml(fullDesc)}" />`,
-        `<meta name="twitter:image" content="${escapeHtml(ogImageUrl)}" />`,
-        `<script type="application/ld+json">${safeJsonLd}</script>`
-      ].join("\n    ");
-
-      return { title: safeTitle, metaTagsHtml, ogImageUrl, canonicalUrl };
-    }
-
-    function buildProductShareCrawlerHtml(
-      req: express.Request,
-      productId: string,
-      snap: NonNullable<Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>
-    ): string {
-      const origin = resolveShareOrigin(req);
-      const { metaTagsHtml, ogImageUrl, canonicalUrl } = buildProductShareHeadTags(origin, productId, snap);
-      const displayName =
-        snap.category === "Food & Drinks" && snap.businessName?.trim()
-          ? snap.businessName.trim()
-          : (snap.name || "Campus Marketplace Product").trim();
-      const priceNum = Math.floor(Number(snap.price || 0));
-      const priceBeforeNum = snap.priceBefore && snap.priceBefore > priceNum ? Math.floor(Number(snap.priceBefore)) : 0;
-      const buyUrl = `${canonicalUrl}?action=buy`;
-
-      return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    ${metaTagsHtml}
-    <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px; display: flex; justify-content: center; }
-      .card { max-width: 420px; width: 100%; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; padding: 20px; box-shadow: 0 18px 40px rgba(15,23,42,0.08); }
-      .img-wrap { background: #f8fafc; border-radius: 18px; aspect-ratio: 1/1; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 16px; }
-      .img-wrap img { max-width: 90%; max-height: 90%; object-fit: contain; }
-      .pill { display: inline-block; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #ff6b00; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 4px 10px; margin-bottom: 8px; }
-      h1 { font-size: 20px; margin: 4px 0 8px; line-height: 1.3; }
-      .price { font-size: 24px; font-weight: 900; margin: 12px 0 6px; }
-      .old-price { font-size: 14px; color: #94a3b8; text-decoration: line-through; margin-left: 8px; }
-      .seller { font-size: 13px; color: #475569; font-weight: 600; margin-bottom: 16px; }
-      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      .btn { display: inline-flex; align-items: center; justify-content: center; padding: 12px 14px; border-radius: 14px; font-size: 13px; font-weight: 800; text-decoration: none; }
-      .btn-more { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
-      .btn-buy { background: #ff6b00; color: #ffffff; }
-    </style>
-  </head>
-  <body>
-    <main class="card">
-      <div class="img-wrap">
-        <img src="${escapeHtml(ogImageUrl)}" alt="${escapeHtml(displayName)}" />
-      </div>
-      <span class="pill">${escapeHtml((snap.category || "Marketplace").trim())} • ${escapeHtml((snap.condition || "new").trim())}</span>
-      <h1>${escapeHtml(displayName)}</h1>
-      <div class="price">₦${priceNum.toLocaleString()}.00${priceBeforeNum > 0 ? `<span class="old-price">₦${priceBeforeNum.toLocaleString()}</span>` : ""}</div>
-      <div class="seller">Sold by ${escapeHtml((snap.sellerName || "Campus Seller").trim())} on SHOPIVERSITY</div>
-      <div class="actions">
-        <a class="btn btn-more" href="${escapeHtml(canonicalUrl)}">Show More</a>
-        <a class="btn btn-buy" href="${escapeHtml(buyUrl)}">Buy in Cart</a>
-      </div>
-    </main>
-  </body>
-</html>`;
-    }
-
-    function injectSeoHeadIntoHtmlTemplate(
-      htmlTemplate: string,
-      origin: string,
-      productId: string,
-      snap: NonNullable<Awaited<ReturnType<typeof fetchPublicProductSnapshot>>>
-    ): string {
-      const { metaTagsHtml } = buildProductShareHeadTags(origin, productId, snap);
-      // Remove default static title/og/twitter tags so WhatsApp/Instagram crawlers read the product metadata unambiguously
-      const stripped = htmlTemplate
-        .replace(/<title>[\s\S]*?<\/title>/i, "")
-        .replace(/<meta[^>]+(?:name="description"|property="og:[^"]+"|name="twitter:[^"]+")[^>]*>\s*/gi, "");
-      return stripped.replace("</head>", `    ${metaTagsHtml}\n  </head>`);
-    }
-
     const isDevViteMode =
       process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1" && !process.env.NOW_REGION;
     let viteDevServer: any = null;
@@ -15092,73 +15454,8 @@ WHEN TO CALL TOOLS:
         server: { middlewareMode: true },
         appType: "spa",
       });
+      devViteTransformHtml = (url: string, html: string) => viteDevServer.transformIndexHtml(url, html);
     }
-
-    async function tryServeProductSeoHtml(
-      req: express.Request,
-      res: express.Response,
-      rawProductId: string
-    ): Promise<boolean> {
-      const productId = String(rawProductId || "").trim();
-      if (!productId || productId.length > 128 || /[\/?#\\\r\n\t]/.test(productId)) {
-        return false;
-      }
-      const snap = await fetchPublicProductSnapshot(productId).catch(() => null);
-      if (!snap || !snap.exists || snap.isDeleted || snap.isDraft) {
-        return false;
-      }
-
-      const ua = String(req.headers["user-agent"] || "");
-      const forceCrawler = req.query.ssr === "1" || isSocialPreviewCrawler(ua);
-      if (forceCrawler) {
-        res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.setHeader("Cache-Control", "public, max-age=120");
-        res.status(200).send(buildProductShareCrawlerHtml(req, productId, snap));
-        return true;
-      }
-
-      const origin = resolveShareOrigin(req);
-      const htmlPath = isDevViteMode
-        ? path.join(process.cwd(), "index.html")
-        : path.join(process.cwd(), "dist", "index.html");
-      if (!fs.existsSync(htmlPath)) {
-        return false;
-      }
-      const rawHtml = fs.readFileSync(htmlPath, "utf8");
-      const withSeo = injectSeoHeadIntoHtmlTemplate(rawHtml, origin, productId, snap);
-      const finalHtml =
-        isDevViteMode && viteDevServer
-          ? await viteDevServer.transformIndexHtml(req.originalUrl, withSeo)
-          : withSeo;
-
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      res.status(200).send(finalHtml);
-      return true;
-    }
-
-    // Dynamic SEO & Social Share route for /product/:productId and social crawlers hitting /?product=:id
-    app.get("/product/:productId", async (req, res, next) => {
-      try {
-        const served = await tryServeProductSeoHtml(req, res, req.params.productId);
-        if (served) return;
-      } catch (err) {
-        console.warn("[PRODUCT SEO] Failed to render /product/:productId metadata:", err);
-      }
-      return next();
-    });
-
-    app.get("/", async (req, res, next) => {
-      const qProductId = typeof req.query.product === "string" ? req.query.product.trim() : "";
-      if (qProductId) {
-        try {
-          const served = await tryServeProductSeoHtml(req, res, qProductId);
-          if (served) return;
-        } catch (err) {
-          console.warn("[PRODUCT SEO] Failed to render /?product= metadata:", err);
-        }
-      }
-      return next();
-    });
 
     // Vite middleware for development (loaded dynamically so Vercel production never loads Vite)
     if (isDevViteMode && viteDevServer) {

@@ -641,7 +641,10 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
       return;
     }
 
-    if (auth.currentUser && !auth.currentUser.emailVerified) {
+    const isBuyerEmailVerified = Boolean(
+      auth.currentUser.emailVerified || currentUser?.isVerified || (currentUser as any)?.emailVerified
+    );
+    if (auth.currentUser && !isBuyerEmailVerified) {
       setTicketError("Email Verification Required: Please verify your email address before booking tickets or placing orders. Check your inbox or click 'Resend Verification Email' in the top banner.");
       return;
     }

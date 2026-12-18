@@ -163,7 +163,16 @@ async function loadImageForCanvas(rawUrl?: string | null): Promise<HTMLImageElem
       if (crossOrigin) {
         img.crossOrigin = crossOrigin;
       }
-      img.onload = () => resolve(img);
+      img.onload = async () => {
+        try {
+          if (typeof img.decode === "function") {
+            await img.decode();
+          }
+        } catch {
+          // Safe to proceed with loaded image
+        }
+        resolve(img);
+      };
       img.onerror = () => reject(new Error("Image load failed"));
       img.src = src;
     });
@@ -210,13 +219,17 @@ export async function generateMarketplaceCardPngBlob(
 ): Promise<Blob | null> {
   if (typeof document === "undefined") return null;
 
-  const width = 900;
-  const height = 1140;
+  // High-resolution 1080x1350 (4:5 portrait — native Instagram & crisp WhatsApp media)
+  const width = 1080;
+  const height = 1350;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
   const accent = /^#[0-9a-fA-F]{3,8}$/.test(brandColor) ? brandColor : "#ff6b00";
   const title = getProductDisplayTitle(product);
@@ -235,44 +248,47 @@ export async function generateMarketplaceCardPngBlob(
 
   // Top Brand Bar
   ctx.fillStyle = "#0f172a";
-  ctx.font = "900 32px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  ctx.fillText("SHOPIVERSITY", 56, 68);
+  ctx.font = "900 36px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillText("SHOPIVERSITY", 60, 74);
   ctx.fillStyle = "#64748b";
-  ctx.font = "700 20px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.font = "700 22px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   ctx.textAlign = "right";
-  ctx.fillText("CAMPUS MARKETPLACE", width - 56, 65);
+  ctx.fillText("CAMPUS MARKETPLACE", width - 60, 72);
   ctx.textAlign = "left";
 
   // Main Card Shell (matches ProductCard.tsx rounded-[2.5rem])
   const cardX = 56;
-  const cardY = 96;
+  const cardY = 104;
   const cardW = width - 112;
-  const cardH = height - 152;
+  const cardH = height - 156;
 
   ctx.save();
   ctx.shadowColor = "rgba(15, 23, 42, 0.12)";
-  ctx.shadowBlur = 38;
-  ctx.shadowOffsetY = 16;
-  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 44);
+  ctx.shadowBlur = 44;
+  ctx.shadowOffsetY = 18;
+  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 48);
   ctx.fillStyle = "#ffffff";
   ctx.fill();
   ctx.restore();
 
-  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 44);
+  drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 48);
   ctx.lineWidth = 2;
   ctx.strokeStyle = "#e2e8f0";
   ctx.stroke();
 
-  // Image box
-  const pad = 34;
+  // Large Clear Product Image Showcase Box
+  const pad = 36;
   const imgX = cardX + pad;
   const imgY = cardY + pad;
   const imgW = cardW - pad * 2;
-  const imgH = 470;
+  const imgH = 590;
 
-  drawRoundedRectPath(ctx, imgX, imgY, imgW, imgH, 28);
+  drawRoundedRectPath(ctx, imgX, imgY, imgW, imgH, 30);
   ctx.fillStyle = "#f8fafc";
   ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#f1f5f9";
+  ctx.stroke();
 
   const imgSrc =
     (product.imageUrls && product.imageUrls.length > 0 ? product.imageUrls[0] : product.imageUrl) ||
@@ -280,10 +296,10 @@ export async function generateMarketplaceCardPngBlob(
   const img = await loadImageForCanvas(imgSrc);
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
     ctx.save();
-    drawRoundedRectPath(ctx, imgX, imgY, imgW, imgH, 28);
+    drawRoundedRectPath(ctx, imgX, imgY, imgW, imgH, 30);
     ctx.clip();
-    const availW = imgW - 44;
-    const availH = imgH - 44;
+    const availW = imgW - 36;
+    const availH = imgH - 36;
     const scale = Math.min(availW / img.naturalWidth, availH / img.naturalHeight);
     const drawW = img.naturalWidth * scale;
     const drawH = img.naturalHeight * scale;
@@ -294,38 +310,38 @@ export async function generateMarketplaceCardPngBlob(
   }
 
   // Category Pill (top-left on image)
-  ctx.font = "900 18px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.font = "900 20px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   const catLabel = String(product.category || "Marketplace").toUpperCase();
-  const catW = Math.min(ctx.measureText(catLabel).width + 34, 340);
-  drawRoundedRectPath(ctx, imgX + 20, imgY + 20, catW, 40, 14);
+  const catW = Math.min(ctx.measureText(catLabel).width + 38, 420);
+  drawRoundedRectPath(ctx, imgX + 22, imgY + 22, catW, 44, 14);
   ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
   ctx.fill();
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = accent;
   ctx.stroke();
   ctx.fillStyle = accent;
-  ctx.fillText(catLabel, imgX + 37, imgY + 46);
+  ctx.fillText(catLabel, imgX + 41, imgY + 51);
 
   // Discount Pill (top-right on image)
   if (discountPct > 0) {
     const discLabel = `-${discountPct}% OFF`;
-    const discW = ctx.measureText(discLabel).width + 34;
-    drawRoundedRectPath(ctx, imgX + imgW - discW - 20, imgY + 20, discW, 40, 20);
+    const discW = ctx.measureText(discLabel).width + 38;
+    drawRoundedRectPath(ctx, imgX + imgW - discW - 22, imgY + 22, discW, 44, 22);
     ctx.fillStyle = "#e11d48";
     ctx.fill();
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(discLabel, imgX + imgW - discW - 3, imgY + 46);
+    ctx.fillText(discLabel, imgX + imgW - discW - 3, imgY + 51);
   }
 
   // Stock Pill (bottom-left on image)
   if (isOutOfStock || isLowStock) {
     const stockText = isOutOfStock ? "INACTIVE TO BUY (SOLD OUT)" : "LOW STOCK";
-    const stockW = ctx.measureText(stockText).width + 32;
-    drawRoundedRectPath(ctx, imgX + 20, imgY + imgH - 56, stockW, 36, 12);
+    const stockW = ctx.measureText(stockText).width + 36;
+    drawRoundedRectPath(ctx, imgX + 22, imgY + imgH - 62, stockW, 40, 12);
     ctx.fillStyle = isOutOfStock ? "#dc2626" : "#f59e0b";
     ctx.fill();
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(stockText, imgX + 36, imgY + imgH - 32);
+    ctx.fillText(stockText, imgX + 40, imgY + imgH - 35);
   }
 
   let cursorY = imgY + imgH + 34;
@@ -335,56 +351,56 @@ export async function generateMarketplaceCardPngBlob(
     let pillX = imgX;
     if (product.collectionType?.trim()) {
       const colTxt = product.collectionType.trim().toUpperCase();
-      ctx.font = "900 17px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-      const colW = Math.min(ctx.measureText(colTxt).width + 30, 320);
-      drawRoundedRectPath(ctx, pillX, cursorY, colW, 36, 12);
+      ctx.font = "900 19px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+      const colW = Math.min(ctx.measureText(colTxt).width + 34, 380);
+      drawRoundedRectPath(ctx, pillX, cursorY, colW, 40, 12);
       ctx.fillStyle = "#f97316";
       ctx.fill();
       ctx.fillStyle = "#ffffff";
-      ctx.fillText(colTxt, pillX + 15, cursorY + 24);
-      pillX += colW + 12;
+      ctx.fillText(colTxt, pillX + 17, cursorY + 27);
+      pillX += colW + 14;
     }
     if (product.promoCode?.trim()) {
       const promoTxt = `PROMO: ${product.promoCode.trim().toUpperCase()}`;
-      ctx.font = "900 17px monospace";
-      const promoW = Math.min(ctx.measureText(promoTxt).width + 30, 320);
-      drawRoundedRectPath(ctx, pillX, cursorY, promoW, 36, 12);
+      ctx.font = "900 19px monospace";
+      const promoW = Math.min(ctx.measureText(promoTxt).width + 34, 380);
+      drawRoundedRectPath(ctx, pillX, cursorY, promoW, 40, 12);
       ctx.fillStyle = "#fff7ed";
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#f97316";
       ctx.stroke();
       ctx.fillStyle = "#c2410c";
-      ctx.fillText(promoTxt, pillX + 15, cursorY + 24);
+      ctx.fillText(promoTxt, pillX + 17, cursorY + 27);
     }
-    cursorY += 52;
+    cursorY += 56;
   }
 
   // Product Title
   ctx.fillStyle = "#0f172a";
-  ctx.font = "800 32px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.font = "800 38px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   const titleLines = wrapCanvasText(ctx, title, imgW, 2);
   for (const line of titleLines) {
-    ctx.fillText(line, imgX, cursorY + 26);
-    cursorY += 40;
+    ctx.fillText(line, imgX, cursorY + 32);
+    cursorY += 48;
   }
 
-  cursorY += 12;
+  cursorY += 14;
 
   // Condition Pill
   const condLabel = String(product.condition || "new").toUpperCase();
-  ctx.font = "800 17px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  const condW = ctx.measureText(condLabel).width + 34;
-  drawRoundedRectPath(ctx, imgX, cursorY, condW, 36, 18);
+  ctx.font = "800 19px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  const condW = ctx.measureText(condLabel).width + 38;
+  drawRoundedRectPath(ctx, imgX, cursorY, condW, 40, 20);
   ctx.fillStyle = `${accent}18`;
   ctx.fill();
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = `${accent}50`;
   ctx.stroke();
   ctx.fillStyle = accent;
-  ctx.fillText(condLabel, imgX + 17, cursorY + 24);
+  ctx.fillText(condLabel, imgX + 19, cursorY + 27);
 
-  cursorY += 54;
+  cursorY += 60;
 
   // Divider
   ctx.strokeStyle = "#f1f5f9";
@@ -394,75 +410,75 @@ export async function generateMarketplaceCardPngBlob(
   ctx.lineTo(imgX + imgW, cursorY);
   ctx.stroke();
 
-  cursorY += 26;
+  cursorY += 28;
 
   // Price & Strikethrough
   const priceMain = `₦${Math.floor(Number(product.price || 0)).toLocaleString()}.00`;
   ctx.fillStyle = "#0f172a";
-  ctx.font = "900 42px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  ctx.fillText(priceMain, imgX, cursorY + 34);
+  ctx.font = "900 48px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.fillText(priceMain, imgX, cursorY + 40);
   const priceMainW = ctx.measureText(priceMain).width;
 
   if (product.priceBefore && product.priceBefore > product.price) {
     const oldPrice = `₦${Math.floor(Number(product.priceBefore)).toLocaleString()}`;
     ctx.fillStyle = "#94a3b8";
-    ctx.font = "700 24px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-    const oldX = imgX + priceMainW + 18;
-    const oldY = cursorY + 32;
+    ctx.font = "700 28px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    const oldX = imgX + priceMainW + 22;
+    const oldY = cursorY + 38;
     ctx.fillText(oldPrice, oldX, oldY);
     const oldW = ctx.measureText(oldPrice).width;
     ctx.strokeStyle = "#f43f5e";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(oldX, oldY - 8);
-    ctx.lineTo(oldX + oldW, oldY - 8);
+    ctx.moveTo(oldX, oldY - 9);
+    ctx.lineTo(oldX + oldW, oldY - 9);
     ctx.stroke();
   }
 
-  cursorY += 58;
+  cursorY += 68;
 
   // Seller line + Verification Badge
   ctx.fillStyle = "#334155";
-  ctx.font = "700 21px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.font = "700 24px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   const sellerTxt = `Seller: ${product.sellerName || "Campus Merchant"}`;
-  ctx.fillText(sellerTxt, imgX, cursorY + 20);
+  ctx.fillText(sellerTxt, imgX, cursorY + 24);
 
   const badgeTxt = verified ? "VERIFIED VENDOR" : "UNVERIFIED VENDOR";
-  ctx.font = "900 15px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  const badgeW = ctx.measureText(badgeTxt).width + 28;
-  drawRoundedRectPath(ctx, imgX + imgW - badgeW, cursorY - 4, badgeW, 32, 16);
+  ctx.font = "900 17px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  const badgeW = ctx.measureText(badgeTxt).width + 32;
+  drawRoundedRectPath(ctx, imgX + imgW - badgeW, cursorY - 2, badgeW, 36, 18);
   ctx.fillStyle = verified ? "#dcfce7" : "#fef3c7";
   ctx.fill();
   ctx.fillStyle = verified ? "#15803d" : "#b45309";
-  ctx.fillText(badgeTxt, imgX + imgW - badgeW + 14, cursorY + 17);
+  ctx.fillText(badgeTxt, imgX + imgW - badgeW + 16, cursorY + 22);
 
   // Two Visual CTA Buttons at bottom of card (Show More + Buy in Cart)
-  const btnY = cardY + cardH - 96;
-  const btnGap = 18;
+  const btnY = cardY + cardH - 106;
+  const btnGap = 20;
   const btnW = (imgW - btnGap) / 2;
-  const btnH = 62;
+  const btnH = 70;
 
   // Button 1: Show More
-  drawRoundedRectPath(ctx, imgX, btnY, btnW, btnH, 20);
+  drawRoundedRectPath(ctx, imgX, btnY, btnW, btnH, 22);
   ctx.fillStyle = "#f1f5f9";
   ctx.fill();
   ctx.lineWidth = 2;
   ctx.strokeStyle = "#cbd5e1";
   ctx.stroke();
   ctx.fillStyle = "#0f172a";
-  ctx.font = "900 22px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ctx.font = "900 24px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("SHOW MORE", imgX + btnW / 2, btnY + 39);
+  ctx.fillText("SHOW MORE", imgX + btnW / 2, btnY + 44);
 
   // Button 2: Buy in Cart
-  drawRoundedRectPath(ctx, imgX + btnW + btnGap, btnY, btnW, btnH, 20);
+  drawRoundedRectPath(ctx, imgX + btnW + btnGap, btnY, btnW, btnH, 22);
   ctx.fillStyle = isOutOfStock ? "#94a3b8" : accent;
   ctx.fill();
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(isOutOfStock ? "SOLD OUT" : "BUY IN CART", imgX + btnW + btnGap + btnW / 2, btnY + 39);
+  ctx.fillText(isOutOfStock ? "SOLD OUT" : "BUY IN CART", imgX + btnW + btnGap + btnW / 2, btnY + 44);
   ctx.textAlign = "left";
 
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), "image/png", 0.95);
+    canvas.toBlob((blob) => resolve(blob), "image/png", 1.0);
   });
 }

@@ -347,6 +347,8 @@ export default function App() {
             newlyMissing.push(r.sid);
           } else if (r.status === "no_storefront") {
             newlyInvalid.push(r.sid);
+          } else if (r.status === "error") {
+            checkedSellerIdsRef.current.delete(r.sid);
           }
         });
 
@@ -384,12 +386,11 @@ export default function App() {
       });
     }
 
-    // Identify orphaned or storefront-less products currently in state
+    // Identify confirmed orphaned or storefront-less products currently in state
     const badProducts = products.filter((p) => {
       if (!p.sellerId) return true;
       if (invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return true;
       if (sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return true;
-      if (unknownIds.length === 0 && checkedSellerIdsRef.current.has(p.sellerId) && !sellersMap[p.sellerId]) return true;
       return false;
     });
 
@@ -418,12 +419,11 @@ export default function App() {
       }
     }
 
-    // Also strip orphaned or storefront-less One Dollar listings from UI & cache
+    // Also strip confirmed orphaned or storefront-less One Dollar listings from UI & cache
     const badOneDollar = oneDollarListings.filter((l) => {
       if (!l.sellerId) return true;
       if (invalidSellerIds.has(l.sellerId) || missingSellerIds.has(l.sellerId)) return true;
       if (sellersMap[l.sellerId] && !hasValidSellerStorefront(sellersMap[l.sellerId])) return true;
-      if (unknownIds.length === 0 && checkedSellerIdsRef.current.has(l.sellerId) && !sellersMap[l.sellerId]) return true;
       return false;
     });
 
@@ -1865,7 +1865,7 @@ export default function App() {
       setProducts(cachedInitialProducts);
       setLoading(false);
     }
-    const productsQ = query(collection(db, "products"), limit(150)); 
+    const productsQ = query(collection(db, "products"), limit(300)); 
     const unsubscribeProducts = onSnapshot(productsQ, (snapshot) => {
       const productsData = Array.from(new Map(snapshot.docs.map(doc => {
         const d = { id: doc.id, ...doc.data() } as Product;
@@ -2105,12 +2105,10 @@ export default function App() {
 
             if (p.isDeleted || p.isDraft || p.status === "draft" || p.isHibernated || p.isArchived || isOutOfStockOver3Days) return false;
 
-            // Never show products whose seller account is missing or lacks a valid storefront
+            // Never show products whose seller account is confirmed missing or lacks a valid storefront
             if (!p.sellerId) return false;
             if (invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return false;
             if (usersLoaded && sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return false;
-            if (usersLoaded && checkedSellerIdsRef.current.has(p.sellerId) && !sellersMap[p.sellerId]) return false;
-            if (existingUserIds.size > 0 && !existingUserIds.has(p.sellerId) && checkedSellerIdsRef.current.has(p.sellerId)) return false;
 
             // Services should not be in general marketplace, only on Services tab
             if (p.type === "service") return false;
@@ -2171,8 +2169,7 @@ export default function App() {
       const targetText = `${p.name} ${p.description || ""} ${p.category || ""} ${p.sellerName || ""} ${resolveProductTertiarySchool(p)}`.toLowerCase();
       
       const matchesAllWords = finalQueryWords.every(word => targetText.includes(word));
-      const hasSellerOwnershipMatch = (viewingSellerId ? true : (currentUser ? p.sellerId !== currentUser.uid : true));
-      return matchesAllWords && hasSellerOwnershipMatch;
+      return matchesAllWords;
     })();
     const matchesCategory = filterCategory === "All" || p.category === filterCategory;
     const matchesVendor = filterVendor === "All" || p.sellerName === filterVendor;
@@ -3869,12 +3866,8 @@ export default function App() {
                       if (p.isDeleted || p.isDraft || p.status === "draft" || p.isHibernated || (p.stock !== undefined && p.stock <= 0)) return false;
                       if (!p.sellerId || invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return false;
                       if (usersLoaded && sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return false;
-                      if (usersLoaded && checkedSellerIdsRef.current.has(p.sellerId) && !sellersMap[p.sellerId]) return false;
                       if (p.type === "service") return false;
                       if (p.category === "Logistics & Errands" || p.category === "Logistics") return false;
-                      
-                      const isNotSelf = currentUser ? p.sellerId !== currentUser.uid : true;
-                      if (!isNotSelf) return false;
 
                       const q = searchQuery.trim().toLowerCase();
                       const STOP_WORDS = new Set([

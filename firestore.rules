@@ -738,6 +738,14 @@ service cloud.firestore {
                       (isAdminEmail() || resource.data.adminUid == request.auth.uid);
     }
 
+    match /telegram_processed_updates/{updateDocId} {
+      allow read, write: if false;
+    }
+
+    match /telegram_admin_sessions/{sessionId} {
+      allow read, write: if false;
+    }
+
     match /test/{testId} {
       allow read: if true;
     }

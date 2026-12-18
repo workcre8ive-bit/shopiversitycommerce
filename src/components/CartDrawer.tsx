@@ -710,7 +710,10 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
       return;
     }
 
-    if (auth.currentUser && !auth.currentUser.emailVerified) {
+    const isBuyerEmailVerified = Boolean(
+      auth.currentUser.emailVerified || currentUser?.isVerified || (currentUser as any)?.emailVerified
+    );
+    if (auth.currentUser && !isBuyerEmailVerified) {
       setCheckoutError("Email Verification Required: Please verify your email address before placing an order. Check your inbox for the verification link or click 'Resend Verification Email' in the top banner.");
       return;
     }

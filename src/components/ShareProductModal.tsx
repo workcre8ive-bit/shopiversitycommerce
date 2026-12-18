@@ -121,6 +121,23 @@ export default function ShareProductModal({
     }
   };
 
+  const tryCopyCardImageToClipboard = async (blob: Blob): Promise<boolean> => {
+    try {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.write === "function" &&
+        typeof ClipboardItem !== "undefined"
+      ) {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        return true;
+      }
+    } catch {
+      // Clipboard image write not permitted in this browser context
+    }
+    return false;
+  };
+
   const handleNativeShareWithCard = async (channel: "whatsapp" | "instagram") => {
     setIsGeneratingCard(true);
     try {
@@ -131,24 +148,48 @@ export default function ShareProductModal({
       if (blob && typeof navigator !== "undefined" && typeof navigator.share === "function") {
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "product";
         const file = new File([blob], `shopiversity-${slug}.png`, { type: "image/png" });
-        const canShareFile =
-          typeof navigator.canShare === "function" &&
-          navigator.canShare({ files: [file], title, text: caption, url: showMoreUrl });
 
-        if (canShareFile) {
+        // Note: combining `files` + `url` makes `canShare` return false on Android Chrome & iOS Safari,
+        // so try `{ files, text }` first, then `{ files }` while caption (including URLs) is also in clipboard.
+        const canShareFilesWithText =
+          typeof navigator.canShare === "function" &&
+          navigator.canShare({ files: [file], text: caption });
+        const canShareFilesOnly =
+          typeof navigator.canShare === "function" &&
+          navigator.canShare({ files: [file] });
+
+        if (canShareFilesWithText) {
           await navigator.share({
             files: [file],
             title: `${title} on SHOPIVERSITY`,
             text: caption,
-            url: showMoreUrl,
           });
-          showNotice(channel === "instagram" ? "Card shared! Caption copied too." : "Marketplace card shared!");
+          showNotice(channel === "instagram" ? "Card shared! Caption copied too." : "Marketplace card shared to WhatsApp!");
+          return;
+        }
+        if (canShareFilesOnly) {
+          await navigator.share({
+            files: [file],
+          });
+          showNotice("Card shared directly! Caption & links copied — paste alongside image.");
           return;
         }
       }
 
-      // Desktop / non-file-share fallback: download card PNG + copy Instagram caption cleanly
+      // Desktop / non-file-share fallback: copy HD Card image directly to clipboard (no download needed!)
       if (blob) {
+        const copiedImg = await tryCopyCardImageToClipboard(blob);
+        if (copiedImg) {
+          if (channel === "instagram") {
+            setInstagramNotice(true);
+            showNotice("HD Card image copied! Paste (Ctrl+V) in Instagram or save below.");
+          } else {
+            showNotice("HD Card image copied! Paste (Ctrl+V) in WhatsApp Web or open WhatsApp link.");
+          }
+          return;
+        }
+
+        // Last-resort download if clipboard image write is unsupported
         const objectUrl = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = objectUrl;
@@ -235,11 +276,11 @@ export default function ShareProductModal({
             <div className="bg-slate-50 dark:bg-zinc-950/60 p-3.5 rounded-[1.75rem] border border-slate-200/80 dark:border-zinc-800">
               <div className="bg-white dark:bg-zinc-900 rounded-[1.5rem] border border-slate-200/80 dark:border-zinc-800 p-4 shadow-sm text-left">
                 {/* Image & Badges */}
-                <div className="aspect-[16/11] w-full bg-slate-50 dark:bg-zinc-800/50 rounded-2xl relative flex items-center justify-center overflow-hidden mb-3.5">
+                <div className="aspect-[16/11] w-full bg-slate-50 dark:bg-zinc-800/50 rounded-2xl relative flex items-center justify-center overflow-hidden mb-3.5 p-2">
                   <img
                     src={resolveSafeImageSrc(imgSrc, "/placeholder-product.png")}
                     alt={title}
-                    className="w-10/12 h-10/12 object-contain drop-shadow-sm"
+                    className="w-full h-full object-contain drop-shadow-sm"
                     onError={(e) =>
                       handleSafeImageError(e, {
                         localFallback: "/placeholder-product.png",
@@ -450,24 +491,24 @@ export default function ShareProductModal({
                 </div>
               )}
 
-              {/* Utility row: Share Card Image on WhatsApp / Download Card PNG / Copy Link */}
+              {/* Utility row: Share Card Image directly / Download Card PNG / Copy Link */}
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   disabled={isGeneratingCard}
                   onClick={() => handleNativeShareWithCard("whatsapp")}
                   className="h-10 px-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-200/70 dark:border-emerald-900/50 transition-colors"
-                  title="Share Marketplace Card PNG directly via device share sheet"
+                  title="Send crisp Marketplace Card image directly without saving"
                 >
                   <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Card + App</span>
+                  <span className="truncate">Send Card</span>
                 </button>
                 <button
                   type="button"
                   disabled={isGeneratingCard}
                   onClick={handleDownloadCardPng}
                   className="h-10 px-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer border-none transition-colors"
-                  title="Download Marketplace Product Card image"
+                  title="Download HD Marketplace Product Card PNG"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Save Card</span>

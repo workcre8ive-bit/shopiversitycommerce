@@ -631,6 +631,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "adminUid", "title", "promptCount", "isGrouped", "messages", "createdAt", "updatedAt"]
+    },
+    "TelegramProcessedUpdate": {
+      "title": "TelegramProcessedUpdate",
+      "description": "Server-only deduplication log of processed Telegram webhook update IDs",
+      "type": "object",
+      "properties": {
+        "updateId": { "type": "number" },
+        "processedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updateId", "processedAt"]
+    },
+    "TelegramAdminSession": {
+      "title": "TelegramAdminSession",
+      "description": "Server-only conversation history for authenticated Tommzy Telegram admin session",
+      "type": "object",
+      "properties": {
+        "sessionKey": { "type": "string" },
+        "turns": { "type": "array", "items": { "type": "object" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionKey", "turns", "updatedAt"]
     }
   },
   "firestore": {
@@ -721,6 +742,14 @@
     "/admin_ai_chats/{chatId}": {
       "schema": "AdminAiChat",
       "description": "Saved admin AI intelligence conversations and 10-prompt grouped chats"
+    },
+    "/telegram_processed_updates/{updateDocId}": {
+      "schema": "TelegramProcessedUpdate",
+      "description": "Server-only deduplication log for Telegram webhook updates"
+    },
+    "/telegram_admin_sessions/{sessionId}": {
+      "schema": "TelegramAdminSession",
+      "description": "Server-only Tommzy Telegram admin conversation context"
     }
   }
 }
