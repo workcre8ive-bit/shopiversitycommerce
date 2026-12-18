@@ -15,9 +15,9 @@ import {
   Check,
   ExternalLink,
   ArrowUpRight,
-  Loader2,
   MapPin,
   Store,
+  AlertCircle,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
@@ -32,6 +32,7 @@ import {
   getProductDisplayTitle,
   getProductShareUrl,
   getSellerStorefrontShareUrl,
+  validatePromoHookText,
 } from "../utils/productShareCard";
 import { cn } from "../lib/utils";
 
@@ -138,7 +139,9 @@ export default function ShareProductModal({
     "/placeholder-product.png";
 
   const defaultHook = buildProductHookLine(product, sellerProfile);
-  const activePromoText = promoText.trim() || defaultHook;
+  const promoValidation = validatePromoHookText(promoText);
+  const activePromoText =
+    promoValidation.isValid && promoText.trim() ? promoText.trim() : defaultHook;
   const showMoreUrl = getProductShareUrl(product.id, "show");
   const buyInCartUrl = getProductShareUrl(product.id, "buy");
   const storefrontUrl = product.sellerId ? getSellerStorefrontShareUrl(product.sellerId) : "";
@@ -182,6 +185,10 @@ export default function ShareProductModal({
   };
 
   const handleCopyShareLink = async () => {
+    if (!promoValidation.isValid) {
+      showNotice(promoValidation.message || "Remove phone numbers, emails, or handles from promo text first.");
+      return;
+    }
     try {
       if (
         typeof navigator !== "undefined" &&
@@ -212,6 +219,10 @@ export default function ShareProductModal({
   };
 
   const handleSendWhatsAppButtonMessage = async () => {
+    if (!promoValidation.isValid) {
+      showNotice(promoValidation.message || "Remove phone numbers, emails, or handles from promo text first.");
+      return;
+    }
     const cleanedPhone = waRecipientPhone.trim();
     if (!cleanedPhone) {
       showNotice("Enter the buyer's WhatsApp phone number first");
@@ -353,6 +364,7 @@ export default function ShareProductModal({
           if (channel === "instagram") {
             setInstagramNotice("copied");
             showNotice("HD Card image copied (no download)! Paste (Ctrl+V) in Instagram.");
+            openExternalTabSafely("https://www.instagram.com/");
           } else {
             setWhatsappNotice("copied");
             showNotice("HD Card image copied (no download)! Paste (Ctrl+V) in WhatsApp Web.");
@@ -367,6 +379,7 @@ export default function ShareProductModal({
         if (channel === "instagram") {
           setInstagramNotice("downloaded");
           showNotice("Card PNG saved & Instagram caption copied!");
+          openExternalTabSafely("https://www.instagram.com/");
         } else {
           setWhatsappNotice("downloaded");
           showNotice("Card PNG saved! Attach it in WhatsApp along with your Show More & Buy links.");
@@ -378,6 +391,8 @@ export default function ShareProductModal({
       await navigator.clipboard?.writeText(caption).catch(() => {});
       if (channel === "whatsapp") {
         openExternalTabSafely(whatsappHref);
+      } else {
+        openExternalTabSafely("https://www.instagram.com/");
       }
       showNotice("Caption copied — ready to share!");
     } catch (err: any) {
@@ -686,9 +701,25 @@ export default function ShareProductModal({
                 maxLength={180}
                 value={promoText}
                 onChange={(e) => setPromoText(e.target.value)}
-                placeholder="Write a catchy line to attract buyers..."
-                className="w-full rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800/70 px-3 py-2 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-orange-500/40 resize-none"
+                placeholder="Write a catchy line to attract buyers (no phone, email, or handles)..."
+                aria-invalid={!promoValidation.isValid}
+                className={cn(
+                  "w-full rounded-xl border bg-slate-50 dark:bg-zinc-800/70 px-3 py-2 text-xs font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 resize-none transition-colors",
+                  promoValidation.isValid
+                    ? "border-slate-200 dark:border-zinc-700 focus:ring-orange-500/40"
+                    : "border-rose-500 dark:border-rose-500 focus:ring-rose-500/40 bg-rose-50/50 dark:bg-rose-950/20"
+                )}
               />
+              {!promoValidation.isValid ? (
+                <p className="flex items-start gap-1.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 leading-snug">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{promoValidation.message}</span>
+                </p>
+              ) : (
+                <p className="text-[10px] font-medium text-slate-400 leading-snug">
+                  No phone numbers, email addresses, or social media handles allowed.
+                </p>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {[
                   {
@@ -733,35 +764,72 @@ export default function ShareProductModal({
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {/* Send to WhatsApp */}
-                <button
-                  type="button"
-                  disabled={isGeneratingCard}
-                  onClick={() => handleNativeShareWithCard("whatsapp")}
-                  className="h-12 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1fb857] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-emerald-500/15 transition-all cursor-pointer border-none disabled:opacity-60"
-                >
-                  {isGeneratingCard ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  ) : (
-                    <MessageCircle className="w-4 h-4 shrink-0" />
+                {/* Send to WhatsApp — direct synchronous link straight to WhatsApp */}
+                <a
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-disabled={!promoValidation.isValid}
+                  onClick={(e) => {
+                    if (!promoValidation.isValid) {
+                      e.preventDefault();
+                      showNotice(promoValidation.message || "Remove forbidden contact info from promo text first.");
+                      return;
+                    }
+                    const cachedBlob =
+                      cachedCardBlobRef.current.key === cardCacheKey
+                        ? cachedCardBlobRef.current.blob
+                        : null;
+                    if (cachedBlob) {
+                      void tryCopyCardImageToClipboard(cachedBlob).then((copied) => {
+                        if (copied) {
+                          setWhatsappNotice("copied");
+                          showNotice("WhatsApp opened! Card image also copied — paste to attach.");
+                        } else {
+                          showNotice("WhatsApp opened with your promo text & product links!");
+                        }
+                      });
+                    } else {
+                      showNotice("WhatsApp opened with your promo text & product links!");
+                    }
+                  }}
+                  className={cn(
+                    "h-12 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1fb857] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-emerald-500/15 transition-all no-underline",
+                    !promoValidation.isValid && "opacity-50 cursor-not-allowed"
                   )}
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
                   <span>Send to WhatsApp</span>
-                </button>
+                </a>
 
-                {/* Send to Instagram */}
-                <button
-                  type="button"
-                  disabled={isGeneratingCard}
-                  onClick={() => handleNativeShareWithCard("instagram")}
-                  className="h-12 px-4 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:opacity-95 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-pink-500/15 transition-all cursor-pointer border-none disabled:opacity-60"
-                >
-                  {isGeneratingCard ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  ) : (
-                    <Instagram className="w-4 h-4 shrink-0" />
+                {/* Send to Instagram — direct synchronous link straight to Instagram */}
+                <a
+                  href="https://www.instagram.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-disabled={!promoValidation.isValid}
+                  onClick={(e) => {
+                    if (!promoValidation.isValid) {
+                      e.preventDefault();
+                      showNotice(promoValidation.message || "Remove forbidden contact info from promo text first.");
+                      return;
+                    }
+                    void navigator.clipboard
+                      ?.writeText(instagramCaption)
+                      .catch(() => {})
+                      .finally(() => {
+                        setInstagramNotice("copied");
+                        showNotice("Instagram opened! Caption & links copied — paste in your DM or post.");
+                      });
+                  }}
+                  className={cn(
+                    "h-12 px-4 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:opacity-95 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-pink-500/15 transition-all no-underline",
+                    !promoValidation.isValid && "opacity-50 cursor-not-allowed"
                   )}
+                >
+                  <Instagram className="w-4 h-4 shrink-0" />
                   <span>Send to Instagram</span>
-                </button>
+                </a>
               </div>
 
               <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 text-left leading-snug">

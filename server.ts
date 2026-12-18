@@ -15220,6 +15220,25 @@ WHEN TO CALL TOOLS:
     const productName = String(body.productName || "Shopiversity Item").trim().slice(0, 120);
     const priceNum = Math.floor(Math.max(0, Number(body.price || 0)));
     const promoText = String(body.promoText || `Check out ${productName} on Shopiversity!`).trim().slice(0, 300);
+    const promoWithoutPrices = promoText
+      .replace(/(?:₦|NGN|USD|EUR|GBP|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/gi, " ")
+      .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b/g, " ");
+    const hasForbiddenEmail =
+      /[a-zA-Z0-9._%+-]+\s*@\s*[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(promoText) ||
+      /[a-zA-Z0-9._%+-]+\s*(?:\[at\]|\(at\)|\bat\b)\s*[a-zA-Z0-9.-]+\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*(?:com|net|org|ng|edu|io|co|uk|gov|me|app)\b/i.test(promoText);
+    const hasForbiddenSocial =
+      /(?:^|[\s,;:!?(\[{])@[a-zA-Z0-9_][a-zA-Z0-9._]{1,}/.test(promoText) ||
+      /\b(?:https?:\/\/)?(?:www\.)?(?:instagram\.com|instagr\.am|ig\.me|wa\.me|api\.whatsapp\.com|whatsapp\.com|chat\.whatsapp\.com|t\.me|telegram\.me|telegram\.org|x\.com|twitter\.com|tiktok\.com|vm\.tiktok\.com|facebook\.com|fb\.com|fb\.me|snapchat\.com|youtube\.com|youtu\.be|linkedin\.com|threads\.net)\b/i.test(promoText) ||
+      /\b(?:ig|insta|instagram|snap|snapchat|tiktok|tik\s*tok|twitter|x|fb|facebook|telegram|tg|whatsapp|wa|threads)\s*(?:handle|id|page|account|username|user)?\s*[:=\-]\s*@?[a-zA-Z0-9._+]{3,}/i.test(promoText);
+    const hasForbiddenPhone =
+      /(?:\+\d{1,3}[\s.\-()]*)?(?:\d[\s.\-()]*){7,}/.test(promoWithoutPrices) ||
+      /\b(?:0[789][01]\d{8}|234[789][01]\d{8})\b/.test(promoWithoutPrices.replace(/[\s.\-()]/g, ""));
+    if (hasForbiddenEmail || hasForbiddenSocial || hasForbiddenPhone) {
+      return res.status(400).json({
+        ok: false,
+        error: "Promo text cannot contain phone numbers, email addresses, or social media handles.",
+      });
+    }
     const sellerId = String(body.sellerId || "").trim();
     const buttonType = String(body.buttonType || "buy").toLowerCase();
 

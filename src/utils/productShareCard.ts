@@ -94,6 +94,71 @@ export function buildProductHookLine(
   return `Upgrade your day! Check out ${title} on Shopiversity — tap below to view or buy in cart.`;
 }
 
+export interface PromoTextValidationResult {
+  isValid: boolean;
+  reasons: Array<"phone" | "email" | "social">;
+  message: string | null;
+}
+
+export function validatePromoHookText(rawText: string): PromoTextValidationResult {
+  const text = String(rawText || "").trim();
+  if (!text) {
+    return { isValid: true, reasons: [], message: null };
+  }
+
+  const reasons: Array<"phone" | "email" | "social"> = [];
+
+  // 1) Email addresses (standard + obfuscated "at" / "dot")
+  const hasEmail =
+    /[a-zA-Z0-9._%+-]+\s*@\s*[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(text) ||
+    /[a-zA-Z0-9._%+-]+\s*(?:\[at\]|\(at\)|\bat\b)\s*[a-zA-Z0-9.-]+\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*(?:com|net|org|ng|edu|io|co|uk|gov|me|app)\b/i.test(text);
+  if (hasEmail) {
+    reasons.push("email");
+  }
+
+  // 2) Social media handles, messaging domains, and labeled handles
+  const hasSocial =
+    /(?:^|[\s,;:!?(\[{])@[a-zA-Z0-9_][a-zA-Z0-9._]{1,}/.test(text) ||
+    /\b(?:https?:\/\/)?(?:www\.)?(?:instagram\.com|instagr\.am|ig\.me|wa\.me|api\.whatsapp\.com|whatsapp\.com|chat\.whatsapp\.com|t\.me|telegram\.me|telegram\.org|x\.com|twitter\.com|tiktok\.com|vm\.tiktok\.com|facebook\.com|fb\.com|fb\.me|snapchat\.com|youtube\.com|youtu\.be|linkedin\.com|threads\.net)\b/i.test(text) ||
+    /\b(?:ig|insta|instagram|snap|snapchat|tiktok|tik\s*tok|twitter|x|fb|facebook|telegram|tg|whatsapp|wa|threads)\s*(?:handle|id|page|account|username|user)?\s*[:=\-]\s*@?[a-zA-Z0-9._+]{3,}/i.test(text);
+  if (hasSocial) {
+    reasons.push("social");
+  }
+
+  // 3) Phone numbers (strip currency amounts like ₦1,250,000 or NGN 500,000 first so prices aren't flagged)
+  const textWithoutPrices = text
+    .replace(/(?:₦|NGN|USD|EUR|GBP|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?/gi, " ")
+    .replace(/\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b/g, " ");
+  const hasPhone =
+    /(?:\+\d{1,3}[\s.\-()]*)?(?:\d[\s.\-()]*){7,}/.test(textWithoutPrices) ||
+    /\b(?:0[789][01]\d{8}|234[789][01]\d{8})\b/.test(textWithoutPrices.replace(/[\s.\-()]/g, ""));
+  if (hasPhone) {
+    reasons.push("phone");
+  }
+
+  if (reasons.length === 0) {
+    return { isValid: true, reasons: [], message: null };
+  }
+
+  const labelMap: Record<"phone" | "email" | "social", string> = {
+    phone: "phone numbers",
+    email: "email addresses",
+    social: "social media handles or links",
+  };
+  const parts = reasons.map((r) => labelMap[r]);
+  const joined =
+    parts.length === 1
+      ? parts[0]
+      : parts.length === 2
+        ? `${parts[0]} and ${parts[1]}`
+        : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+  return {
+    isValid: false,
+    reasons,
+    message: `Please remove ${joined} from your promo text before sharing.`,
+  };
+}
+
 export function buildProductShareCaption(
   product: Product,
   sellerProfile?: UserProfile | null,
