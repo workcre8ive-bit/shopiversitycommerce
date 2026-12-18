@@ -66,8 +66,14 @@ import { cn } from "../lib/utils";
 import {
   handleFirestoreError,
   handleListenerError,
+  isFirestoreQuotaError,
   OperationType
 } from "../lib/firebase-errors";
+import {
+  loadAdminDashboardCache,
+  saveAdminDashboardCache,
+  syncDashboardToTommzy
+} from "../utils/tommzyDashboardSync";
 import AdminSuspendModal from "./AdminSuspendModal";
 import AdminUserDetailModal from "./AdminUserDetailModal";
 import AdminAnalyticsCharts from "./AdminAnalyticsCharts";
@@ -141,24 +147,26 @@ export default function AdminDashboard(props: AdminDashboardProps) {
 function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTabId>("analytics");
 
-  // Real Firestore Collections State
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [deletedArchives, setDeletedArchives] = useState<DeletedUserArchive[]>([]);
-  const [allProducts, setAllProducts] = useState<Product[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [userInteractions, setUserInteractions] = useState<UserInteraction[]>([]);
-  const [inboxMessages, setInboxMessages] = useState<AdminInboxMessage[]>([]);
-  const [supportTickets, setSupportTickets] = useState<any[]>([]);
-  const [payouts, setPayouts] = useState<any[]>([]);
-  const [reports, setReports] = useState<any[]>([]);
-  const [disputes, setDisputes] = useState<any[]>([]);
-  const [moderationLogs, setModerationLogs] = useState<any[]>([]);
-  const [logisticsCompanies, setLogisticsCompanies] = useState<LogisticsCompany[]>([]);
-  const [logisticsDefaults, setLogisticsDefaults] = useState<LogisticsDefaultRecord[]>([]);
+  const initialCache = React.useMemo(() => loadAdminDashboardCache(), []);
+
+  // Real Firestore Collections State (hydrated from sanitized local cache for instant load & quota resilience)
+  const [users, setUsers] = useState<UserProfile[]>(() => (Array.isArray(initialCache?.users) ? initialCache.users : []));
+  const [deletedArchives, setDeletedArchives] = useState<DeletedUserArchive[]>(() => (Array.isArray(initialCache?.deletedArchives) ? initialCache.deletedArchives : []));
+  const [allProducts, setAllProducts] = useState<Product[]>(() => (Array.isArray(initialCache?.products) ? initialCache.products : []));
+  const [orders, setOrders] = useState<Order[]>(() => (Array.isArray(initialCache?.orders) ? initialCache.orders : []));
+  const [userInteractions, setUserInteractions] = useState<UserInteraction[]>(() => (Array.isArray(initialCache?.userInteractions) ? initialCache.userInteractions : []));
+  const [inboxMessages, setInboxMessages] = useState<AdminInboxMessage[]>(() => (Array.isArray(initialCache?.inboxMessages) ? initialCache.inboxMessages : []));
+  const [supportTickets, setSupportTickets] = useState<any[]>(() => (Array.isArray(initialCache?.supportTickets) ? initialCache.supportTickets : []));
+  const [payouts, setPayouts] = useState<any[]>(() => (Array.isArray(initialCache?.payouts) ? initialCache.payouts : []));
+  const [reports, setReports] = useState<any[]>(() => (Array.isArray(initialCache?.reports) ? initialCache.reports : []));
+  const [disputes, setDisputes] = useState<any[]>(() => (Array.isArray(initialCache?.disputes) ? initialCache.disputes : []));
+  const [moderationLogs, setModerationLogs] = useState<any[]>(() => (Array.isArray(initialCache?.moderationLogs) ? initialCache.moderationLogs : []));
+  const [logisticsCompanies, setLogisticsCompanies] = useState<LogisticsCompany[]>(() => (Array.isArray(initialCache?.logisticsCompanies) ? initialCache.logisticsCompanies : []));
+  const [logisticsDefaults, setLogisticsDefaults] = useState<LogisticsDefaultRecord[]>(() => (Array.isArray(initialCache?.logisticsDefaults) ? initialCache.logisticsDefaults : []));
   const [busyDefaultId, setBusyDefaultId] = useState<string | null>(null);
   const [adminAppealNotes, setAdminAppealNotes] = useState<Record<string, string>>({});
   const [compReferenceMap, setCompReferenceMap] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !(initialCache && (initialCache.users?.length || initialCache.products?.length || initialCache.orders?.length)));
 
   // User Management Filters & Controls
   const [userCategoryFilter, setUserCategoryFilter] = useState<
@@ -214,7 +222,13 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
           }
         });
       },
-      (err) => handleListenerError(err, OperationType.LIST, "users", () => setLoading(false))
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setLoading(false);
+          return;
+        }
+        handleListenerError(err, OperationType.LIST, "users", () => setLoading(false));
+      }
     );
 
     const unsubDeletedArchives = onSnapshot(
@@ -234,7 +248,13 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         const pList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Product));
         setAllProducts(pList);
       },
-      (err) => handleListenerError(err, OperationType.LIST, "products", () => setLoading(false))
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setLoading(false);
+          return;
+        }
+        handleListenerError(err, OperationType.LIST, "products", () => setLoading(false));
+      }
     );
 
     const unsubOrders = onSnapshot(
@@ -245,6 +265,10 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         setLoading(false);
       },
       (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setLoading(false);
+          return;
+        }
         handleListenerError(err, OperationType.LIST, "orders", () => setLoading(false));
       }
     );
@@ -286,8 +310,13 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         const payList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setPayouts(payList);
       },
-      (err) =>
-        handleListenerError(err, OperationType.LIST, "payoutRequests", () => setLoading(false))
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setLoading(false);
+          return;
+        }
+        handleListenerError(err, OperationType.LIST, "payoutRequests", () => setLoading(false));
+      }
     );
 
     const unsubReports = onSnapshot(
@@ -296,7 +325,13 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         const rList = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setReports(rList);
       },
-      (err) => handleListenerError(err, OperationType.LIST, "reports", () => setLoading(false))
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setLoading(false);
+          return;
+        }
+        handleListenerError(err, OperationType.LIST, "reports", () => setLoading(false));
+      }
     );
 
     const unsubDisputes = onSnapshot(
@@ -314,10 +349,15 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         const logs = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setModerationLogs(logs);
       },
-      (err) =>
+      (err) => {
+        if (isFirestoreQuotaError(err)) {
+          setLoading(false);
+          return;
+        }
         handleListenerError(err, OperationType.LIST, "contact_moderation_logs", () =>
           setLoading(false)
-        )
+        );
+      }
     );
 
     const unsubLogisticsCompanies = onSnapshot(
@@ -356,6 +396,52 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
       unsubLogisticsDefaults();
     };
   }, []);
+
+  // Automatically cache sanitized Admin Dashboard data & sync to Tommzy's server snapshot
+  // regardless of which Admin tab is currently active (works as fallback when Firestore hits quota).
+  useEffect(() => {
+    const snapshotInput = {
+      users,
+      deletedArchives,
+      products: allProducts,
+      orders,
+      userInteractions,
+      inboxMessages,
+      supportTickets,
+      payouts,
+      reports,
+      disputes,
+      moderationLogs,
+      logisticsCompanies,
+      logisticsDefaults,
+    };
+    const hasAny =
+      users.length > 0 ||
+      allProducts.length > 0 ||
+      orders.length > 0 ||
+      logisticsCompanies.length > 0;
+    if (!hasAny) return;
+
+    const timer = window.setTimeout(() => {
+      saveAdminDashboardCache(snapshotInput);
+      void syncDashboardToTommzy(snapshotInput);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [
+    users,
+    deletedArchives,
+    allProducts,
+    orders,
+    userInteractions,
+    inboxMessages,
+    supportTickets,
+    payouts,
+    reports,
+    disputes,
+    moderationLogs,
+    logisticsCompanies,
+    logisticsDefaults,
+  ]);
 
   // Poll & execute any pending Tommzy client-side account deletion actions (e.g. triggered via WhatsApp 08147204142 or Live Call)
   const executedTommzyActionIdsRef = React.useRef<Set<string>>(new Set());

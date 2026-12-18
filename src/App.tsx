@@ -21,7 +21,17 @@ import { PRIMARY_ADMIN_EMAIL, ADMIN_EMAILS, isAdminEmailAddress } from "./consta
 import { POPULAR_SCHOOL_PICKUP_LOCATIONS } from "./constants/locations";
 import { resolvePublicWebsiteOrigin } from "../shared/emailTemplates";
 import { resolveSafeImageSrc, handleSafeImageError, buildAvatarFallbackSvg } from "./lib/imageFallback";
-import { useOneDollarRate, getCachedOneDollarListings, setCachedOneDollarListings, clampOneDollarUsd, computeOneDollarNgn, formatUsd } from "./lib/oneDollarRate";
+import {
+  useOneDollarRate,
+  getCachedOneDollarListings,
+  setCachedOneDollarListings,
+  clampOneDollarUsd,
+  computeOneDollarNgn,
+  formatUsd,
+  isOneDollarListingInPriceRange,
+  oneDollarListingToMarketplaceProduct,
+  parseStrictOneDollarUsd
+} from "./lib/oneDollarRate";
 import {
   isCartItemExpired,
   parseCartAddedAt,
@@ -1955,7 +1965,7 @@ export default function App() {
       collection(db, "oneDollarListings"),
       where("status", "==", "approved"),
       where("isActive", "==", true),
-      limit(24)
+      limit(80)
     );
     const unsubscribeOneDollar = onSnapshot(oneDollarQ, (snapshot) => {
       const docs = snapshot.docs
@@ -2152,39 +2162,68 @@ export default function App() {
     [sellersMap, genericSchoolPlaceholders]
   );
 
+  const validOneDollarListings = React.useMemo(() => {
+    const prodMap = new Map<string, Product>();
+    products.forEach((p) => {
+      if (p?.id) prodMap.set(p.id, p);
+    });
+    return oneDollarListings.filter((item) => {
+      if (item.status !== "approved" || !item.isActive || (item.stock ?? 0) <= 0) return false;
+      if (!item.sellerId) return false;
+      if (invalidSellerIds.has(item.sellerId) || missingSellerIds.has(item.sellerId)) return false;
+      if (usersLoaded && sellersMap[item.sellerId] && !hasValidSellerStorefront(sellersMap[item.sellerId])) return false;
+      const linked = item.productId ? prodMap.get(item.productId) : null;
+      return isOneDollarListingInPriceRange(item, oneDollarRate, linked);
+    });
+  }, [oneDollarListings, products, oneDollarRate, invalidSellerIds, missingSellerIds, usersLoaded, sellersMap]);
+
   const baseMarketplaceProducts = React.useMemo(() => {
     const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
-    return Array.from(
-      new Map<string, Product>(
-        products
-          .filter((p) => {
-            // 3-Day stock refill window: if stock reached 0, seller has 3 days (72 hours) to refill before removal from marketplace
-            const isOutOfStockOver3Days =
-              p.stock !== undefined &&
-              p.stock <= 0 &&
-              (p.outOfStockAt
-                ? Date.now() - new Date(p.outOfStockAt).getTime() > THREE_DAYS_MS
-                : false);
+    const marketplaceMap = new Map<string, Product>();
 
-            if (p.isDeleted || p.isDraft || p.status === "draft" || p.isHibernated || p.isArchived || isOutOfStockOver3Days) return false;
+    products
+      .filter((p) => {
+        // 3-Day stock refill window: if stock reached 0, seller has 3 days (72 hours) to refill before removal from marketplace
+        const isOutOfStockOver3Days =
+          p.stock !== undefined &&
+          p.stock <= 0 &&
+          (p.outOfStockAt
+            ? Date.now() - new Date(p.outOfStockAt).getTime() > THREE_DAYS_MS
+            : false);
 
-            // Never show products whose seller account is confirmed missing or lacks a valid storefront
-            if (!p.sellerId) return false;
-            if (invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return false;
-            if (usersLoaded && sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return false;
+        if (p.isDeleted || p.isDraft || p.status === "draft" || p.isHibernated || p.isArchived || isOutOfStockOver3Days) return false;
 
-            // Services should not be in general marketplace, only on Services tab
-            if (p.type === "service") return false;
+        // Never show products whose seller account is confirmed missing or lacks a valid storefront
+        if (!p.sellerId) return false;
+        if (invalidSellerIds.has(p.sellerId) || missingSellerIds.has(p.sellerId)) return false;
+        if (usersLoaded && sellersMap[p.sellerId] && !hasValidSellerStorefront(sellersMap[p.sellerId])) return false;
 
-            // Strictly exclude logistics from marketplace storefront products
-            if (p.category === "Logistics & Errands" || p.category === "Logistics") return false;
+        // Services should not be in general marketplace, only on Services tab
+        if (p.type === "service") return false;
 
-            return true;
-          })
-          .map((p) => [p.id, p])
-      ).values()
-    );
-  }, [products, invalidSellerIds, missingSellerIds, usersLoaded, sellersMap, existingUserIds]);
+        // Strictly exclude logistics from marketplace storefront products
+        if (p.category === "Logistics & Errands" || p.category === "Logistics") return false;
+
+        return true;
+      })
+      .forEach((p) => {
+        marketplaceMap.set(p.id, p);
+      });
+
+    // Bridge any valid, approved, in-stock One Dollar listing whose backing products doc is missing from the current products slice
+    validOneDollarListings.forEach((listing) => {
+      const targetKey = listing.productId || listing.id;
+      if (!targetKey || marketplaceMap.has(targetKey)) return;
+      if (listing.category === "Logistics & Errands" || listing.category === "Logistics") return;
+      const sellerProfile = sellersMap[listing.sellerId] || null;
+      marketplaceMap.set(
+        targetKey,
+        oneDollarListingToMarketplaceProduct(listing, oneDollarRate, sellerProfile)
+      );
+    });
+
+    return Array.from(marketplaceMap.values());
+  }, [products, validOneDollarListings, oneDollarRate, invalidSellerIds, missingSellerIds, usersLoaded, sellersMap, existingUserIds]);
 
   const listedSchools = React.useMemo(() => {
     const schoolCounts = new Map<string, { label: string; count: number }>();
@@ -2322,8 +2361,14 @@ export default function App() {
       return;
     }
 
+    const linkedProduct = listing.productId ? products.find((p) => p.id === listing.productId) : null;
+    if (!isOneDollarListingInPriceRange(listing, oneDollarRate, linkedProduct)) {
+      alert("This item's price does not fall within today's converted $1.00 USD range and cannot be purchased as a One Dollar listing.");
+      return;
+    }
+
     const now = Date.now();
-    const itemUsd = clampOneDollarUsd(listing.usdPrice);
+    const itemUsd = parseStrictOneDollarUsd(listing.usdPrice) ?? clampOneDollarUsd(listing.usdPrice);
     const itemNgn = computeOneDollarNgn(itemUsd, oneDollarRate) || oneDollarRate.oneDollarNgnPrice;
     const existingOneDollar = cart.find(
       (item) => !isCartItemExpired(item, now) && item.isOneDollar && item.productId === listing.productId
@@ -3412,7 +3457,8 @@ export default function App() {
 
                     {/* One Dollar ($1 USD) Special Shopping Banner */}
                     <OneDollarBanner
-                      previewListings={oneDollarListings}
+                      previewListings={validOneDollarListings}
+                      products={products}
                       rateInfo={oneDollarRate}
                       rateLoading={oneDollarRateLoading}
                       onExplore={() => {
@@ -3711,6 +3757,7 @@ export default function App() {
                   onClearInitialSelectedListing={() => setPendingOneDollarListing(null)}
                   sellersMap={sellersMap}
                   cart={cart}
+                  products={products}
                 />
               </motion.div>
             ) : activeTab === "search" ? (

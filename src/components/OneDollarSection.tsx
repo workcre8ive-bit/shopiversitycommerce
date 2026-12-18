@@ -17,7 +17,16 @@ import {
 import { CartItem, ExchangeRateSnapshot, OneDollarListing, Product, UserProfile } from "../types";
 import { db } from "../firebase";
 import { collection, limit, onSnapshot, query, where } from "firebase/firestore";
-import { clampOneDollarUsd, computeOneDollarNgn, formatNaira, formatUsd, getCachedOneDollarListings, setCachedOneDollarListings } from "../lib/oneDollarRate";
+import {
+  clampOneDollarUsd,
+  computeOneDollarNgn,
+  formatNaira,
+  formatUsd,
+  getCachedOneDollarListings,
+  isOneDollarListingInPriceRange,
+  parseStrictOneDollarUsd,
+  setCachedOneDollarListings
+} from "../lib/oneDollarRate";
 import { getInCartQuantity } from "../lib/cartStock";
 import { handleListenerError, isFirestoreQuotaError, OperationType } from "../lib/firebase-errors";
 import { hasValidSellerStorefront } from "../utils/accountCleanup";
@@ -38,6 +47,7 @@ interface OneDollarSectionProps {
   onClearInitialSelectedListing?: () => void;
   sellersMap?: Record<string, UserProfile> | Map<string, UserProfile>;
   cart?: CartItem[];
+  products?: Product[];
 }
 
 export default function OneDollarSection({
@@ -52,7 +62,8 @@ export default function OneDollarSection({
   initialSelectedListing,
   onClearInitialSelectedListing,
   sellersMap,
-  cart
+  cart,
+  products
 }: OneDollarSectionProps) {
   const [listings, setListings] = React.useState<OneDollarListing[]>(() => getCachedOneDollarListings());
   const [loadingListings, setLoadingListings] = React.useState<boolean>(() => getCachedOneDollarListings().length === 0);
@@ -97,10 +108,26 @@ export default function OneDollarSection({
     return () => unsub();
   }, []);
 
+  const productsById = React.useMemo(() => {
+    const map = new Map<string, Product>();
+    (products || []).forEach((p) => {
+      if (p?.id) map.set(p.id, p);
+    });
+    return map;
+  }, [products]);
+
+  const priceEligibleListings = React.useMemo(() => {
+    return listings.filter((item) => {
+      if (item.status !== "approved" || !item.isActive || item.stock <= 0) return false;
+      const linked = item.productId ? productsById.get(item.productId) : null;
+      return isOneDollarListingInPriceRange(item, rateInfo, linked);
+    });
+  }, [listings, rateInfo, productsById]);
+
   const categories = React.useMemo(() => {
-    const unique = Array.from(new Set(listings.map((l) => l.category).filter(Boolean))).sort();
+    const unique = Array.from(new Set(priceEligibleListings.map((l) => l.category).filter(Boolean))).sort();
     return ["All", ...unique];
-  }, [listings]);
+  }, [priceEligibleListings]);
 
   const filteredListings = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -109,8 +136,7 @@ export default function OneDollarSection({
         ? sellersMap.size > 0
         : Object.keys(sellersMap).length > 0
       : false;
-    return listings.filter((item) => {
-      if (item.stock <= 0) return false;
+    return priceEligibleListings.filter((item) => {
       if (hasLoadedSellers && sellersMap) {
         const sellerProfile =
           sellersMap instanceof Map ? sellersMap.get(item.sellerId) : sellersMap[item.sellerId];
@@ -118,15 +144,16 @@ export default function OneDollarSection({
           return false;
         }
       }
-      const usd = clampOneDollarUsd(item.usdPrice);
-      if (priceFilter === "under_half" && usd > 0.5) return false;
-      if (priceFilter === "half_to_one" && (usd <= 0.5 || usd > 1)) return false;
+      const strictUsd = parseStrictOneDollarUsd(item.usdPrice);
+      if (strictUsd === null) return false;
+      if (priceFilter === "under_half" && strictUsd > 0.5) return false;
+      if (priceFilter === "half_to_one" && (strictUsd <= 0.5 || strictUsd > 1)) return false;
       if (selectedCategory !== "All" && item.category !== selectedCategory) return false;
       if (!q) return true;
       const haystack = `${item.productName} ${item.description} ${item.category} ${item.sellerName} ${item.storeName || ""}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [listings, searchQuery, selectedCategory, priceFilter, sellersMap]);
+  }, [priceEligibleListings, searchQuery, selectedCategory, priceFilter, sellersMap]);
 
   const liveNgnPrice = rateInfo?.oneDollarNgnPrice ?? null;
   const formattedUpdatedAt = rateInfo?.updatedAt

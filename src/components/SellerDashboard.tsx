@@ -7150,6 +7150,7 @@ function AddProductForm({
           stock: Number(productData.stock || 0),
           campus: currentUser?.campus || productData.pickupSchool || "",
           location: productData.location || currentUser?.deliveryAddress || "",
+          price: Number(productData.price || 0),
           usdPrice: computedOneDollarUsd,
           status: "approved",
           isActive: true,

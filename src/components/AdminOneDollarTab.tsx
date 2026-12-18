@@ -30,7 +30,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../firebase";
 import { OneDollarListing, Order, UserProfile } from "../types";
-import { computeOneDollarNgn, formatNaira, formatUsd, useOneDollarRate } from "../lib/oneDollarRate";
+import { computeOneDollarNgn, formatNaira, formatUsd, isOneDollarListingInPriceRange, useOneDollarRate } from "../lib/oneDollarRate";
 import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, OperationType } from "../lib/firebase-errors";
 import { cn } from "../lib/utils";
 
@@ -460,6 +460,11 @@ export default function AdminOneDollarTab({
                         >
                           {item.status === "approved" && !item.isActive ? "approved (paused)" : item.status.replace("_", " ")}
                         </span>
+                        {rateInfo && !isOneDollarListingInPriceRange(item, rateInfo) && (
+                          <span className="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-black uppercase">
+                            Out of $1 Range
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         Vendor: <strong className="text-slate-700 dark:text-slate-200">{item.storeName || item.sellerName}</strong> • {item.category} • Stock: {item.stock}

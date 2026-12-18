@@ -1,13 +1,14 @@
 import React from "react";
 import { ArrowRight, DollarSign, ShieldCheck, Truck, RefreshCw } from "lucide-react";
-import { ExchangeRateSnapshot, OneDollarListing } from "../types";
-import { formatNaira, computeOneDollarNgn, formatUsd } from "../lib/oneDollarRate";
+import { ExchangeRateSnapshot, OneDollarListing, Product } from "../types";
+import { formatNaira, computeOneDollarNgn, formatUsd, isOneDollarListingInPriceRange } from "../lib/oneDollarRate";
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 
 interface OneDollarBannerProps {
   rateInfo: ExchangeRateSnapshot | null;
   rateLoading: boolean;
   previewListings: OneDollarListing[];
+  products?: Product[];
   onExplore: () => void;
   onSelectListing?: (listing: OneDollarListing) => void;
 }
@@ -16,11 +17,26 @@ export default function OneDollarBanner({
   rateInfo,
   rateLoading,
   previewListings,
+  products,
   onExplore,
   onSelectListing
 }: OneDollarBannerProps) {
+  const productsById = React.useMemo(() => {
+    const map = new Map<string, Product>();
+    (products || []).forEach((p) => {
+      if (p?.id) map.set(p.id, p);
+    });
+    return map;
+  }, [products]);
+
   const activePreviews = previewListings
-    .filter((item) => item.status === "approved" && item.isActive && item.stock > 0)
+    .filter(
+      (item) =>
+        item.status === "approved" &&
+        item.isActive &&
+        item.stock > 0 &&
+        isOneDollarListingInPriceRange(item, rateInfo, item.productId ? productsById.get(item.productId) : null)
+    )
     .slice(0, 4);
 
   const ngnDisplay = rateInfo ? formatNaira(rateInfo.oneDollarNgnPrice) : "—";

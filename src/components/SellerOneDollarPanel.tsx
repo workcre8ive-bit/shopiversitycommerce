@@ -34,10 +34,20 @@ import {
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import { OneDollarListing, Order, Product, UserProfile } from "../types";
-import { clampOneDollarUsd, computeOneDollarNgn, formatNaira, formatUsd, useOneDollarRate } from "../lib/oneDollarRate";
+import {
+  clampOneDollarUsd,
+  computeOneDollarNgn,
+  formatNaira,
+  formatUsd,
+  getOneDollarNgnCeiling,
+  isNgnPriceInOneDollarRange,
+  parseStrictOneDollarUsd,
+  useOneDollarRate
+} from "../lib/oneDollarRate";
 import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, OperationType } from "../lib/firebase-errors";
 import { compressImage } from "../lib/imageUtils";
 import { scanPublicFieldsForContactInfo, PUBLIC_CONTACT_POLICY_ERROR } from "../lib/contentFilter";
+import { upsertSellerProductsMirror } from "../lib/catalogMirrorClient";
 import { cn } from "../lib/utils";
 
 interface SellerOneDollarPanelProps {
@@ -129,7 +139,8 @@ export default function SellerOneDollarPanel({
   );
 
   const eligibleProducts = React.useMemo(() => {
-    const ceilingNgn = rateInfo?.oneDollarNgnPrice || 0;
+    const ceilingNgn = getOneDollarNgnCeiling(rateInfo);
+    if (!ceilingNgn || ceilingNgn <= 0) return [];
     return products
       .filter((p) => {
         if (p.isDeleted || p.isDraft || p.status === "draft" || p.isArchived) return false;
@@ -137,14 +148,12 @@ export default function SellerOneDollarPanel({
         if (p.category === "Logistics & Errands" || p.category === "Logistics") return false;
         if ((p.stock ?? 0) <= 0) return false;
         if (submittedProductIds.has(p.id)) return false;
+        // Strictly exclude any product whose Naira price falls outside today's converted $1.00 USD range
+        if (!isNgnPriceInOneDollarRange(p.price, rateInfo)) return false;
         return true;
       })
-      .sort((a, b) => {
-        const aMatches = ceilingNgn > 0 && a.price > 0 && a.price <= ceilingNgn ? 1 : 0;
-        const bMatches = ceilingNgn > 0 && b.price > 0 && b.price <= ceilingNgn ? 1 : 0;
-        return bMatches - aMatches;
-      });
-  }, [products, submittedProductIds, rateInfo?.oneDollarNgnPrice]);
+      .sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+  }, [products, submittedProductIds, rateInfo]);
 
   const oneDollarOrders = React.useMemo(
     () => orders.filter((o) => o.isOneDollar === true),
@@ -183,11 +192,7 @@ export default function SellerOneDollarPanel({
   };
 
   const parseValidUsdPrice = (raw: string): number | null => {
-    const num = Number(raw);
-    if (!Number.isFinite(num) || num <= 0 || num > 1) return null;
-    const rounded = Math.round(num * 100) / 100;
-    if (rounded < 0.01 || rounded > 1) return null;
-    return rounded;
+    return parseStrictOneDollarUsd(raw);
   };
 
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -241,7 +246,15 @@ export default function SellerOneDollarPanel({
       return;
     }
 
-    const ngnPrice = computeOneDollarNgn(parsedUsd, rateInfo) || Math.max(100, Math.round(parsedUsd * (rateInfo?.rate || 1400)));
+    const ceilingNgn = getOneDollarNgnCeiling(rateInfo);
+    const ngnPrice = computeOneDollarNgn(parsedUsd, rateInfo);
+    if (ceilingNgn === null || ngnPrice === null || ngnPrice <= 0 || ngnPrice > ceilingNgn) {
+      setFeedback({
+        type: "error",
+        text: "Daily USD to NGN rate is required and the converted price must fall within $0.01 – $1.00 USD. Please refresh the rate and try again."
+      });
+      return;
+    }
     const storeName = currentUser.businessName || currentUser.storefrontSettings?.businessName || currentUser.displayName || "Campus Store";
 
     setCreatingProduct(true);
@@ -277,6 +290,10 @@ export default function SellerOneDollarPanel({
       };
 
       const productRef = await addDoc(collection(db, "products"), productPayload);
+      void upsertSellerProductsMirror({
+        products: [{ id: productRef.id, ...productPayload } as Product],
+        sellerProfile: currentUser || undefined,
+      });
       const listingId = `odl_${productRef.id}`;
       const listingPayload: Record<string, any> = {
         id: listingId,
@@ -294,6 +311,7 @@ export default function SellerOneDollarPanel({
         stock: parsedStock,
         campus: currentUser.campus || "",
         location: currentUser.deliveryAddress || currentUser.location || "",
+        price: ngnPrice,
         usdPrice: parsedUsd,
         status: "approved",
         isActive: true,
@@ -337,12 +355,31 @@ export default function SellerOneDollarPanel({
 
   const handleSubmitProduct = async (product: Product) => {
     if (!sellerUid || !currentUser || isSuspended) return;
+    if (!isNgnPriceInOneDollarRange(product.price, rateInfo)) {
+      const ceilingNgn = getOneDollarNgnCeiling(rateInfo);
+      setFeedback({
+        type: "error",
+        text: ceilingNgn
+          ? `"${product.name}" (₦${Number(product.price || 0).toLocaleString()}) exceeds today's $1.00 ceiling (${formatNaira(ceilingNgn)}) and cannot be listed in One Dollar.`
+          : "Daily USD to NGN rate is still loading. Please try again in a moment."
+      });
+      return;
+    }
     const rawUsd = getDefaultUsdString(product);
     const parsedUsd = parseValidUsdPrice(rawUsd);
     if (parsedUsd === null) {
       setFeedback({
         type: "error",
         text: `Please enter a valid USD price between $0.01 and $1.00 for "${product.name}".`
+      });
+      return;
+    }
+    const ngnEquivalent = computeOneDollarNgn(parsedUsd, rateInfo);
+    const ceilingNgn = getOneDollarNgnCeiling(rateInfo);
+    if (ngnEquivalent === null || ceilingNgn === null || ngnEquivalent > ceilingNgn) {
+      setFeedback({
+        type: "error",
+        text: `Selected price for "${product.name}" falls outside today's $1.00 Naira ceiling.`
       });
       return;
     }
@@ -379,6 +416,7 @@ export default function SellerOneDollarPanel({
         stock: Number(product.stock || 0),
         campus: currentUser.campus || product.pickupSchool || "",
         location: product.location || currentUser?.deliveryAddress || "",
+        price: Number(product.price || ngnEquivalent || 0),
         usdPrice: parsedUsd,
         status: "approved",
         isActive: true,
@@ -421,12 +459,24 @@ export default function SellerOneDollarPanel({
       return;
     }
 
+    const linkedProd = products.find((p) => p.id === listing.productId);
+    if (linkedProd && !isNgnPriceInOneDollarRange(linkedProd.price, rateInfo)) {
+      const ceilingNgn = getOneDollarNgnCeiling(rateInfo);
+      setFeedback({
+        type: "error",
+        text: `"${listing.productName}" store price (₦${Number(linkedProd.price || 0).toLocaleString()}) exceeds today's $1.00 ceiling (${ceilingNgn ? formatNaira(ceilingNgn) : "live rate"}). Lower the store price first to keep it in One Dollar.`
+      });
+      return;
+    }
+    const ngnEquivalent = computeOneDollarNgn(parsedUsd, rateInfo);
+
     setTogglingId(listing.id);
     setFeedback(null);
     try {
       const now = new Date().toISOString();
       await updateDoc(doc(db, "oneDollarListings", listing.id), {
         usdPrice: parsedUsd,
+        ...(ngnEquivalent ? { price: ngnEquivalent } : {}),
         status: "approved",
         isActive: true,
         approvedAt: now,
@@ -465,10 +515,27 @@ export default function SellerOneDollarPanel({
             : `"${listing.productName}" has been paused from public One Dollar view.`
         });
       } else if (listing.status === "deactivated" || listing.status === "pending_approval") {
+        const linkedProd = products.find((p) => p.id === listing.productId);
+        if (linkedProd && !isNgnPriceInOneDollarRange(linkedProd.price, rateInfo)) {
+          const ceilingNgn = getOneDollarNgnCeiling(rateInfo);
+          setFeedback({
+            type: "error",
+            text: `"${listing.productName}" store price (₦${Number(linkedProd.price || 0).toLocaleString()}) exceeds today's $1.00 ceiling (${ceilingNgn ? formatNaira(ceilingNgn) : "live rate"}) and cannot be published to One Dollar.`
+          });
+          setTogglingId(null);
+          return;
+        }
         const rawUsd = editUsdByListing[listing.id] ?? clampOneDollarUsd(listing.usdPrice).toFixed(2);
-        const parsedUsd = parseValidUsdPrice(rawUsd) ?? clampOneDollarUsd(listing.usdPrice);
+        const parsedUsd = parseValidUsdPrice(rawUsd);
+        if (parsedUsd === null) {
+          setFeedback({ type: "error", text: "Price must be between $0.01 and $1.00 USD." });
+          setTogglingId(null);
+          return;
+        }
+        const ngnEquivalent = computeOneDollarNgn(parsedUsd, rateInfo);
         await updateDoc(doc(db, "oneDollarListings", listing.id), {
           usdPrice: parsedUsd,
+          ...(ngnEquivalent ? { price: ngnEquivalent } : {}),
           status: "approved",
           isActive: true,
           approvedAt: now,
@@ -1018,10 +1085,12 @@ export default function SellerOneDollarPanel({
           <div className="py-8 text-center rounded-2xl bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/60 dark:border-zinc-800 space-y-1">
             <AlertTriangle className="w-7 h-7 text-slate-300 mx-auto" />
             <p className="text-xs font-bold text-slate-700 dark:text-zinc-300">
-              No additional active in-stock store goods available to submit.
+              {rateInfo
+                ? `No additional in-stock store products are priced within today's $1.00 ceiling (≤ ${formatNaira(rateInfo.oneDollarNgnPrice)}).`
+                : "Loading today's USD to NGN exchange rate..."}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-              Use &ldquo;Add New $1 &amp; Below Product&rdquo; above or publish an active physical product with stock &gt; 0 first.
+              Only products whose store price falls within the converted $1.00 USD range can be listed in One Dollar. Use &ldquo;Add New $1 &amp; Below Product&rdquo; above to list a new item.
             </p>
           </div>
         ) : (
