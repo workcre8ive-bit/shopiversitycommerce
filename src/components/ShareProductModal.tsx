@@ -17,6 +17,7 @@ import {
   ArrowUpRight,
   Loader2,
   MapPin,
+  Store,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
@@ -24,11 +25,13 @@ import VendorVerificationBadge from "./VendorVerificationBadge";
 import {
   buildProductHookLine,
   buildProductShareCaption,
+  buildProductShareHtmlCaption,
   buildWhatsAppProductShareUrl,
   generateMarketplaceCardPngBlob,
   getProductDiscountPercent,
   getProductDisplayTitle,
   getProductShareUrl,
+  getSellerStorefrontShareUrl,
 } from "../utils/productShareCard";
 import { cn } from "../lib/utils";
 
@@ -41,6 +44,7 @@ interface ShareProductModalProps {
   senderRole?: "buyer" | "seller";
   onShowMore?: (product: Product) => void;
   onBuyInCart?: (product: Product) => void;
+  onVisitStorefront?: (sellerId: string) => void;
 }
 
 export default function ShareProductModal({
@@ -52,6 +56,7 @@ export default function ShareProductModal({
   senderRole = "buyer",
   onShowMore,
   onBuyInCart,
+  onVisitStorefront,
 }: ShareProductModalProps) {
   const [feedback, setFeedback] = React.useState<string | null>(null);
   const [copiedLink, setCopiedLink] = React.useState(false);
@@ -59,7 +64,28 @@ export default function ShareProductModal({
   const [instagramNotice, setInstagramNotice] = React.useState<"copied" | "downloaded" | null>(null);
   const [whatsappNotice, setWhatsappNotice] = React.useState<"copied" | "downloaded" | null>(null);
   const [promoText, setPromoText] = React.useState("");
+  const [waButtonsConfigured, setWaButtonsConfigured] = React.useState(false);
+  const [showWaButtonSender, setShowWaButtonSender] = React.useState(false);
+  const [waRecipientPhone, setWaRecipientPhone] = React.useState("");
+  const [waButtonChoice, setWaButtonChoice] = React.useState<"buy" | "show" | "storefront">("buy");
+  const [isSendingWaButton, setIsSendingWaButton] = React.useState(false);
   const cachedCardBlobRef = React.useRef<{ key: string; blob: Blob | null }>({ key: "", blob: null });
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetch("/api/whatsapp/buttons-status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.configured === true) {
+          setWaButtonsConfigured(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   React.useEffect(() => {
     if (!isOpen) {
@@ -115,8 +141,10 @@ export default function ShareProductModal({
   const activePromoText = promoText.trim() || defaultHook;
   const showMoreUrl = getProductShareUrl(product.id, "show");
   const buyInCartUrl = getProductShareUrl(product.id, "buy");
+  const storefrontUrl = product.sellerId ? getSellerStorefrontShareUrl(product.sellerId) : "";
   const whatsappHref = buildWhatsAppProductShareUrl(product, sellerProfile, activePromoText);
   const whatsappCaption = buildProductShareCaption(product, sellerProfile, "whatsapp", activePromoText);
+  const htmlCaption = buildProductShareHtmlCaption(product, sellerProfile, activePromoText);
   const instagramCaption = buildProductShareCaption(product, sellerProfile, "instagram", activePromoText);
   const cardCacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}:v2`;
 
@@ -155,12 +183,77 @@ export default function ShareProductModal({
 
   const handleCopyShareLink = async () => {
     try {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.write === "function" &&
+        typeof ClipboardItem !== "undefined"
+      ) {
+        const htmlBlob = new Blob([htmlCaption], { type: "text/html" });
+        const textBlob = new Blob([whatsappCaption], { type: "text/plain" });
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "text/html": htmlBlob,
+            "text/plain": textBlob,
+          }),
+        ]);
+        setCopiedLink(true);
+        showNotice("Masked buttons copied! Rich apps show clean Show More / Buy in Cart / Storefront links.");
+        window.setTimeout(() => setCopiedLink(false), 2600);
+        return;
+      }
       await navigator.clipboard.writeText(whatsappCaption);
       setCopiedLink(true);
-      showNotice("Promo text & product button links copied!");
+      showNotice("Promo text & button links copied!");
       window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
       showNotice("Copy failed — select link manually");
+    }
+  };
+
+  const handleSendWhatsAppButtonMessage = async () => {
+    const cleanedPhone = waRecipientPhone.trim();
+    if (!cleanedPhone) {
+      showNotice("Enter the buyer's WhatsApp phone number first");
+      return;
+    }
+    setIsSendingWaButton(true);
+    try {
+      const { auth } = await import("../firebase");
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!token) {
+        showNotice("Please sign in to send native WhatsApp button messages");
+        return;
+      }
+      const resp = await fetch("/api/whatsapp/send-product-buttons", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          toPhone: cleanedPhone,
+          productId: product.id,
+          productName: title,
+          price: product.price,
+          sellerId: product.sellerId,
+          imageUrl: imgSrc,
+          promoText: activePromoText,
+          buttonType: waButtonChoice,
+          origin: typeof window !== "undefined" ? window.location.origin : "",
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data?.ok) {
+        showNotice("Native WhatsApp button message sent!");
+        setWaRecipientPhone("");
+      } else {
+        showNotice(data?.error || "Could not send WhatsApp button message");
+      }
+    } catch {
+      showNotice("Network error sending WhatsApp button message");
+    } finally {
+      setIsSendingWaButton(false);
     }
   };
 
@@ -539,6 +632,32 @@ export default function ShareProductModal({
                     </a>
                   )}
                 </div>
+
+                {product.sellerId && (
+                  <a
+                    href={storefrontUrl}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                      e.preventDefault();
+                      onClose();
+                      if (onVisitStorefront) {
+                        onVisitStorefront(product.sellerId);
+                      } else {
+                        window.dispatchEvent(
+                          new CustomEvent("view-seller-store", {
+                            detail: { sellerId: product.sellerId, previewSettings: null },
+                          })
+                        );
+                      }
+                    }}
+                    title={`Visit storefront: ${storefrontUrl}`}
+                    className="group relative h-10 w-full px-3 rounded-xl bg-slate-900 dark:bg-white hover:opacity-90 text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-1.5 transition-all no-underline shadow-xs active:scale-[0.98]"
+                  >
+                    <Store className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Get to My Storefront</span>
+                    <ArrowUpRight className="w-3 h-3 absolute top-1.5 right-1.5 opacity-75 group-hover:opacity-100 transition-opacity" />
+                  </a>
+                )}
               </div>
             </div>
 
@@ -645,6 +764,69 @@ export default function ShareProductModal({
                 </button>
               </div>
 
+              <p className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 text-left leading-snug">
+                Personal WhatsApp chats block custom buttons and hidden links inside text—use <strong className="text-slate-700 dark:text-zinc-200">Copy Buttons</strong> for masked hyperlinks in rich apps, or WhatsApp Business Cloud API for native tappable buttons.
+              </p>
+
+              {waButtonsConfigured && (
+                <div className="p-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 space-y-2 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                      WhatsApp Business Native CTA Button
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowWaButtonSender((prev) => !prev)}
+                      className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:underline bg-transparent border-none cursor-pointer p-0"
+                    >
+                      {showWaButtonSender ? "Hide" : "Send Button"}
+                    </button>
+                  </div>
+                  {showWaButtonSender && (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { id: "buy" as const, label: "Buy in Cart" },
+                          { id: "show" as const, label: "Show More" },
+                          ...(product.sellerId ? [{ id: "storefront" as const, label: "Visit Storefront" }] : []),
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setWaButtonChoice(opt.id)}
+                            className={cn(
+                              "px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition-colors",
+                              waButtonChoice === opt.id
+                                ? "bg-emerald-600 text-white border-emerald-600"
+                                : "bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 border-emerald-200 dark:border-emerald-800"
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="tel"
+                          value={waRecipientPhone}
+                          onChange={(e) => setWaRecipientPhone(e.target.value)}
+                          placeholder="e.g. 08147204142 or +234..."
+                          className="flex-1 min-w-0 h-9 px-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-zinc-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSendingWaButton}
+                          onClick={handleSendWhatsAppButtonMessage}
+                          className="h-9 px-3 rounded-xl bg-[#25D366] hover:bg-[#1fb857] text-white text-[11px] font-bold border-none cursor-pointer disabled:opacity-60 shrink-0"
+                        >
+                          {isSendingWaButton ? "Sending..." : "Send"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* WhatsApp desktop helper card */}
               {whatsappNotice && (
                 <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-left space-y-2">
@@ -739,10 +921,10 @@ export default function ShareProductModal({
                   type="button"
                   onClick={handleCopyShareLink}
                   className="h-10 px-2.5 rounded-xl bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer border-none transition-colors"
-                  title="Copy promo text with Show More & Buy in Cart links"
+                  title="Copy masked hyperlinks (Show More, Buy in Cart, Get to My Storefront) + plain-text fallback"
                 >
                   {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> : <Copy className="w-3.5 h-3.5 shrink-0" />}
-                  <span className="truncate">{copiedLink ? "Copied!" : "Copy Text"}</span>
+                  <span className="truncate">{copiedLink ? "Copied!" : "Copy Buttons"}</span>
                 </button>
               </div>
             </div>

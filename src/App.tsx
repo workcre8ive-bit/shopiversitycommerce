@@ -4791,6 +4791,12 @@ export default function App() {
           setSharedSpotlightProduct(null);
           setSpotlightShareProduct(prod);
         }}
+        onVisitStorefront={(sellerId) => {
+          setSharedSpotlightProduct(null);
+          setViewingSellerId(sellerId);
+          setActiveTab("market");
+          scrollToTop();
+        }}
       />
 
       <ShareProductModal
@@ -4819,6 +4825,12 @@ export default function App() {
           } else {
             handleAddToCart(prod);
           }
+        }}
+        onVisitStorefront={(sellerId) => {
+          setSpotlightShareProduct(null);
+          setViewingSellerId(sellerId);
+          setActiveTab("market");
+          scrollToTop();
         }}
       />
     </motion.div>

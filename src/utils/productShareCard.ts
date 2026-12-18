@@ -19,6 +19,24 @@ export function getProductShareUrl(productId: string, action?: "show" | "buy"): 
   return `${origin}${getPublicProductPath(productId, action)}`;
 }
 
+export function getSellerStorefrontShareUrl(sellerId?: string | null): string {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, "")
+      : "https://shopiversity.app";
+  const safeSellerId = encodeURIComponent(String(sellerId || "").trim());
+  return safeSellerId ? `${origin}/?seller=${safeSellerId}` : origin;
+}
+
+function escapeHtmlForCaption(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function getProductDisplayTitle(product: Product): string {
   if (product.category === "Food & Drinks" && product.businessName?.trim()) {
     return product.businessName.trim();
@@ -94,6 +112,7 @@ export function buildProductShareCaption(
   const sellerLine = product.sellerName ? `${product.sellerName} (${verifiedText})` : verifiedText;
   const showMoreUrl = getProductShareUrl(product.id, "show");
   const buyUrl = getProductShareUrl(product.id, "buy");
+  const storefrontUrl = product.sellerId ? getSellerStorefrontShareUrl(product.sellerId) : "";
   const promoPart = product.promoCode?.trim() ? `\n🏷️ Promo Code: ${product.promoCode.trim()}` : "";
   const locationPart = product.location?.trim() ? `\n📍 ${product.location.trim()}` : "";
   const hookLine = (customHook && customHook.trim()) || buildProductHookLine(product, sellerProfile);
@@ -108,15 +127,9 @@ export function buildProductShareCaption(
       `📦 ${product.category}${product.condition ? ` • Condition: ${product.condition}` : ""}`,
       `🏪 Sold by ${sellerLine}${promoPart}${locationPart}`,
       "",
-      isOutOfStock
-        ? `🔎 Show More: ${showMoreUrl}`
-        : `Tap a link below to explore or order right away:`,
-      ...(isOutOfStock
-        ? []
-        : [
-            `🔎 Show More ↗ ${showMoreUrl}`,
-            `🛒 Buy in Cart ↗ ${buyUrl}`,
-          ]),
+      `🔎 Show More ↗ ${showMoreUrl}`,
+      ...(!isOutOfStock ? [`🛒 Buy in Cart ↗ ${buyUrl}`] : []),
+      ...(storefrontUrl ? [`🏪 Get to My Storefront ↗ ${storefrontUrl}`] : []),
       "",
       "#Shopiversity #CampusMarketplace #StudentDeals",
     ].join("\n");
@@ -129,9 +142,39 @@ export function buildProductShareCaption(
     `📦 ${product.category}${product.condition ? ` • ${String(product.condition).toUpperCase()}` : ""}`,
     `🏪 Seller: ${sellerLine}${promoPart}${locationPart}`,
     "",
-    isOutOfStock
-      ? `🔎 *Show More ↗* ${showMoreUrl}`
-      : `👇 *Tap a button link below:*\n🔎 *Show More ↗* ${showMoreUrl}\n🛒 *Buy in Cart ↗* ${buyUrl}`,
+    `🔎 *Show More:* ${showMoreUrl}`,
+    ...(!isOutOfStock ? [`🛒 *Buy in Cart:* ${buyUrl}`] : []),
+    ...(storefrontUrl ? [`🏪 *Get to My Storefront:* ${storefrontUrl}`] : []),
+  ].join("\n");
+}
+
+export function buildProductShareHtmlCaption(
+  product: Product,
+  sellerProfile?: UserProfile | null,
+  customHook?: string
+): string {
+  const title = getProductDisplayTitle(product);
+  const priceText = `₦${Math.floor(Number(product.price || 0)).toLocaleString()}`;
+  const hookLine = (customHook && customHook.trim()) || buildProductHookLine(product, sellerProfile);
+  const isOutOfStock = product.type === "good" && (product.stock === 0 || product.status === "inactive");
+  const showMoreUrl = getProductShareUrl(product.id, "show");
+  const buyUrl = getProductShareUrl(product.id, "buy");
+  const storefrontUrl = product.sellerId ? getSellerStorefrontShareUrl(product.sellerId) : "";
+
+  const links: string[] = [
+    `<a href="${escapeHtmlForCaption(showMoreUrl)}"><b>🔎 Show More ↗</b></a>`,
+  ];
+  if (!isOutOfStock) {
+    links.push(`<a href="${escapeHtmlForCaption(buyUrl)}"><b>🛒 Buy in Cart ↗</b></a>`);
+  }
+  if (storefrontUrl) {
+    links.push(`<a href="${escapeHtmlForCaption(storefrontUrl)}"><b>🏪 Get to My Storefront ↗</b></a>`);
+  }
+
+  return [
+    `<p><b>${escapeHtmlForCaption(hookLine)}</b></p>`,
+    `<p><b>${escapeHtmlForCaption(title)}</b> — ${escapeHtmlForCaption(priceText)}</p>`,
+    `<p>${links.join(" &nbsp;|&nbsp; ")}</p>`,
   ].join("\n");
 }
 

@@ -3220,6 +3220,7 @@ ${trimmed}
     name?: string;
     businessName?: string;
     sellerName?: string;
+    sellerId?: string;
     category?: string;
     condition?: string;
     description?: string;
@@ -3250,6 +3251,7 @@ ${trimmed}
           name: d.name,
           businessName: d.businessName,
           sellerName: d.sellerName,
+          sellerId: d.sellerId ? String(d.sellerId) : undefined,
           category: d.category,
           condition: d.condition,
           description: d.description,
@@ -3288,6 +3290,7 @@ ${trimmed}
         name: f.name?.stringValue,
         businessName: f.businessName?.stringValue,
         sellerName: f.sellerName?.stringValue,
+        sellerId: f.sellerId?.stringValue || undefined,
         category: f.category?.stringValue,
         condition: f.condition?.stringValue,
         description: f.description?.stringValue,
@@ -3318,6 +3321,7 @@ ${trimmed}
           name: mirrored.name,
           businessName: mirrored.businessName,
           sellerName: mirrored.sellerName,
+          sellerId: mirrored.sellerId ? String(mirrored.sellerId) : undefined,
           category: mirrored.category,
           condition: mirrored.condition,
           description: mirrored.description,
@@ -14918,6 +14922,7 @@ WHEN TO CALL TOOLS:
       .tg-arrow { position: absolute; top: 5px; right: 7px; font-size: 10px; font-weight: 800; opacity: 0.72; line-height: 1; }
       .btn-more { background: rgba(15, 23, 42, 0.06); color: #0f172a; border: 1px solid rgba(148, 163, 184, 0.45); }
       .btn-buy { background: rgba(255, 107, 0, 0.94); color: #ffffff; border: 1px solid rgba(255, 107, 0, 0.85); }
+      .btn-store { display: flex; width: 100%; box-sizing: border-box; margin-top: 8px; background: #0f172a; color: #ffffff; border: 1px solid #0f172a; }
     </style>
   </head>
   <body>
@@ -14949,6 +14954,11 @@ WHEN TO CALL TOOLS:
         <a class="tg-btn btn-more" href="${escapeHtml(canonicalUrl)}"><span>Show More</span><span class="tg-arrow">↗</span></a>
         <a class="tg-btn btn-buy" href="${escapeHtml(buyUrl)}"><span>Buy in Cart</span><span class="tg-arrow">↗</span></a>
       </div>
+      ${
+        snap.sellerId
+          ? `<a class="tg-btn btn-store" href="${escapeHtml(`${origin}/?seller=${encodeURIComponent(snap.sellerId)}`)}"><span>Get to My Storefront</span><span class="tg-arrow">↗</span></a>`
+          : ""
+      }
     </div>
   </body>
 </html>`;
@@ -15157,6 +15167,127 @@ WHEN TO CALL TOOLS:
       return res.status(200).json({ ok: true, ...result });
     } catch (err: any) {
       return res.status(400).json({ ok: false, error: err?.message || "Could not update seller mirror" });
+    }
+  });
+
+  // Official WhatsApp Business Cloud API Native CTA URL Button endpoints
+  app.get("/api/whatsapp/buttons-status", (_req, res) => {
+    const configured = Boolean(
+      (process.env.WHATSAPP_ACCESS_TOKEN || "").trim() &&
+        (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim()
+    );
+    return res.status(200).json({
+      configured,
+      mode: configured ? "cloud_api" : "link_only",
+    });
+  });
+
+  app.post("/api/whatsapp/send-product-buttons", async (req, res) => {
+    const authHeader = String(req.headers.authorization || "");
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!token) {
+      return res.status(401).json({ ok: false, error: "Sign in required." });
+    }
+    try {
+      await admin.auth().verifyIdToken(token);
+    } catch {
+      return res.status(401).json({ ok: false, error: "Invalid or expired session token." });
+    }
+
+    const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || "").trim();
+    const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
+    if (!accessToken || !phoneNumberId) {
+      return res.status(400).json({
+        ok: false,
+        configured: false,
+        error: "WhatsApp Business Cloud API credentials (WHATSAPP_ACCESS_TOKEN & WHATSAPP_PHONE_NUMBER_ID) are not configured on the server.",
+      });
+    }
+
+    const body = req.body || {};
+    const toDigits = normalizeNigerianWhatsAppDigits(String(body.toPhone || ""));
+    if (!toDigits || toDigits.length < 10 || toDigits.length > 15) {
+      return res.status(400).json({ ok: false, error: "Enter a valid WhatsApp phone number." });
+    }
+
+    const productId = String(body.productId || "").trim();
+    if (!productId || productId.length > 128) {
+      return res.status(400).json({ ok: false, error: "Missing product ID." });
+    }
+
+    const reqOrigin = String(body.origin || "").trim().replace(/\/+$/, "");
+    const safeOrigin = /^https:\/\//i.test(reqOrigin) ? reqOrigin : resolveShareOrigin(req);
+    const productName = String(body.productName || "Shopiversity Item").trim().slice(0, 120);
+    const priceNum = Math.floor(Math.max(0, Number(body.price || 0)));
+    const promoText = String(body.promoText || `Check out ${productName} on Shopiversity!`).trim().slice(0, 300);
+    const sellerId = String(body.sellerId || "").trim();
+    const buttonType = String(body.buttonType || "buy").toLowerCase();
+
+    let displayText = "Buy in Cart";
+    let targetUrl = `${safeOrigin}/product/${encodeURIComponent(productId)}?action=buy`;
+    if (buttonType === "show") {
+      displayText = "Show More";
+      targetUrl = `${safeOrigin}/product/${encodeURIComponent(productId)}`;
+    } else if (buttonType === "storefront" && sellerId) {
+      displayText = "Visit Storefront";
+      targetUrl = `${safeOrigin}/?seller=${encodeURIComponent(sellerId)}`;
+    }
+
+    const headerImageUrl = sanitizeShareOgImageUrl(
+      typeof body.imageUrl === "string" ? body.imageUrl : undefined,
+      safeOrigin,
+      productId
+    );
+
+    const interactivePayload: Record<string, any> = {
+      type: "cta_url",
+      header: {
+        type: "image",
+        image: { link: headerImageUrl },
+      },
+      body: {
+        text: `${promoText}\n\n${productName} — ₦${priceNum.toLocaleString()}`,
+      },
+      footer: {
+        text: "Shopiversity Campus Marketplace",
+      },
+      action: {
+        name: "cta_url",
+        parameters: {
+          display_text: displayText,
+          url: targetUrl,
+        },
+      },
+    };
+
+    try {
+      const metaRes = await axios.post(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+        {
+          messaging_product: "whatsapp",
+          to: toDigits,
+          type: "interactive",
+          interactive: interactivePayload,
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          timeout: 12000,
+        }
+      );
+      return res.status(200).json({
+        ok: true,
+        messageId: metaRes.data?.messages?.[0]?.id || null,
+        buttonLabel: displayText,
+      });
+    } catch (err: any) {
+      const apiMsg =
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        "Meta WhatsApp API rejected the button message.";
+      return res.status(502).json({ ok: false, error: apiMsg });
     }
   });
 

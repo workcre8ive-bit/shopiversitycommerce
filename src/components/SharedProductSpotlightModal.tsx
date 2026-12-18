@@ -10,6 +10,7 @@ import {
   Share2,
   MapPin,
   ArrowUpRight,
+  Store,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
@@ -19,6 +20,7 @@ import {
   getProductDiscountPercent,
   getProductDisplayTitle,
   getProductShareUrl,
+  getSellerStorefrontShareUrl,
 } from "../utils/productShareCard";
 import { cn } from "../lib/utils";
 
@@ -29,6 +31,7 @@ interface SharedProductSpotlightModalProps {
   onShowMore: (product: Product) => void;
   onBuyInCart: (product: Product) => void;
   onShare: (product: Product) => void;
+  onVisitStorefront?: (sellerId: string) => void;
 }
 
 export default function SharedProductSpotlightModal({
@@ -38,6 +41,7 @@ export default function SharedProductSpotlightModal({
   onShowMore,
   onBuyInCart,
   onShare,
+  onVisitStorefront,
 }: SharedProductSpotlightModalProps) {
   if (!product) return null;
 
@@ -55,6 +59,7 @@ export default function SharedProductSpotlightModal({
     "/placeholder-product.png";
   const showMoreUrl = getProductShareUrl(product.id, "show");
   const buyInCartUrl = getProductShareUrl(product.id, "buy");
+  const storefrontUrl = product.sellerId ? getSellerStorefrontShareUrl(product.sellerId) : "";
 
   return (
     <AnimatePresence>
@@ -270,6 +275,30 @@ export default function SharedProductSpotlightModal({
               </a>
             )}
           </div>
+          {product.sellerId && (
+            <a
+              href={storefrontUrl}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                if (onVisitStorefront) {
+                  onVisitStorefront(product.sellerId);
+                } else {
+                  window.dispatchEvent(
+                    new CustomEvent("view-seller-store", {
+                      detail: { sellerId: product.sellerId, previewSettings: null },
+                    })
+                  );
+                }
+              }}
+              title={`Visit storefront: ${storefrontUrl}`}
+              className="group relative h-11 w-full px-3 rounded-2xl bg-slate-900 dark:bg-white hover:opacity-90 text-white dark:text-slate-900 font-bold text-xs flex items-center justify-center gap-2 transition-all no-underline shadow-lg active:scale-[0.98]"
+            >
+              <Store className="w-4 h-4 shrink-0" />
+              <span className="truncate">Get to My Storefront</span>
+              <ArrowUpRight className="w-3.5 h-3.5 absolute top-1.5 right-1.5 opacity-75 group-hover:opacity-100 transition-opacity" />
+            </a>
+          )}
         </div>
         </motion.div>
       </div>

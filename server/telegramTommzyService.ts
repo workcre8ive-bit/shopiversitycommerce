@@ -87,23 +87,28 @@ export interface TelegramReplyMarkup {
 export function buildTelegramProductInlineKeyboard(
   origin: string,
   productId: string,
-  options?: { isOutOfStock?: boolean }
+  options?: { isOutOfStock?: boolean; sellerId?: string }
 ): TelegramReplyMarkup {
   const safeOrigin = String(origin || "https://shopiversity.app").replace(/\/+$/, "");
   const safeId = encodeURIComponent(String(productId || "").trim());
   const showMoreUrl = `${safeOrigin}/product/${safeId}`;
   const buyUrl = `${safeOrigin}/product/${safeId}?action=buy`;
-  return {
-    inline_keyboard: [
-      [
-        { text: "🔎 Show More ↗", url: showMoreUrl },
-        {
-          text: options?.isOutOfStock ? "Sold Out ↗" : "🛒 Buy in Cart ↗",
-          url: options?.isOutOfStock ? showMoreUrl : buyUrl,
-        },
-      ],
+  const rows: TelegramInlineKeyboardButton[][] = [
+    [
+      { text: "🔎 Show More ↗", url: showMoreUrl },
+      {
+        text: options?.isOutOfStock ? "Sold Out ↗" : "🛒 Buy in Cart ↗",
+        url: options?.isOutOfStock ? showMoreUrl : buyUrl,
+      },
     ],
-  };
+  ];
+  const safeSellerId = encodeURIComponent(String(options?.sellerId || "").trim());
+  if (safeSellerId) {
+    rows.push([
+      { text: "🏪 Get to My Storefront ↗", url: `${safeOrigin}/?seller=${safeSellerId}` },
+    ]);
+  }
+  return { inline_keyboard: rows };
 }
 
 export function buildTelegramProductPromoCaption(product: {
@@ -140,7 +145,9 @@ export function buildTelegramProductPromoCaption(product: {
     `${title} — ${priceLine}`,
     `${product.category || "Marketplace"}${product.condition ? ` • ${product.condition.toUpperCase()}` : ""}${seller}${promo}`,
     "",
-    isOutOfStock ? "Tap Show More below to check updates:" : "Tap Show More or Buy in Cart below to order fast!",
+    isOutOfStock
+      ? "Tap a button below to check updates or visit my storefront:"
+      : "Tap Show More, Buy in Cart, or Get to My Storefront below!",
   ].join("\n");
 }
 
