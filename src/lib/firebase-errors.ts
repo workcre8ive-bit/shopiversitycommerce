@@ -42,7 +42,8 @@ export function isFirestoreQuotaError(error: unknown): boolean {
     lower.includes("quota limit exceeded") ||
     lower.includes("quota exceeded") ||
     lower.includes("free daily read units") ||
-    lower.includes("resource-exhausted")
+    lower.includes("resource-exhausted") ||
+    lower.includes("resource_exhausted")
   );
 }
 

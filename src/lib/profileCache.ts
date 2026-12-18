@@ -96,8 +96,21 @@ export function getCachedProducts(): Product[] {
 
 export function setCachedProducts(products: Product[]): void {
   if (typeof window === "undefined" || !Array.isArray(products)) return;
+  const attempts = [60, 25, 10];
+  for (const count of attempts) {
+    try {
+      localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(products.slice(0, count)));
+      return;
+    } catch {
+      // Try fewer items if embedded base64 images exceed localStorage quota
+    }
+  }
   try {
-    localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(products.slice(0, 120)));
+    const compact = products.slice(0, 25).map((p) => ({
+      ...p,
+      imageUrls: Array.isArray(p.imageUrls) && p.imageUrls.length > 0 ? [p.imageUrls[0]] : p.imageUrls,
+    }));
+    localStorage.setItem(PRODUCTS_CACHE_KEY, JSON.stringify(compact));
   } catch {
     // Ignore storage errors
   }
@@ -159,8 +172,22 @@ function getScopedCache<T>(key: string): T[] {
 
 function setScopedCache<T>(key: string, items: T[], maxItems = 100): void {
   if (typeof window === "undefined" || !Array.isArray(items)) return;
+  const attempts = [maxItems, Math.min(maxItems, 30), Math.min(maxItems, 12)];
+  for (const count of attempts) {
+    try {
+      localStorage.setItem(key, JSON.stringify(items.slice(0, count)));
+      return;
+    } catch {
+      // Fallback to smaller payload if localStorage quota exceeded
+    }
+  }
   try {
-    localStorage.setItem(key, JSON.stringify(items.slice(0, maxItems)));
+    const compact = items.slice(0, 20).map((item: any) =>
+      item && typeof item === "object" && Array.isArray(item.imageUrls) && item.imageUrls.length > 1
+        ? { ...item, imageUrls: [item.imageUrls[0]] }
+        : item
+    );
+    localStorage.setItem(key, JSON.stringify(compact));
   } catch {
     // Ignore storage quota errors
   }

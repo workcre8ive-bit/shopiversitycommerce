@@ -136,7 +136,7 @@ import {
 
 import { motion, AnimatePresence } from "motion/react";
 import { cn, getOrderSellerHandoverPin, formatProductPickupAddress, sanitizeContactPhone, formatSellerDeliverySchedule, isLegacyCourierPlaceholderTimeline } from "../lib/utils";
-import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, OperationType, getFirestoreErrorMessage } from "../lib/firebase-errors";
+import { handleFirestoreError, handleListenerError, isFirestoreQuotaError, notifyFirestoreQuotaExceeded, FIRESTORE_QUOTA_EVENT, OperationType, getFirestoreErrorMessage } from "../lib/firebase-errors";
 import {
   getCachedUserProfile,
   getCachedSellerOrders,
@@ -214,6 +214,13 @@ export default function SellerDashboard({
     appNotifications ? appNotifications.slice(0, 5) : getCachedNotifications<AppNotification>(initialUid).slice(0, 5)
   );
   const [loading, setLoading] = React.useState(() => getCachedSellerProducts(initialUid).length === 0);
+  const [quotaExceeded, setQuotaExceeded] = React.useState(false);
+
+  React.useEffect(() => {
+    const handleQuota = () => setQuotaExceeded(true);
+    window.addEventListener(FIRESTORE_QUOTA_EVENT, handleQuota);
+    return () => window.removeEventListener(FIRESTORE_QUOTA_EVENT, handleQuota);
+  }, []);
   const [currentUser, setCurrentUser] = React.useState<UserProfile | null>(
     () => userProfile || getCachedUserProfile(initialUid)
   );
@@ -447,14 +454,14 @@ export default function SellerDashboard({
     const ordersQ = query(
       collection(db, "orders"),
       where("sellerId", "==", uid),
-      limit(100)
+      limit(50)
     );
 
     // Listen to seller's products (bounded to reduce daily reads)
     const productsQ = query(
       collection(db, "products"),
       where("sellerId", "==", uid),
-      limit(100)
+      limit(50)
     );
 
     const unsubscribeOrders = onSnapshot(ordersQ, (snapshot) => {
@@ -467,6 +474,7 @@ export default function SellerDashboard({
       setOrders(ordersData);
       setCachedSellerOrders(uid, ordersData);
     }, (error) => {
+      if (isFirestoreQuotaError(error)) setQuotaExceeded(true);
       handleListenerError(error, OperationType.GET, "orders", () => setLoading(false));
     });
 
@@ -480,6 +488,7 @@ export default function SellerDashboard({
       setCachedSellerProducts(uid, productsData);
       setLoading(false);
     }, (error) => {
+      if (isFirestoreQuotaError(error)) setQuotaExceeded(true);
       handleListenerError(error, OperationType.GET, "products", () => setLoading(false));
     });
 
@@ -487,7 +496,7 @@ export default function SellerDashboard({
     const analyticsQ = query(
       collection(db, "analytics"),
       where("sellerId", "==", uid),
-      limit(100)
+      limit(50)
     );
 
     const unsubscribeAnalytics = onSnapshot(analyticsQ, (snapshot) => {
@@ -1613,7 +1622,18 @@ export default function SellerDashboard({
                     >
                       <div className="space-y-4">
                         {nonDeletedListings.length === 0 ? (
-                          <EmptyState icon={Package} message="No products listed yet" />
+                          quotaExceeded ? (
+                            <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/25 text-center space-y-1">
+                              <p className="text-xs font-bold text-red-700 dark:text-red-300">
+                                Daily Database Read Quota Exceeded
+                              </p>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                Your live listings could not load because Firestore reached its free daily read limit. Resets tomorrow (midnight Pacific) or after upgrading the database tier.
+                              </p>
+                            </div>
+                          ) : (
+                            <EmptyState icon={Package} message="No products listed yet" />
+                          )
                         ) : (
                           nonDeletedListings.slice(0, 3).map((product, pIdx) => (
                             <ProductRow 
@@ -1891,8 +1911,16 @@ export default function SellerDashboard({
 
                 if (visibleProducts.length === 0) {
                   return (
-                    <div className="col-span-full py-20 text-center bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 transition-colors">
-                      {productActiveType === "drafts" ? (
+                    <div className="col-span-full py-20 text-center bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-100 dark:border-slate-800 transition-colors px-4">
+                      {quotaExceeded && products.length === 0 ? (
+                        <div className="max-w-md mx-auto space-y-2">
+                          <Package className="w-16 h-16 text-red-300 dark:text-red-800 mx-auto mb-2" />
+                          <h3 className="text-xl font-bold text-red-700 dark:text-red-300">Database Read Quota Reached</h3>
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            Your seller listings are saved in Firestore, but Firebase's free-tier daily read quota is exhausted right now. They will reload automatically after the daily reset (midnight Pacific) or once upgraded in Firebase Console.
+                          </p>
+                        </div>
+                      ) : productActiveType === "drafts" ? (
                         <>
                           <FileText className="w-16 h-16 text-slate-200 dark:text-slate-800 mx-auto mb-4" />
                           <h3 className="text-xl font-bold text-slate-900 dark:text-white">No drafts saved</h3>
@@ -1902,7 +1930,11 @@ export default function SellerDashboard({
                         <>
                           <Package className="w-16 h-16 text-slate-200 dark:text-slate-800 mx-auto mb-4" />
                           <h3 className="text-xl font-bold text-slate-900 dark:text-white">No items found</h3>
-                          <p className="text-sm text-slate-500">Try changing the category or list a new item.</p>
+                          <p className="text-sm text-slate-500">
+                            {stats.draftCount > 0 && productActiveType !== "drafts"
+                              ? `You have ${stats.draftCount} saved draft${stats.draftCount > 1 ? "s" : ""} — open the Drafts tab to publish.`
+                              : "Try changing the category or list a new item."}
+                          </p>
                         </>
                       )}
                     </div>
@@ -5919,7 +5951,7 @@ function AddProductForm({
     const fetchAllLogistics = async () => {
       setLoadingAllLogistics(true);
       try {
-        const qSnap = await getDocs(collection(db, "logistics_companies"));
+        const qSnap = await getDocs(query(collection(db, "logistics_companies"), limit(60)));
         const list: any[] = [];
         qSnap.forEach((doc) => {
           list.push({ id: doc.id, ...doc.data() });
@@ -5927,6 +5959,10 @@ function AddProductForm({
         const deduped = await filterActiveLogisticsCompanies(list);
         setAllLogisticsCompanies(deduped);
       } catch (err) {
+        if (isFirestoreQuotaError(err)) {
+          notifyFirestoreQuotaExceeded("logistics_companies");
+          return;
+        }
         console.error("Error fetching logistics companies for product form:", err);
       } finally {
         setLoadingAllLogistics(false);

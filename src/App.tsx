@@ -1866,7 +1866,7 @@ export default function App() {
       setProducts(cachedInitialProducts);
       setLoading(false);
     }
-    const productsQ = query(collection(db, "products"), limit(300)); 
+    const productsQ = query(collection(db, "products"), limit(80)); 
     const unsubscribeProducts = onSnapshot(productsQ, (snapshot) => {
       const productsData = Array.from(new Map(snapshot.docs.map(doc => {
         const d = { id: doc.id, ...doc.data() } as Product;
@@ -1930,8 +1930,8 @@ export default function App() {
     const fetchAllVendorStorefronts = async () => {
       try {
         const [roleSnap, activeRoleSnap] = await Promise.all([
-          getDocs(query(collection(db, "users"), where("role", "in", ["seller", "both"]))),
-          getDocs(query(collection(db, "users"), where("activeRole", "==", "seller"))).catch(() => ({ docs: [] } as any))
+          getDocs(query(collection(db, "users"), where("role", "in", ["seller", "both"]), limit(120))),
+          getDocs(query(collection(db, "users"), where("activeRole", "==", "seller"), limit(120))).catch(() => ({ docs: [] } as any))
         ]);
         if (isUnmounted) return;
         const mergedMap = new Map<string, UserProfile>();
@@ -3564,7 +3564,18 @@ export default function App() {
                         ))
                       ) : filteredProducts.length === 0 ? (
                         <div className="col-span-full py-20 text-center space-y-3">
-                          <p className="text-slate-500 font-bold uppercase tracking-widest text-xs">No items found</p>
+                          {firestoreQuotaExceeded && products.length === 0 ? (
+                            <div className="max-w-lg mx-auto p-5 rounded-2xl bg-red-500/10 dark:bg-red-950/40 border border-red-500/25 space-y-1.5">
+                              <p className="text-red-700 dark:text-red-300 font-bold uppercase tracking-wider text-xs">
+                                Marketplace Temporarily Paused — Daily Database Read Quota Exceeded
+                              </p>
+                              <p className="text-xs text-slate-600 dark:text-zinc-300">
+                                Firebase Firestore reached its free-tier daily read limit, so live products cannot load until quota resets (midnight Pacific) or the database plan is upgraded in Firebase Console.
+                              </p>
+                            </div>
+                          ) : (
+                            <p className="text-slate-500 font-bold uppercase tracking-widest text-xs">No items found</p>
+                          )}
                           {(filterSchool !== "All" || filterCategory !== "All" || filterCondition !== "All" || filterPriceRange !== "All" || searchQuery) && (
                             <button
                               type="button"

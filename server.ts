@@ -72,32 +72,55 @@ import { getTelegramVoicePipelineCapabilities } from "./server/telegramVoiceServ
 
 dotenv.config();
 
-const MODULE_GEMINI_API_KEY = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
+function getActiveGeminiApiKey(): string {
+  return (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
+}
 
-const sharedTommzyAi = MODULE_GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: MODULE_GEMINI_API_KEY,
+let cachedGeminiKey = "";
+let cachedSharedTommzyAi: GoogleGenAI | null = null;
+let cachedAudioAi: GoogleGenAI | null = null;
+let cachedLiveAi: GoogleGenAI | null = null;
+
+function ensureGeminiClients(): {
+  apiKey: string;
+  shared: GoogleGenAI | null;
+  audio: GoogleGenAI | null;
+  live: GoogleGenAI | null;
+} {
+  const activeKey = getActiveGeminiApiKey();
+  if (!activeKey) {
+    cachedGeminiKey = "";
+    cachedSharedTommzyAi = null;
+    cachedAudioAi = null;
+    cachedLiveAi = null;
+    return { apiKey: "", shared: null, audio: null, live: null };
+  }
+  if (activeKey !== cachedGeminiKey) {
+    cachedGeminiKey = activeKey;
+    cachedSharedTommzyAi = new GoogleGenAI({
+      apiKey: activeKey,
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-    })
-  : null;
-
-// Audio transcription (gemini-3.5-transcribe) & TTS (gemini-3.8-flash-lite-tts) require v1beta
-const audioAi = MODULE_GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: MODULE_GEMINI_API_KEY,
+    });
+    // Audio transcription (gemini-3.5-transcribe) & TTS (gemini-3.8-flash-lite-tts) require v1beta
+    cachedAudioAi = new GoogleGenAI({
+      apiKey: activeKey,
       apiVersion: "v1beta",
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-    })
-  : null;
-
-// Live API (BidiGenerateContent / gemini-4-live) requires v1beta
-const liveAi = MODULE_GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: MODULE_GEMINI_API_KEY,
+    });
+    // Live API (BidiGenerateContent / gemini-4-live) requires v1beta
+    cachedLiveAi = new GoogleGenAI({
+      apiKey: activeKey,
       apiVersion: "v1beta",
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-    })
-  : null;
+    });
+  }
+  return {
+    apiKey: activeKey,
+    shared: cachedSharedTommzyAi,
+    audio: cachedAudioAi,
+    live: cachedLiveAi,
+  };
+}
 
 export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -12326,7 +12349,8 @@ const FALLBACK_BANKS = [
       cleanPrompt.trim().split(/\s+/).length <= 7 &&
       !channelMem.awaitingDeleteDetails;
 
-    if (!sharedTommzyAi) {
+    const { shared: activeTommzyAi } = ensureGeminiClients();
+    if (!activeTommzyAi) {
       if (looksLikeBareDelete) {
         if (options?.channelKey) {
           appendChannelTurn(
@@ -12584,7 +12608,7 @@ WHEN TO CALL TOOLS:
       let finalText = "";
 
       for (let round = 0; round < 4; round++) {
-        const interaction: any = await sharedTommzyAi.interactions.create({
+        const interaction: any = await activeTommzyAi.interactions.create({
           model: "gemini-4-hydrogen",
           store: false,
           system_instruction: systemInstruction,
@@ -12904,11 +12928,12 @@ WHEN TO CALL TOOLS:
   }
 
   async function transcribeAudioWithTommzy(audioBase64: string, mimeType: string): Promise<string> {
-    if (!audioAi) {
+    const { audio: activeAudioAi } = ensureGeminiClients();
+    if (!activeAudioAi) {
       throw new Error("Audio transcription service is not configured yet.");
     }
     const cleanMime = String(mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
-    const interaction = await audioAi.interactions.create({
+    const interaction = await activeAudioAi.interactions.create({
       model: "gemini-3.5-transcribe",
       input: [
         {
@@ -12927,9 +12952,10 @@ WHEN TO CALL TOOLS:
   }
 
   async function synthesizeTommzySpeechWav(textToSpeak: string): Promise<string | null> {
-    if (!audioAi || !textToSpeak.trim()) return null;
+    const { audio: activeAudioAi } = ensureGeminiClients();
+    if (!activeAudioAi || !textToSpeak.trim()) return null;
     try {
-      const interaction = await audioAi.interactions.create({
+      const interaction = await activeAudioAi.interactions.create({
         model: "gemini-3.8-flash-lite-tts",
         input: [
           {
@@ -13505,11 +13531,12 @@ WHEN TO CALL TOOLS:
     },
     cb: LiveBridgeCallbacks
   ) {
-    if (!liveAi) {
+    const { live: activeLiveAi } = ensureGeminiClients();
+    if (!activeLiveAi) {
       throw new Error("Tommzy Live Voice engine is not configured.");
     }
     let sessionRef: any = null;
-    sessionRef = await liveAi.live.connect({
+    sessionRef = await activeLiveAi.live.connect({
       model: "gemini-4-live",
       config: {
         responseModalities: [Modality.AUDIO],
@@ -14894,7 +14921,7 @@ WHEN TO CALL TOOLS:
       },
       configFlags: {
         paystackConfigured: Boolean(PAYSTACK_SECRET_KEY && PAYSTACK_PUBLIC_KEY),
-        geminiConfigured: Boolean(MODULE_GEMINI_API_KEY),
+        geminiConfigured: Boolean(getActiveGeminiApiKey()),
         telegramBotConfigured: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim()),
         telegramAdminConfigured: Boolean((process.env.TELEGRAM_ADMIN_ID || "").trim()),
         telegramWebhookSecretConfigured: Boolean((process.env.TELEGRAM_WEBHOOK_SECRET || "").trim()),
@@ -14904,32 +14931,55 @@ WHEN TO CALL TOOLS:
   }
 
   // Telegram Bot Webhook for Private AI Admin Assistant Tommzy (@Tommzyshopiversitysmartbot)
-  app.get("/api/telegram/webhook", (_req, res) => {
+  app.get("/api/telegram/webhook", (req, res) => {
+    const botTokenConfigured = Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim());
+    const adminIdConfigured = Boolean((process.env.TELEGRAM_ADMIN_ID || "").trim());
+    const webhookSecretConfigured = Boolean((process.env.TELEGRAM_WEBHOOK_SECRET || "").trim());
+    const geminiConfigured = Boolean(getActiveGeminiApiKey());
+    const isVercelRuntime = process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV);
+    const missingKeys: string[] = [];
+    if (!botTokenConfigured) missingKeys.push("TELEGRAM_BOT_TOKEN");
+    if (!adminIdConfigured) missingKeys.push("TELEGRAM_ADMIN_ID");
+    if (!geminiConfigured) missingKeys.push("GEMINI_API_KEY");
+
     return res.status(200).json({
       ok: true,
       assistant: "Tommzy",
       botUsername: "@Tommzyshopiversitysmartbot",
+      environment: {
+        runtime: isVercelRuntime ? "vercel" : "aistudio_or_local",
+        vercelEnv: process.env.VERCEL_ENV || null,
+        host: req.get("host") || null,
+      },
       configured: {
-        telegramBotToken: Boolean((process.env.TELEGRAM_BOT_TOKEN || "").trim()),
-        telegramAdminId: Boolean((process.env.TELEGRAM_ADMIN_ID || "").trim()),
-        telegramWebhookSecret: Boolean((process.env.TELEGRAM_WEBHOOK_SECRET || "").trim()),
-        geminiApiKey: Boolean(MODULE_GEMINI_API_KEY),
+        telegramBotToken: botTokenConfigured,
+        telegramAdminId: adminIdConfigured,
+        telegramWebhookSecret: webhookSecretConfigured,
+        geminiApiKey: geminiConfigured,
         firebaseAdminSdk: isAdminDbAuthorized,
       },
-      voicePipeline: getTelegramVoicePipelineCapabilities(Boolean(MODULE_GEMINI_API_KEY)),
+      ...(missingKeys.length > 0
+        ? {
+            hint: isVercelRuntime
+              ? `Missing on this Vercel deployment (${process.env.VERCEL_ENV || "unknown"}): ${missingKeys.join(", ")}. Ensure each variable is saved for Production + Preview in Vercel Project Settings -> Environment Variables, then trigger a fresh Redeploy.`
+              : `You are viewing the AI Studio/local server (${req.get("host") || "localhost"}), which does not automatically inherit Vercel Environment Variables. Check /api/telegram/webhook on your deployed *.vercel.app domain after redeploying.`,
+          }
+        : {}),
+      voicePipeline: getTelegramVoicePipelineCapabilities(geminiConfigured),
     });
   });
 
   app.post("/api/telegram/webhook", async (req, res) => {
     try {
+      const { shared: activeTommzyAi, audio: activeAudioAi } = ensureGeminiClients();
       const result = await processTelegramWebhookUpdate({
         update: req.body,
         secretHeaderToken: req.headers["x-telegram-bot-api-secret-token"],
         botToken: process.env.TELEGRAM_BOT_TOKEN,
         configuredAdminId: process.env.TELEGRAM_ADMIN_ID,
         webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET,
-        geminiAi: sharedTommzyAi,
-        audioAi,
+        geminiAi: activeTommzyAi,
+        audioAi: activeAudioAi,
         dbCtx: buildTelegramAnalyticsDbContext(),
       });
       return res.status(result.httpStatus).json(result.body);
@@ -15141,7 +15191,8 @@ WHEN TO CALL TOOLS:
       sessionProductsContext = initialDataset.products;
       sessionPlatformHealth = initialDataset.platformHealth;
 
-      if (!liveAi) {
+      const { live: activeLiveAi } = ensureGeminiClients();
+      if (!activeLiveAi) {
         safeSend({ type: "error", message: "Tommzy Live Voice engine is not configured." });
         clientWs.close();
         return;
@@ -15221,7 +15272,7 @@ WHEN TO CALL TOOLS:
       ];
 
       try {
-        liveSession = await liveAi.live.connect({
+        liveSession = await activeLiveAi.live.connect({
           model: "gemini-4-live",
           config: {
             responseModalities: [Modality.AUDIO],
