@@ -15073,6 +15073,10 @@ WHEN TO CALL TOOLS:
       onAdminDbPermissionDenied: () => {
         isAdminDbAuthorized = false;
       },
+      isAdminDbQuotaBackedOff: () => Date.now() < firestoreQuotaBackoffUntil,
+      onAdminDbQuotaExceeded: (err: unknown) => {
+        recordFirestoreQuotaBackoff("TELEGRAM TOMMZY", err, 30 * 60 * 1000);
+      },
       cachedSnapshot: {
         updatedAt: tommzyCachedSnapshot.updatedAt,
         users: tommzyCachedSnapshot.users,
@@ -15345,6 +15349,8 @@ WHEN TO CALL TOOLS:
               : `You are viewing the AI Studio/local server (${req.get("host") || "localhost"}), which does not automatically inherit Vercel Environment Variables. Check /api/telegram/webhook on your deployed *.vercel.app domain after redeploying.`,
           }
         : {}),
+      aiModel: "gemini-helium",
+      aiFallbackModel: "gemini-4-hydrogen",
       voicePipeline: getTelegramVoicePipelineCapabilities(geminiConfigured),
     });
   });

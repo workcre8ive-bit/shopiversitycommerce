@@ -54,6 +54,8 @@ export interface AnalyticsDbContext {
   adminDb: Firestore | null;
   isAdminDbAuthorized: boolean;
   onAdminDbPermissionDenied?: () => void;
+  isAdminDbQuotaBackedOff?: () => boolean;
+  onAdminDbQuotaExceeded?: (err: unknown) => void;
   cachedSnapshot?: {
     updatedAt: string;
     users: AdminAiUserRecord[];
@@ -194,14 +196,54 @@ interface CollectionQueryResult {
 
 const PUBLIC_READ_COLLECTIONS = new Set(["users", "products", "reviews", "logistics_companies"]);
 
+function isFirestoreQuotaErrorLike(err: any): boolean {
+  const code = err?.code;
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    code === 8 ||
+    code === "resource-exhausted" ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("quota exceeded") ||
+    msg.includes("quota limit exceeded") ||
+    msg.includes("free daily read units")
+  );
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function queryCollectionSafe(
   ctx: AnalyticsDbContext,
   collectionName: string,
   maxDocs = 500
 ): Promise<CollectionQueryResult> {
+  if (ctx.isAdminDbQuotaBackedOff?.()) {
+    return {
+      docs: [],
+      source: "unavailable",
+      unavailableReason:
+        "Firestore daily free-tier read quota is temporarily exhausted; returning cached/available data.",
+    };
+  }
+
   if (ctx.adminDb && ctx.isAdminDbAuthorized) {
     try {
-      const snap = await ctx.adminDb.collection(collectionName).limit(maxDocs).get();
+      const snap = await withTimeout(
+        ctx.adminDb.collection(collectionName).limit(maxDocs).get(),
+        4000,
+        `Firestore ${collectionName} query`
+      );
       const docs = snap.docs.map((d) => ({
         id: d.id,
         data: (d.data() || {}) as Record<string, any>,
@@ -210,6 +252,15 @@ async function queryCollectionSafe(
     } catch (err: any) {
       const code = err?.code;
       const msg = String(err?.message || "");
+      if (isFirestoreQuotaErrorLike(err)) {
+        ctx.onAdminDbQuotaExceeded?.(err);
+        return {
+          docs: [],
+          source: "unavailable",
+          unavailableReason:
+            "Firestore daily free-tier read quota is currently exhausted (resets daily at midnight Pacific).",
+        };
+      }
       if (code === 7 || msg.toLowerCase().includes("permission_denied")) {
         ctx.onAdminDbPermissionDenied?.();
       } else {
@@ -227,6 +278,9 @@ async function queryCollectionSafe(
     const restRes = await fetchPublicCollectionViaRest(collectionName, maxDocs);
     if (!restRes.error || restRes.docs.length > 0) {
       return { docs: restRes.docs, source: "firestore_public_rest" };
+    }
+    if (isFirestoreQuotaErrorLike(restRes.error)) {
+      ctx.onAdminDbQuotaExceeded?.(restRes.error);
     }
     return {
       docs: [],

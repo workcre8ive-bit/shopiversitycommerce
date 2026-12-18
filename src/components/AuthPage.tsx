@@ -70,6 +70,7 @@ import {
   hasPendingVerifySync,
   setPendingVerifySync
 } from "../lib/profileCache";
+import { fetchCatalogMirror } from "../lib/catalogMirrorClient";
 import { compressImage } from "../lib/imageUtils";
 import AuthErrorModal, { AuthErrorModalProps } from "./AuthErrorModal";
 import { SCHOOL_TYPES, NIGERIAN_SCHOOLS } from "../constants/schools";
@@ -851,29 +852,65 @@ export default function AuthPage({
                 userDocExists = true;
                 userData = cached;
                 quotaFallbackUsed = true;
-              } else if (user.emailVerified || hasPendingVerifySync(user.uid) || isAdminEmailAddress(user.email || cleanEmail)) {
-                const chosenRole = typeof window !== "undefined" && sessionStorage.getItem("shopiversity_chosen_role") === "seller" ? "seller" : "buyer";
-                const resolvedAdmin = isAdminEmailAddress(user.email || cleanEmail);
-                userDocExists = true;
-                quotaFallbackUsed = true;
-                userData = {
-                  uid: user.uid,
-                  displayName: user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "Student"),
-                  username: generateSmartUsername(user.displayName || cleanEmail || "User"),
-                  email: (user.email || cleanEmail).toLowerCase(),
-                  phoneNumber: user.phoneNumber || "",
-                  role: resolvedAdmin ? "admin" : chosenRole,
-                  activeRole: resolvedAdmin ? "buyer" : chosenRole,
-                  isVerified: true,
-                  isSuspended: false,
-                  reportCount: 0,
-                  createdAt: user.metadata?.creationTime || new Date().toISOString(),
-                  profileCompleted: resolvedAdmin
-                } as UserProfile;
               } else {
-                setError("Daily database read quota reached, and no verified local session cache exists for this device yet. If you haven't verified your email, tap below or use Continue with Google.");
-                setLoading(false);
-                return;
+                let mirroredSeller: UserProfile | null = null;
+                try {
+                  const mirror = await fetchCatalogMirror({ sellerId: user.uid, includeAuth: true });
+                  mirroredSeller = mirror?.sellers?.find((s) => s.uid === user.uid) || null;
+                } catch {
+                  mirroredSeller = null;
+                }
+
+                const pendingVerifyingEmail =
+                  typeof window !== "undefined"
+                    ? (sessionStorage.getItem("shopiversity_verifying_email") || "").trim().toLowerCase()
+                    : "";
+                const isExplicitlyAwaitingOtp = Boolean(
+                  pendingVerifyingEmail && pendingVerifyingEmail === (user.email || cleanEmail).toLowerCase()
+                );
+
+                if (mirroredSeller) {
+                  userDocExists = true;
+                  quotaFallbackUsed = true;
+                  userData = {
+                    ...mirroredSeller,
+                    uid: user.uid,
+                    email: (mirroredSeller.email || user.email || cleanEmail).toLowerCase(),
+                    isVerified: true,
+                    isSuspended: false,
+                    role: mirroredSeller.role || "seller",
+                    activeRole: mirroredSeller.activeRole || "seller",
+                  } as UserProfile;
+                } else if (!isExplicitlyAwaitingOtp) {
+                  // Firebase Auth already verified the email + password. Allow sign-in using a local
+                  // session profile during Firestore daily read quota exhaustion (including Brevo-verified
+                  // email/password accounts whose Firebase auth emailVerified flag is false).
+                  const chosenRole =
+                    typeof window !== "undefined" && sessionStorage.getItem("shopiversity_chosen_role") === "seller"
+                      ? "seller"
+                      : "buyer";
+                  const resolvedAdmin = isAdminEmailAddress(user.email || cleanEmail);
+                  userDocExists = true;
+                  quotaFallbackUsed = true;
+                  userData = {
+                    uid: user.uid,
+                    displayName: user.displayName || (cleanEmail ? cleanEmail.split("@")[0] : "Student"),
+                    username: generateSmartUsername(user.displayName || cleanEmail || "User"),
+                    email: (user.email || cleanEmail).toLowerCase(),
+                    phoneNumber: user.phoneNumber || "",
+                    role: resolvedAdmin ? "admin" : chosenRole,
+                    activeRole: resolvedAdmin ? "buyer" : chosenRole,
+                    isVerified: true,
+                    isSuspended: false,
+                    reportCount: 0,
+                    createdAt: user.metadata?.creationTime || new Date().toISOString(),
+                    profileCompleted: resolvedAdmin,
+                  } as UserProfile;
+                } else {
+                  setError("Please complete your 6-digit email verification code first before signing in.");
+                  setLoading(false);
+                  return;
+                }
               }
             } else {
               setError(getFirestoreErrorMessage(profileReadErr) || "Unable to load your account profile right now. Please try again.");
@@ -2353,31 +2390,50 @@ export default function AuthPage({
         } else if (!isInLoginMode) {
           // New Google signup during quota limit: proceed with local cache + pending sync
           userDocExists = false;
-        } else if (user.emailVerified || hasPendingVerifySync(user.uid) || isAdminEmailAddress(cleanGoogleEmail)) {
-          const chosenRole = typeof window !== "undefined" && sessionStorage.getItem("shopiversity_chosen_role") === "seller" ? "seller" : "buyer";
-          const resolvedAdmin = isAdminEmailAddress(cleanGoogleEmail);
-          userDocExists = true;
-          userDocData = {
-            uid: user.uid,
-            displayName: user.displayName || "Shopiversity Member",
-            username: generateSmartUsername(user.displayName || "User"),
-            email: cleanGoogleEmail,
-            phoneNumber: user.phoneNumber || "",
-            role: resolvedAdmin ? "admin" : chosenRole,
-            activeRole: resolvedAdmin ? "buyer" : chosenRole,
-            isVerified: true,
-            isSuspended: false,
-            reportCount: 0,
-            createdAt: user.metadata?.creationTime || new Date().toISOString(),
-            profileCompleted: resolvedAdmin,
-            authProvider: "google",
-            isGoogleAccount: true,
-            hasPassword: false
-          };
         } else {
-          setError(getFirestoreErrorMessage(userDocLookupError) || "Unable to verify your profile with the database right now. Please try again.");
-          setLoading(false);
-          return;
+          let mirroredSeller: UserProfile | null = null;
+          try {
+            const mirror = await fetchCatalogMirror({ sellerId: user.uid, includeAuth: true });
+            mirroredSeller = mirror?.sellers?.find((s) => s.uid === user.uid) || null;
+          } catch {
+            mirroredSeller = null;
+          }
+          if (mirroredSeller) {
+            userDocExists = true;
+            userDocData = {
+              ...mirroredSeller,
+              uid: user.uid,
+              email: cleanGoogleEmail || (mirroredSeller.email || "").toLowerCase(),
+              isVerified: true,
+              isSuspended: false,
+              authProvider: "google",
+              isGoogleAccount: true,
+            };
+          } else {
+            const chosenRole =
+              typeof window !== "undefined" && sessionStorage.getItem("shopiversity_chosen_role") === "seller"
+                ? "seller"
+                : "buyer";
+            const resolvedAdmin = isAdminEmailAddress(cleanGoogleEmail);
+            userDocExists = true;
+            userDocData = {
+              uid: user.uid,
+              displayName: user.displayName || "Shopiversity Member",
+              username: generateSmartUsername(user.displayName || "User"),
+              email: cleanGoogleEmail,
+              phoneNumber: user.phoneNumber || "",
+              role: resolvedAdmin ? "admin" : chosenRole,
+              activeRole: resolvedAdmin ? "buyer" : chosenRole,
+              isVerified: true,
+              isSuspended: false,
+              reportCount: 0,
+              createdAt: user.metadata?.creationTime || new Date().toISOString(),
+              profileCompleted: resolvedAdmin,
+              authProvider: "google",
+              isGoogleAccount: true,
+              hasPassword: false,
+            };
+          }
         }
       } else {
         setError(getFirestoreErrorMessage(userDocLookupError) || "Unable to verify your profile with the database right now. Please try again.");
@@ -2386,13 +2442,15 @@ export default function AuthPage({
       }
     }
 
-    try {
-      const logisticsCompanyDoc = await getDoc(doc(db, "logistics_companies", user.uid));
-      if (logisticsCompanyDoc.exists()) {
-        isLogisticsEmail = true;
+    if (!userDocLookupError) {
+      try {
+        const logisticsCompanyDoc = await getDoc(doc(db, "logistics_companies", user.uid));
+        if (logisticsCompanyDoc.exists()) {
+          isLogisticsEmail = true;
+        }
+      } catch (e) {
+        console.warn("Google logistics check notice:", e);
       }
-    } catch (e) {
-      console.warn("Google logistics check notice:", e);
     }
 
     const isDedicatedLogisticsUser = isLogisticsEmail || (userDocExists && (userDocData?.role === "logistics" || userDocData?.state === "Logistics Partner") && userDocData?.role !== "buyer" && userDocData?.role !== "seller" && userDocData?.role !== "both");
@@ -2763,6 +2821,14 @@ export default function AuthPage({
       } else if (errorCode === "auth/unauthorized-domain") {
         const host = window.location.hostname;
         setError(`Google Sign-In blocked: Please add "${host}" to Firebase Console > Authentication > Settings > Authorized Domains.`);
+      } else if (errorCode === "auth/network-request-failed") {
+        setError("Network error while connecting to Google Sign-In. Please check your internet connection and try again.");
+      } else if (errorCode === "auth/operation-not-allowed") {
+        setError("Google Sign-In is currently disabled in Firebase Authentication settings. Please sign in with email & password.");
+      } else if (errorCode === "auth/account-exists-with-different-credential") {
+        setError("This email is already registered with a password. Please sign in using Email & Password.");
+      } else if (errorCode === "auth/internal-error") {
+        setError("Google Sign-In hit a temporary browser error. Try opening in a full browser tab or sign in with Email & Password.");
       } else {
         console.error("Google Sign-In Error:", err);
         setError(err.message || "Google Sign-In failed. Please try signing in with email & password.");

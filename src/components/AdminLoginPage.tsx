@@ -5,6 +5,8 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { auth, db, googleProvider } from "../firebase";
 import { isAdminEmailAddress } from "../constants/admins";
 import { ensurePrimaryAdminUnbanned } from "../utils/adminUnban";
+import { isFirestoreQuotaError } from "../lib/firebase-errors";
+import { getCachedUserProfile, setCachedUserProfile } from "../lib/profileCache";
 import { UserProfile } from "../types";
 
 interface AdminLoginPageProps {
@@ -38,43 +40,78 @@ export default function AdminLoginPage({
 
       // Ensure admin profile exists and has no active seller/account bans
       const userRef = doc(db, "users", user.uid);
-      const snap = await getDoc(userRef).catch(() => null);
       let profileData: UserProfile;
+      let readQuotaLimited = false;
 
-      if (snap && snap.exists()) {
-        profileData = { uid: user.uid, id: user.uid, ...(snap.data() as any) };
-      } else {
-        profileData = {
-          uid: user.uid,
-          displayName: user.displayName || "Administrator",
-          username: "administrator",
-          email: signedEmail,
-          phoneNumber: user.phoneNumber || "",
-          role: "admin",
-          activeRole: "seller",
-          strikeCount: 0,
-          reportCount: 0,
-          isVerified: true,
-          isSuspended: false,
-          uniqueCode: `USR-${user.uid.substring(0, 6).toUpperCase()}`,
-          createdAt: user.metadata?.creationTime || new Date().toISOString(),
-          profileCompleted: true,
-          authProvider: "google",
-          isGoogleAccount: true,
-          hasPassword: false
-        };
-        await setDoc(userRef, profileData, { merge: true }).catch(() => {});
+      try {
+        const snap = await getDoc(userRef);
+        if (snap.exists()) {
+          profileData = { uid: user.uid, id: user.uid, ...(snap.data() as any) };
+        } else {
+          profileData = {
+            uid: user.uid,
+            displayName: user.displayName || "Administrator",
+            username: "administrator",
+            email: signedEmail,
+            phoneNumber: user.phoneNumber || "",
+            role: "admin",
+            activeRole: "seller",
+            strikeCount: 0,
+            reportCount: 0,
+            isVerified: true,
+            isSuspended: false,
+            uniqueCode: `USR-${user.uid.substring(0, 6).toUpperCase()}`,
+            createdAt: user.metadata?.creationTime || new Date().toISOString(),
+            profileCompleted: true,
+            authProvider: "google",
+            isGoogleAccount: true,
+            hasPassword: false
+          };
+          await setDoc(userRef, profileData, { merge: true }).catch(() => {});
+        }
+      } catch (readErr) {
+        readQuotaLimited = isFirestoreQuotaError(readErr);
+        const cached = getCachedUserProfile(user.uid);
+        if (cached) {
+          profileData = { ...cached, role: "admin", isVerified: true, isSuspended: false };
+        } else {
+          profileData = {
+            uid: user.uid,
+            displayName: user.displayName || "Administrator",
+            username: "administrator",
+            email: signedEmail,
+            phoneNumber: user.phoneNumber || "",
+            role: "admin",
+            activeRole: "seller",
+            strikeCount: 0,
+            reportCount: 0,
+            isVerified: true,
+            isSuspended: false,
+            uniqueCode: `USR-${user.uid.substring(0, 6).toUpperCase()}`,
+            createdAt: user.metadata?.creationTime || new Date().toISOString(),
+            profileCompleted: true,
+            authProvider: "google",
+            isGoogleAccount: true,
+            hasPassword: false
+          };
+        }
       }
 
-      const cleanProfile = (await ensurePrimaryAdminUnbanned(profileData)) || profileData;
+      const cleanProfile = readQuotaLimited
+        ? profileData
+        : (await ensurePrimaryAdminUnbanned(profileData)) || profileData;
+      setCachedUserProfile(cleanProfile);
       onAuthenticated(cleanProfile);
     } catch (err: any) {
-      if (err?.code === "auth/popup-closed-by-user") {
+      if (err?.code === "auth/popup-closed-by-user" || err?.code === "auth/cancelled-popup-request") {
         setError("Sign-in window was closed before completing authentication.");
       } else if (err?.code === "auth/popup-blocked") {
-        setError("Pop-up blocked by your browser. Allow pop-ups and try again.");
+        setError("Pop-up blocked by your browser or embedded frame. Open in a full tab or allow pop-ups and try again.");
+      } else if (err?.code === "auth/unauthorized-domain") {
+        const host = typeof window !== "undefined" ? window.location.hostname : "this domain";
+        setError(`Google Sign-In blocked: add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`);
       } else {
-        setError("Google sign-in failed. Please try again.");
+        setError(err?.message || "Google sign-in failed. Please try again.");
       }
     } finally {
       setLoading(false);

@@ -257,6 +257,33 @@ function persistSessionsToDisk(store: Record<string, TelegramSessionTurn[]>): vo
   }
 }
 
+function isQuotaErrorLike(err: any): boolean {
+  const code = err?.code;
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    code === 8 ||
+    code === "resource-exhausted" ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("quota exceeded") ||
+    msg.includes("quota limit exceeded") ||
+    msg.includes("free daily read units")
+  );
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function loadAdminTelegramHistory(
   sessionKey: string,
   dbCtx: AnalyticsDbContext
@@ -264,9 +291,13 @@ export async function loadAdminTelegramHistory(
   const localStore = loadSessionsFromDisk();
   const localTurns = Array.isArray(localStore[sessionKey]) ? localStore[sessionKey] : [];
 
-  if (dbCtx.adminDb && dbCtx.isAdminDbAuthorized) {
+  if (dbCtx.adminDb && dbCtx.isAdminDbAuthorized && !dbCtx.isAdminDbQuotaBackedOff?.()) {
     try {
-      const snap = await dbCtx.adminDb.collection("telegram_admin_sessions").doc(sessionKey).get();
+      const snap = await withTimeout(
+        dbCtx.adminDb.collection("telegram_admin_sessions").doc(sessionKey).get(),
+        2500,
+        "Load Telegram history"
+      );
       if (snap.exists) {
         const data = snap.data() || {};
         if (Array.isArray(data.turns)) {
@@ -279,7 +310,9 @@ export async function loadAdminTelegramHistory(
         }
       }
     } catch (err: any) {
-      if (err?.code === 7 || String(err?.message || "").toLowerCase().includes("permission_denied")) {
+      if (isQuotaErrorLike(err)) {
+        dbCtx.onAdminDbQuotaExceeded?.(err);
+      } else if (err?.code === 7 || String(err?.message || "").toLowerCase().includes("permission_denied")) {
         dbCtx.onAdminDbPermissionDenied?.();
       }
     }
@@ -299,21 +332,27 @@ export async function saveAdminTelegramTurns(
   localStore[sessionKey] = next;
   persistSessionsToDisk(localStore);
 
-  if (dbCtx.adminDb && dbCtx.isAdminDbAuthorized) {
+  if (dbCtx.adminDb && dbCtx.isAdminDbAuthorized && !dbCtx.isAdminDbQuotaBackedOff?.()) {
     try {
-      await dbCtx.adminDb
-        .collection("telegram_admin_sessions")
-        .doc(sessionKey)
-        .set(
-          {
-            sessionKey,
-            turns: next,
-            updatedAt: new Date().toISOString(),
-          },
-          { merge: true }
-        );
+      await withTimeout(
+        dbCtx.adminDb
+          .collection("telegram_admin_sessions")
+          .doc(sessionKey)
+          .set(
+            {
+              sessionKey,
+              turns: next,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          ),
+        2500,
+        "Save Telegram history"
+      );
     } catch (err: any) {
-      if (err?.code === 7 || String(err?.message || "").toLowerCase().includes("permission_denied")) {
+      if (isQuotaErrorLike(err)) {
+        dbCtx.onAdminDbQuotaExceeded?.(err);
+      } else if (err?.code === 7 || String(err?.message || "").toLowerCase().includes("permission_denied")) {
         dbCtx.onAdminDbPermissionDenied?.();
       }
     }
@@ -451,28 +490,40 @@ export async function claimTelegramUpdateId(
   }
   persistDedupToDisk();
 
-  if (dbCtx.adminDb && dbCtx.isAdminDbAuthorized) {
+  if (dbCtx.adminDb && dbCtx.isAdminDbAuthorized && !dbCtx.isAdminDbQuotaBackedOff?.()) {
     try {
-      await dbCtx.adminDb
-        .collection("telegram_processed_updates")
-        .doc(`tg_${updateId}`)
-        .create({
-          updateId,
-          processedAt: new Date().toISOString(),
-        });
+      await withTimeout(
+        dbCtx.adminDb
+          .collection("telegram_processed_updates")
+          .doc(`tg_${updateId}`)
+          .create({
+            updateId,
+            processedAt: new Date().toISOString(),
+          }),
+        2500,
+        "Claim Telegram update"
+      );
     } catch (err: any) {
       const code = err?.code;
       const msg = String(err?.message || "").toLowerCase();
       if (code === 6 || msg.includes("already exists") || msg.includes("already_exists")) {
         return { isNew: false };
       }
-      if (code === 7 || msg.includes("permission_denied")) {
+      if (isQuotaErrorLike(err)) {
+        dbCtx.onAdminDbQuotaExceeded?.(err);
+      } else if (code === 7 || msg.includes("permission_denied")) {
         dbCtx.onAdminDbPermissionDenied?.();
       }
     }
   }
 
   return { isNew: true };
+}
+
+function releaseTelegramUpdateId(updateId: number): void {
+  if (!Number.isInteger(updateId) || updateId <= 0) return;
+  processedUpdateIdsMemory.delete(updateId);
+  persistDedupToDisk();
 }
 
 export function splitTelegramMessageChunks(text: string, maxLen = 3900): string[] {
@@ -708,113 +759,138 @@ STRICT SECURITY RULES (NON-NEGOTIABLE):
     },
   ];
 
-  try {
-    let finalText = "";
+  const candidateModels = ["gemini-helium", "gemini-4-hydrogen"];
+  let lastModelError: any = null;
 
-    for (let round = 0; round < 5; round++) {
-      const interaction: any = await geminiAi.interactions.create({
-        model: "gemini-4-hydrogen",
-        store: false,
-        system_instruction: systemInstruction,
-        input: inputHistory,
-        tools,
-      });
+  for (const modelName of candidateModels) {
+    const attemptInput: any[] = [...inputHistory];
+    const attemptTools: string[] = [];
+    try {
+      let finalText = "";
 
-      const steps: any[] = Array.isArray(interaction.steps) ? interaction.steps : [];
-      const functionCalls = steps.filter((s) => s && s.type === "function_call");
+      for (let round = 0; round < 5; round++) {
+        const interaction: any = await geminiAi.interactions.create({
+          model: modelName,
+          store: false,
+          system_instruction: systemInstruction,
+          input: attemptInput,
+          tools,
+        });
 
-      if (functionCalls.length === 0) {
-        finalText = String(interaction.output_text || "").trim();
-        break;
-      }
+        const steps: any[] = Array.isArray(interaction.steps) ? interaction.steps : [];
+        const functionCalls = steps.filter((s) => s && s.type === "function_call");
 
-      const resultSteps: any[] = [];
-      for (const call of functionCalls) {
-        const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
-        toolsUsed.push(String(call.name || "unknown"));
-
-        let toolOutput: any;
-        try {
-          switch (call.name) {
-            case "get_executive_overview":
-              toolOutput = await queryExecutiveOverview(dbCtx);
-              break;
-            case "get_user_registration_stats":
-              toolOutput = await queryUserRegistrationAnalytics(dbCtx, {
-                roleFilter: typeof args.roleFilter === "string" ? args.roleFilter : undefined,
-                limit: typeof args.limit === "number" ? args.limit : undefined,
-              });
-              break;
-            case "get_vendor_performance":
-              toolOutput = await queryVendorPerformanceAnalytics(dbCtx, {
-                onlyUnverified: Boolean(args.onlyUnverified),
-                limit: typeof args.limit === "number" ? args.limit : undefined,
-              });
-              break;
-            case "get_product_listings_report":
-              toolOutput = await queryProductListingsAnalytics(dbCtx, {
-                sortBy: typeof args.sortBy === "string" ? args.sortBy : undefined,
-                category: typeof args.category === "string" ? args.category : undefined,
-                limit: typeof args.limit === "number" ? args.limit : undefined,
-              });
-              break;
-            case "get_orders_and_delivery_stats":
-              toolOutput = await queryOrderAndDeliveryAnalytics(dbCtx);
-              break;
-            case "get_revenue_and_payments_stats":
-              toolOutput = await queryRevenueAndPaymentAnalytics(dbCtx);
-              break;
-            case "get_customer_activity_and_support":
-              toolOutput = await queryCustomerActivityAndSupport(dbCtx);
-              break;
-            case "get_website_health_and_errors":
-              toolOutput = await queryWebsiteHealthAndErrors(dbCtx);
-              break;
-            default:
-              toolOutput = { error: `Unknown tool "${call.name}"` };
-          }
-        } catch (toolErr: any) {
-          toolOutput = {
-            available: false,
-            error: toolErr?.message || "Failed to execute administrative analytics query.",
-          };
+        if (functionCalls.length === 0) {
+          finalText = String(interaction.output_text || "").trim();
+          break;
         }
 
-        resultSteps.push({
-          type: "function_result" as const,
-          call_id: call.id,
-          name: call.name,
-          result: JSON.stringify(toolOutput),
-        });
+        const resultSteps: any[] = [];
+        for (const call of functionCalls) {
+          const args = call.arguments && typeof call.arguments === "object" ? call.arguments : {};
+          attemptTools.push(String(call.name || "unknown"));
+
+          let toolOutput: any;
+          try {
+            switch (call.name) {
+              case "get_executive_overview":
+                toolOutput = await queryExecutiveOverview(dbCtx);
+                break;
+              case "get_user_registration_stats":
+                toolOutput = await queryUserRegistrationAnalytics(dbCtx, {
+                  roleFilter: typeof args.roleFilter === "string" ? args.roleFilter : undefined,
+                  limit: typeof args.limit === "number" ? args.limit : undefined,
+                });
+                break;
+              case "get_vendor_performance":
+                toolOutput = await queryVendorPerformanceAnalytics(dbCtx, {
+                  onlyUnverified: Boolean(args.onlyUnverified),
+                  limit: typeof args.limit === "number" ? args.limit : undefined,
+                });
+                break;
+              case "get_product_listings_report":
+                toolOutput = await queryProductListingsAnalytics(dbCtx, {
+                  sortBy: typeof args.sortBy === "string" ? args.sortBy : undefined,
+                  category: typeof args.category === "string" ? args.category : undefined,
+                  limit: typeof args.limit === "number" ? args.limit : undefined,
+                });
+                break;
+              case "get_orders_and_delivery_stats":
+                toolOutput = await queryOrderAndDeliveryAnalytics(dbCtx);
+                break;
+              case "get_revenue_and_payments_stats":
+                toolOutput = await queryRevenueAndPaymentAnalytics(dbCtx);
+                break;
+              case "get_customer_activity_and_support":
+                toolOutput = await queryCustomerActivityAndSupport(dbCtx);
+                break;
+              case "get_website_health_and_errors":
+                toolOutput = await queryWebsiteHealthAndErrors(dbCtx);
+                break;
+              default:
+                toolOutput = { error: `Unknown tool "${call.name}"` };
+            }
+          } catch (toolErr: any) {
+            toolOutput = {
+              available: false,
+              error: toolErr?.message || "Failed to execute administrative analytics query.",
+            };
+          }
+
+          resultSteps.push({
+            type: "function_result" as const,
+            call_id: call.id,
+            name: call.name,
+            result: JSON.stringify(toolOutput),
+          });
+        }
+
+        attemptInput.push(...steps, ...resultSteps);
       }
 
-      inputHistory.push(...steps, ...resultSteps);
-    }
+      if (!finalText) {
+        finalText =
+          "I checked the requested Shopiversity data, but could not synthesize a summary right now. Please try rephrasing your question.";
+      }
 
-    if (!finalText) {
-      finalText =
-        "I checked the requested Shopiversity data, but could not synthesize a summary right now. Please try rephrasing your question.";
+      return {
+        answer: finalText,
+        provider: modelName,
+        toolsUsed: Array.from(new Set(attemptTools)),
+      };
+    } catch (err: any) {
+      lastModelError = err;
+      toolsUsed.push(...attemptTools);
+      const status = Number(err?.status || err?.response?.status || 0);
+      const msg = String(err?.message || "").toLowerCase();
+      const shouldRetryFallback =
+        status === 429 ||
+        status === 500 ||
+        status === 503 ||
+        status === 504 ||
+        msg.includes("rate limit") ||
+        msg.includes("high demand") ||
+        msg.includes("overloaded") ||
+        msg.includes("temporarily unavailable");
+      if (!shouldRetryFallback) {
+        break;
+      }
+      console.warn(`[TOMMZY TELEGRAM] Model ${modelName} failed (${status || "transient"}), trying fallback model...`);
     }
-
-    return {
-      answer: finalText,
-      provider: "gemini-4-hydrogen",
-      toolsUsed: Array.from(new Set(toolsUsed)),
-    };
-  } catch (err: any) {
-    recordServerRuntimeError({
-      route: "/api/telegram/webhook",
-      method: "GEMINI",
-      status: 500,
-      message: err?.message || "Gemini interactions failure",
-    });
-    return {
-      answer:
-        "I hit a temporary issue while contacting Gemini AI to analyze your request. Please try again in a moment.",
-      provider: "gemini-error-fallback",
-      toolsUsed,
-    };
   }
+
+  recordServerRuntimeError({
+    route: "/api/telegram/webhook",
+    method: "GEMINI",
+    status: Number(lastModelError?.status || 500),
+    message: lastModelError?.message || "Gemini interactions failure",
+  });
+  return {
+    answer:
+      "I hit a temporary issue while contacting Gemini AI to analyze your request. Please try again in a moment.",
+    provider: "gemini-error-fallback",
+    toolsUsed: Array.from(new Set(toolsUsed)),
+  };
 }
 
 export async function processTelegramWebhookUpdate(params: {
@@ -861,21 +937,26 @@ export async function processTelegramWebhookUpdate(params: {
   }
 
   const cleanBotToken = String(botToken || "").trim();
+  const cleanAdminId = String(configuredAdminId || "").trim();
   const updateId = Number(update.update_id);
 
-  // 2. Duplicate Webhook Prevention
-  if (Number.isInteger(updateId) && updateId > 0) {
-    const dedup = await claimTelegramUpdateId(updateId, dbCtx);
-    if (!dedup.isNew) {
-      return {
-        httpStatus: 200,
-        body: { ok: true, status: "deduplicated", message: "Duplicate update ignored." },
-      };
-    }
+  // 2. Verify required server configuration BEFORE claiming update_id (prevents hanging or poisoning dedup cache)
+  if (!cleanBotToken || !cleanAdminId || !/^\d+$/.test(cleanAdminId)) {
+    const missing: string[] = [];
+    if (!cleanBotToken) missing.push("TELEGRAM_BOT_TOKEN");
+    if (!cleanAdminId || !/^\d+$/.test(cleanAdminId)) missing.push("TELEGRAM_ADMIN_ID");
+    return {
+      httpStatus: 200,
+      body: {
+        ok: false,
+        status: "bot_misconfigured",
+        message: `Server missing or invalid Telegram configuration: ${missing.join(", ")}.`,
+      },
+    };
   }
 
   // 3. Strict TELEGRAM_ADMIN_ID Authorization
-  const adminCheck = verifyTelegramAdminIdentity(update, configuredAdminId);
+  const adminCheck = verifyTelegramAdminIdentity(update, cleanAdminId);
   if (!adminCheck.authorized) {
     if (!adminCheck.isBotSender && adminCheck.chatId && cleanBotToken) {
       // Politely reject unauthorized human senders once and return HTTP 200 so Telegram stops retrying
@@ -897,16 +978,18 @@ export async function processTelegramWebhookUpdate(params: {
     };
   }
 
-  if (!cleanBotToken) {
-    return {
-      httpStatus: 500,
-      body: {
-        ok: false,
-        status: "bot_misconfigured",
-        message: "TELEGRAM_BOT_TOKEN is not configured on the server.",
-      },
-    };
+  // 4. Duplicate Webhook Prevention (timeout-safe and quota-aware)
+  if (Number.isInteger(updateId) && updateId > 0) {
+    const dedup = await claimTelegramUpdateId(updateId, dbCtx);
+    if (!dedup.isNew) {
+      return {
+        httpStatus: 200,
+        body: { ok: true, status: "deduplicated", message: "Duplicate update ignored." },
+      };
+    }
   }
+
+  try {
 
   const msg = update.message || update.edited_message;
   const replyToId = msg?.message_id;
@@ -1048,16 +1131,20 @@ export async function processTelegramWebhookUpdate(params: {
     }
   }
 
-  return {
-    httpStatus: 200,
-    body: {
-      ok: true,
-      status: "processed",
-      provider: aiResult.provider,
-      replyPreview: finalReply.slice(0, 180),
-      voiceTranscribed,
-      voiceReplySent,
-      toolsUsed: aiResult.toolsUsed,
-    },
-  };
+    return {
+      httpStatus: 200,
+      body: {
+        ok: true,
+        status: "processed",
+        provider: aiResult.provider,
+        replyPreview: finalReply.slice(0, 180),
+        voiceTranscribed,
+        voiceReplySent,
+        toolsUsed: aiResult.toolsUsed,
+      },
+    };
+  } catch (unexpectedErr) {
+    releaseTelegramUpdateId(updateId);
+    throw unexpectedErr;
+  }
 }
