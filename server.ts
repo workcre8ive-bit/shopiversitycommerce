@@ -66,6 +66,7 @@ import {
 import { processTelegramWebhookUpdate } from "./server/telegramTommzyService.js";
 import {
   AnalyticsDbContext,
+  getLastFirestoreAnalyticsDiagnostic,
   recordServerRuntimeError,
 } from "./server/shopiversityAnalyticsService.js";
 import { getTelegramVoicePipelineCapabilities } from "./server/telegramVoiceService.js";
@@ -2498,12 +2499,16 @@ ${trimmed}
 
   function isFirestoreQuotaErrorLike(err: any): boolean {
     const code = err?.code;
-    const msg = String(err?.message || "").toLowerCase();
+    const httpStatus = Number(err?.response?.status || 0);
+    const msg = String(err?.message || err || "").toLowerCase();
     return (
       code === 8 ||
       code === 429 ||
+      httpStatus === 429 ||
       err?.status === "RESOURCE_EXHAUSTED" ||
       msg.includes("resource_exhausted") ||
+      msg.includes("status code 429") ||
+      msg.includes("too many requests") ||
       msg.includes("quota exceeded") ||
       msg.includes("quota limit exceeded") ||
       msg.includes("free daily read units") ||
@@ -8765,9 +8770,9 @@ const FALLBACK_BANKS = [
           admin.initializeApp({ projectId: config.projectId });
         }
       }
-      firebaseAdminDb = config.firestoreDatabaseId 
-        ? getFirestore(config.firestoreDatabaseId)
-        : getFirestore();
+      firebaseAdminDb = config.firestoreDatabaseId && config.firestoreDatabaseId !== "(default)"
+        ? getFirestore(admin.app(), config.firestoreDatabaseId)
+        : getFirestore(admin.app());
       if (isAdminDbAuthorized) {
         console.log("Firebase Admin SDK initialized successfully with credentials for project", config.projectId);
       } else {
@@ -15326,33 +15331,43 @@ WHEN TO CALL TOOLS:
     if (!adminIdConfigured) missingKeys.push("TELEGRAM_ADMIN_ID");
     if (!geminiConfigured) missingKeys.push("GEMINI_API_KEY");
 
-    return res.status(200).json({
-      ok: true,
-      assistant: "Tommzy",
-      botUsername: "@Tommzyshopiversitysmartbot",
-      environment: {
-        runtime: isVercelRuntime ? "vercel" : "aistudio_or_local",
-        vercelEnv: process.env.VERCEL_ENV || null,
-        host: req.get("host") || null,
-      },
-      configured: {
-        telegramBotToken: botTokenConfigured,
-        telegramAdminId: adminIdConfigured,
-        telegramWebhookSecret: webhookSecretConfigured,
-        geminiApiKey: geminiConfigured,
-        firebaseAdminSdk: isAdminDbAuthorized,
-      },
-      ...(missingKeys.length > 0
-        ? {
-            hint: isVercelRuntime
-              ? `Missing on this Vercel deployment (${process.env.VERCEL_ENV || "unknown"}): ${missingKeys.join(", ")}. Ensure each variable is saved for Production + Preview in Vercel Project Settings -> Environment Variables, then trigger a fresh Redeploy.`
-              : `You are viewing the AI Studio/local server (${req.get("host") || "localhost"}), which does not automatically inherit Vercel Environment Variables. Check /api/telegram/webhook on your deployed *.vercel.app domain after redeploying.`,
-          }
-        : {}),
-      aiModel: "gemini-helium",
-      aiFallbackModel: "gemini-4-hydrogen",
-      voicePipeline: getTelegramVoicePipelineCapabilities(geminiConfigured),
-    });
+      const quotaBackoffRemainingSec = Math.max(
+        0,
+        Math.ceil((firestoreQuotaBackoffUntil - Date.now()) / 1000)
+      );
+      return res.status(200).json({
+        ok: true,
+        assistant: "Tommzy",
+        botUsername: "@Tommzyshopiversitysmartbot",
+        environment: {
+          runtime: isVercelRuntime ? "vercel" : "aistudio_or_local",
+          vercelEnv: process.env.VERCEL_ENV || null,
+          host: req.get("host") || null,
+        },
+        configured: {
+          telegramBotToken: botTokenConfigured,
+          telegramAdminId: adminIdConfigured,
+          telegramWebhookSecret: webhookSecretConfigured,
+          geminiApiKey: geminiConfigured,
+          firebaseAdminSdk: isAdminDbAuthorized,
+        },
+        firestoreStatus: {
+          adminSdkAuthorized: isAdminDbAuthorized,
+          quotaBackoffActive: quotaBackoffRemainingSec > 0,
+          quotaBackoffRemainingSeconds: quotaBackoffRemainingSec,
+          lastDiagnostic: getLastFirestoreAnalyticsDiagnostic(),
+        },
+        ...(missingKeys.length > 0
+          ? {
+              hint: isVercelRuntime
+                ? `Missing on this Vercel deployment (${process.env.VERCEL_ENV || "unknown"}): ${missingKeys.join(", ")}. Ensure each variable is saved for Production + Preview in Vercel Project Settings -> Environment Variables, then trigger a fresh Redeploy.`
+                : `You are viewing the AI Studio/local server (${req.get("host") || "localhost"}), which does not automatically inherit Vercel Environment Variables. Check /api/telegram/webhook on your deployed *.vercel.app domain after redeploying.`,
+            }
+          : {}),
+        aiModel: "gemini-helium",
+        aiFallbackModel: "gemini-4-hydrogen",
+        voicePipeline: getTelegramVoicePipelineCapabilities(geminiConfigured),
+      });
   });
 
   app.post("/api/telegram/webhook", async (req, res) => {

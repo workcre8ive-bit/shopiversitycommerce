@@ -259,11 +259,16 @@ function persistSessionsToDisk(store: Record<string, TelegramSessionTurn[]>): vo
 
 function isQuotaErrorLike(err: any): boolean {
   const code = err?.code;
+  const httpStatus = Number(err?.response?.status || err?.status || 0);
   const msg = String(err?.message || err || "").toLowerCase();
   return (
     code === 8 ||
+    code === 429 ||
+    httpStatus === 429 ||
     code === "resource-exhausted" ||
     msg.includes("resource_exhausted") ||
+    msg.includes("status code 429") ||
+    msg.includes("too many requests") ||
     msg.includes("quota exceeded") ||
     msg.includes("quota limit exceeded") ||
     msg.includes("free daily read units")

@@ -7,6 +7,7 @@ import {
   AdminAiUserRecord,
   PlatformHealthSummary,
 } from "../shared/adminIntelligenceFilter.js";
+import { getCatalogMirrorData } from "./catalogMirrorService.js";
 
 export interface ServerRuntimeErrorEntry {
   id: string;
@@ -138,10 +139,199 @@ function decodeFirestoreRestValue(val: any): any {
   return undefined;
 }
 
+export type CollectionErrorCategory =
+  | "none"
+  | "not_configured"
+  | "quota_exhausted"
+  | "timeout"
+  | "permission_denied"
+  | "error";
+
+interface CollectionQueryResult {
+  docs: Array<{ id: string; data: Record<string, any> }>;
+  source:
+    | "firebase_admin_sdk"
+    | "firestore_public_rest"
+    | "cached_admin_snapshot"
+    | "catalog_mirror"
+    | "unavailable";
+  errorCategory?: CollectionErrorCategory;
+  unavailableReason?: string;
+}
+
+interface CollectionCountResult {
+  count: number | null;
+  source: "firebase_admin_sdk" | "unavailable";
+  errorCategory?: CollectionErrorCategory;
+  unavailableReason?: string;
+}
+
+const PUBLIC_READ_COLLECTIONS = new Set(["users", "products", "reviews", "logistics_companies"]);
+const ADMIN_QUERY_TIMEOUT_MS = 8000;
+const COLLECTION_CACHE_TTL_MS = 90 * 1000; // 90 seconds shared cache prevents repeated full scans
+
+const COLLECTION_SELECT_FIELDS: Record<string, string[]> = {
+  users: [
+    "displayName",
+    "businessName",
+    "role",
+    "state",
+    "schoolName",
+    "campus",
+    "isVerified",
+    "isSuspended",
+    "isBanned",
+    "isDeleted",
+    "profileCompleted",
+    "isProfileComplete",
+    "reportCount",
+    "userCode",
+    "createdAt",
+  ],
+  products: [
+    "name",
+    "category",
+    "price",
+    "stock",
+    "status",
+    "isDraft",
+    "isDeleted",
+    "sellerId",
+    "sellerName",
+    "sellerVerified",
+    "unitsSold",
+    "imageUrl",
+    "imageUrls",
+    "createdAt",
+  ],
+  orders: [
+    "sellerId",
+    "buyerId",
+    "productId",
+    "quantity",
+    "status",
+    "paymentStatus",
+    "paymentMethod",
+    "deliveryType",
+    "disputeStatus",
+    "escrowStatus",
+    "itemSubtotal",
+    "totalPrice",
+    "commissionAmount",
+    "deliveryCommissionAmount",
+    "sellerEarnings",
+    "paystackFee",
+    "createdAt",
+  ],
+  logistics_companies: ["companyName", "depositPaid", "isSuspended", "isBanned", "createdAt"],
+  logistics_defaults: ["sellerCompensationStatus", "status", "appealStatus", "createdAt"],
+  payoutRequests: ["amount", "status", "createdAt"],
+  reports: ["vendorId", "reportedUserId", "createdAt"],
+  reviews: ["productId", "rating", "createdAt"],
+  user_interactions: ["action", "userId", "createdAt"],
+  supportTickets: ["status", "category", "subject", "createdAt"],
+};
+
+const collectionCache = new Map<string, { expiresAt: number; result: CollectionQueryResult }>();
+const inflightCollectionQueries = new Map<string, Promise<CollectionQueryResult>>();
+const countCache = new Map<string, { expiresAt: number; result: CollectionCountResult }>();
+const inflightCountQueries = new Map<string, Promise<CollectionCountResult>>();
+
+let lastFirestoreDiagnostic: {
+  collection: string;
+  category: CollectionErrorCategory;
+  message: string;
+  timestamp: string;
+} | null = null;
+
+export function clearAnalyticsCollectionCache(): void {
+  collectionCache.clear();
+  inflightCollectionQueries.clear();
+  countCache.clear();
+  inflightCountQueries.clear();
+}
+
+export function getLastFirestoreAnalyticsDiagnostic() {
+  return lastFirestoreDiagnostic;
+}
+
+function recordFirestoreDiagnostic(
+  collection: string,
+  category: CollectionErrorCategory,
+  message: string
+) {
+  lastFirestoreDiagnostic = {
+    collection,
+    category,
+    message: String(message || "").slice(0, 260),
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function extractRestErrorDetails(err: any): { status: number | null; statusText: string; message: string } {
+  const httpStatus = Number(err?.response?.status || 0) || null;
+  const rawData = err?.response?.data;
+  const errObj = Array.isArray(rawData)
+    ? rawData[0]?.error || null
+    : rawData?.error || null;
+  const statusText = String(errObj?.status || "").trim();
+  const message = String(errObj?.message || err?.message || "Firestore REST request failed").trim();
+  return { status: httpStatus, statusText, message };
+}
+
+function isFirestoreQuotaErrorLike(err: any): boolean {
+  const code = err?.code;
+  const httpStatus = Number(err?.response?.status || err?.status || 0);
+  const details = err?.response ? extractRestErrorDetails(err) : null;
+  const msg = String(details?.message || err?.message || err || "").toLowerCase();
+  const statusText = String(details?.statusText || err?.status || "").toUpperCase();
+  return (
+    code === 8 ||
+    code === 429 ||
+    code === "resource-exhausted" ||
+    httpStatus === 429 ||
+    statusText === "RESOURCE_EXHAUSTED" ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("status code 429") ||
+    msg.includes("too many requests") ||
+    msg.includes("quota exceeded") ||
+    msg.includes("quota limit exceeded") ||
+    msg.includes("free daily read units") ||
+    msg.includes("free daily write units")
+  );
+}
+
+function isFirestoreTimeoutErrorLike(err: any): boolean {
+  const msg = String(err?.message || err || "").toLowerCase();
+  const code = err?.code;
+  return code === 4 || msg.includes("timed out") || msg.includes("deadline_exceeded") || msg.includes("timeout");
+}
+
+function isFirestorePermissionErrorLike(err: any): boolean {
+  const code = err?.code;
+  const httpStatus = Number(err?.response?.status || 0);
+  const msg = String(err?.message || err || "").toLowerCase();
+  return code === 7 || httpStatus === 403 || msg.includes("permission_denied") || msg.includes("missing or insufficient permissions");
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function fetchPublicCollectionViaRest(
   collectionName: string,
   maxDocs = 400
-): Promise<{ docs: Array<{ id: string; data: Record<string, any> }>; error?: string }> {
+): Promise<{ docs: Array<{ id: string; data: Record<string, any> }>; error?: string; quotaExceeded?: boolean }> {
   const cfg = readFirebaseAppletConfig();
   if (!cfg) {
     return { docs: [], error: "firebase-applet-config.json not found" };
@@ -155,15 +345,21 @@ async function fetchPublicCollectionViaRest(
   const params: Record<string, string> = {};
   if (cfg.apiKey) params.key = cfg.apiKey;
 
+  const selectFields = COLLECTION_SELECT_FIELDS[collectionName];
+  const structuredQuery: Record<string, any> = {
+    from: [{ collectionId: collectionName }],
+    limit: Math.max(1, Math.min(1000, maxDocs)),
+  };
+  if (selectFields && selectFields.length > 0) {
+    structuredQuery.select = {
+      fields: selectFields.map((fieldPath) => ({ fieldPath })),
+    };
+  }
+
   try {
     const resp = await axios.post(
       runQueryUrl,
-      {
-        structuredQuery: {
-          from: [{ collectionId: collectionName }],
-          limit: Math.max(1, Math.min(1000, maxDocs)),
-        },
-      },
+      { structuredQuery },
       { params, timeout: 9000 }
     );
     const rows = Array.isArray(resp.data) ? resp.data : [];
@@ -181,46 +377,167 @@ async function fetchPublicCollectionViaRest(
     }
     return { docs: collected };
   } catch (err: any) {
+    const details = extractRestErrorDetails(err);
+    const quotaExceeded = isFirestoreQuotaErrorLike(err);
     return {
       docs: collected,
-      error: err?.response?.data?.error?.message || err?.message || "Firestore REST request failed",
+      quotaExceeded,
+      error: details.status ? `HTTP ${details.status}${details.statusText ? ` (${details.statusText})` : ""}: ${details.message}` : details.message,
     };
   }
 }
 
-interface CollectionQueryResult {
-  docs: Array<{ id: string; data: Record<string, any> }>;
-  source: "firebase_admin_sdk" | "firestore_public_rest" | "cached_admin_snapshot" | "unavailable";
-  unavailableReason?: string;
-}
-
-const PUBLIC_READ_COLLECTIONS = new Set(["users", "products", "reviews", "logistics_companies"]);
-
-function isFirestoreQuotaErrorLike(err: any): boolean {
-  const code = err?.code;
-  const msg = String(err?.message || err || "").toLowerCase();
-  return (
-    code === 8 ||
-    code === "resource-exhausted" ||
-    msg.includes("resource_exhausted") ||
-    msg.includes("quota exceeded") ||
-    msg.includes("quota limit exceeded") ||
-    msg.includes("free daily read units")
-  );
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
+async function queryCollectionUncached(
+  ctx: AnalyticsDbContext,
+  collectionName: string,
+  maxDocs = 500
+): Promise<CollectionQueryResult> {
+  if (ctx.isAdminDbQuotaBackedOff?.()) {
+    recordFirestoreDiagnostic(
+      collectionName,
+      "quota_exhausted",
+      "Firestore daily free-tier read quota is exhausted (backing off reads until reset or upgrade)."
+    );
+    return {
+      docs: [],
+      source: "unavailable",
+      errorCategory: "quota_exhausted",
+      unavailableReason:
+        "Firestore daily free-tier read quota is currently exhausted (resets daily at midnight Pacific). Upgrade the Firestore database to lift this free-tier cap.",
+    };
   }
+
+  let adminFailureCategory: CollectionErrorCategory = "none";
+  let adminFailureMessage = "";
+
+  if (ctx.adminDb && ctx.isAdminDbAuthorized) {
+    try {
+      const selectFields = COLLECTION_SELECT_FIELDS[collectionName];
+      let ref: any = ctx.adminDb.collection(collectionName);
+      if (selectFields && selectFields.length > 0 && typeof ref.select === "function") {
+        ref = ref.select(...selectFields);
+      }
+      const snap = await withTimeout<any>(
+        ref.limit(maxDocs).get(),
+        ADMIN_QUERY_TIMEOUT_MS,
+        `Firestore Admin "${collectionName}" query`
+      );
+      const docs = (snap?.docs || []).map((d: any) => ({
+        id: d.id,
+        data: (d.data() || {}) as Record<string, any>,
+      }));
+      recordFirestoreDiagnostic(collectionName, "none", "OK");
+      return { docs, source: "firebase_admin_sdk", errorCategory: "none" };
+    } catch (err: any) {
+      const msg = String(err?.message || "Unknown Firestore Admin error").split("\n")[0].slice(0, 260);
+      if (isFirestoreQuotaErrorLike(err)) {
+        adminFailureCategory = "quota_exhausted";
+        adminFailureMessage = `Firestore quota exhausted while reading "${collectionName}": ${msg}`;
+        ctx.onAdminDbQuotaExceeded?.(err);
+        recordFirestoreDiagnostic(collectionName, "quota_exhausted", adminFailureMessage);
+        recordServerRuntimeError({
+          route: `firestore:${collectionName}`,
+          method: "QUERY",
+          status: 429,
+          message: adminFailureMessage,
+        });
+        // Do NOT hammer the public REST endpoint when the database itself is already out of quota
+        return {
+          docs: [],
+          source: "unavailable",
+          errorCategory: "quota_exhausted",
+          unavailableReason: adminFailureMessage,
+        };
+      } else if (isFirestorePermissionErrorLike(err)) {
+        adminFailureCategory = "permission_denied";
+        adminFailureMessage = `Firestore Admin service account lacks permission to read "${collectionName}": ${msg}`;
+        ctx.onAdminDbPermissionDenied?.();
+        recordFirestoreDiagnostic(collectionName, "permission_denied", adminFailureMessage);
+        recordServerRuntimeError({
+          route: `firestore:${collectionName}`,
+          method: "QUERY",
+          status: 403,
+          message: adminFailureMessage,
+        });
+      } else if (isFirestoreTimeoutErrorLike(err)) {
+        adminFailureCategory = "timeout";
+        adminFailureMessage = `Firestore Admin query for "${collectionName}" timed out after ${ADMIN_QUERY_TIMEOUT_MS}ms (possible quota throttling, cold-start latency, or network stall).`;
+        recordFirestoreDiagnostic(collectionName, "timeout", adminFailureMessage);
+        recordServerRuntimeError({
+          route: `firestore:${collectionName}`,
+          method: "QUERY",
+          status: 504,
+          message: adminFailureMessage,
+        });
+      } else {
+        adminFailureCategory = "error";
+        adminFailureMessage = `Firestore Admin query for "${collectionName}" failed: ${msg}`;
+        recordFirestoreDiagnostic(collectionName, "error", adminFailureMessage);
+        recordServerRuntimeError({
+          route: `firestore:${collectionName}`,
+          method: "QUERY",
+          status: 500,
+          message: adminFailureMessage,
+        });
+      }
+    }
+  }
+
+  // Public REST fallback only when Admin SDK wasn't configured OR wasn't blocked by quota/timeout
+  if (
+    PUBLIC_READ_COLLECTIONS.has(collectionName) &&
+    adminFailureCategory !== "timeout"
+  ) {
+    const restRes = await fetchPublicCollectionViaRest(collectionName, maxDocs);
+    if (!restRes.error || restRes.docs.length > 0) {
+      recordFirestoreDiagnostic(collectionName, "none", "OK (REST fallback)");
+      return { docs: restRes.docs, source: "firestore_public_rest", errorCategory: "none" };
+    }
+    if (restRes.quotaExceeded) {
+      const qMsg = `Public Firestore read for "${collectionName}" returned quota error (${restRes.error}).`;
+      ctx.onAdminDbQuotaExceeded?.(restRes.error);
+      recordFirestoreDiagnostic(collectionName, "quota_exhausted", qMsg);
+      recordServerRuntimeError({
+        route: `firestore:${collectionName}:rest`,
+        method: "QUERY",
+        status: 429,
+        message: qMsg,
+      });
+      return {
+        docs: [],
+        source: "unavailable",
+        errorCategory: "quota_exhausted",
+        unavailableReason: qMsg,
+      };
+    }
+    const restErrMsg = `Public Firestore read failed for "${collectionName}": ${restRes.error}`;
+    recordFirestoreDiagnostic(collectionName, "error", restErrMsg);
+    return {
+      docs: [],
+      source: "unavailable",
+      errorCategory: "error",
+      unavailableReason: restErrMsg,
+    };
+  }
+
+  // Accurate reason — NEVER mislabel a timeout or runtime error as a missing service account!
+  if (adminFailureCategory !== "none") {
+    return {
+      docs: [],
+      source: "unavailable",
+      errorCategory: adminFailureCategory,
+      unavailableReason: adminFailureMessage,
+    };
+  }
+
+  const notConfiguredMsg = `FIREBASE_SERVICE_ACCOUNT is not configured on the server, so protected collection "${collectionName}" cannot be queried directly.`;
+  recordFirestoreDiagnostic(collectionName, "not_configured", notConfiguredMsg);
+  return {
+    docs: [],
+    source: "unavailable",
+    errorCategory: "not_configured",
+    unavailableReason: notConfiguredMsg,
+  };
 }
 
 async function queryCollectionSafe(
@@ -228,73 +545,117 @@ async function queryCollectionSafe(
   collectionName: string,
   maxDocs = 500
 ): Promise<CollectionQueryResult> {
-  if (ctx.isAdminDbQuotaBackedOff?.()) {
-    return {
-      docs: [],
-      source: "unavailable",
-      unavailableReason:
-        "Firestore daily free-tier read quota is temporarily exhausted; returning cached/available data.",
-    };
+  // Share one cached entry per collection (regardless of slight maxDocs differences across tools)
+  const cacheKey = collectionName;
+  const cached = collectionCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
   }
 
-  if (ctx.adminDb && ctx.isAdminDbAuthorized) {
+  const existingInflight = inflightCollectionQueries.get(cacheKey);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
+  const effectiveLimit = Math.max(
+    1,
+    Math.min(
+      1200,
+      maxDocs,
+      collectionName === "orders" ? 1200 : collectionName === "products" ? 800 : collectionName === "users" ? 800 : maxDocs
+    )
+  );
+
+  const promise = queryCollectionUncached(ctx, collectionName, effectiveLimit)
+    .then((result) => {
+      // Cache successful responses for 90s; cache quota/timeout briefly (20s) to stop retry storms
+      const ttl =
+        result.source === "firebase_admin_sdk" || result.source === "firestore_public_rest"
+          ? COLLECTION_CACHE_TTL_MS
+          : result.errorCategory === "quota_exhausted"
+            ? 60 * 1000
+            : 15 * 1000;
+      collectionCache.set(cacheKey, { expiresAt: Date.now() + ttl, result });
+      return result;
+    })
+    .finally(() => {
+      inflightCollectionQueries.delete(cacheKey);
+    });
+
+  inflightCollectionQueries.set(cacheKey, promise);
+  return promise;
+}
+
+async function queryCollectionCountSafe(
+  ctx: AnalyticsDbContext,
+  collectionName: string
+): Promise<CollectionCountResult> {
+  const cached = countCache.get(collectionName);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
+  }
+  const existing = inflightCountQueries.get(collectionName);
+  if (existing) return existing;
+
+  const task = (async (): Promise<CollectionCountResult> => {
+    if (ctx.isAdminDbQuotaBackedOff?.()) {
+      return {
+        count: null,
+        source: "unavailable",
+        errorCategory: "quota_exhausted",
+        unavailableReason: "Firestore daily read quota is currently exhausted.",
+      };
+    }
+    if (!ctx.adminDb || !ctx.isAdminDbAuthorized) {
+      return {
+        count: null,
+        source: "unavailable",
+        errorCategory: "not_configured",
+        unavailableReason: `FIREBASE_SERVICE_ACCOUNT is not configured on the server for "${collectionName}" count.`,
+      };
+    }
     try {
-      const snap = await withTimeout(
-        ctx.adminDb.collection(collectionName).limit(maxDocs).get(),
-        4000,
-        `Firestore ${collectionName} query`
+      const aggSnap = await withTimeout<any>(
+        ctx.adminDb.collection(collectionName).count().get(),
+        ADMIN_QUERY_TIMEOUT_MS,
+        `Firestore Admin "${collectionName}" count`
       );
-      const docs = snap.docs.map((d) => ({
-        id: d.id,
-        data: (d.data() || {}) as Record<string, any>,
-      }));
-      return { docs, source: "firebase_admin_sdk" };
+      const count = Number(aggSnap?.data?.()?.count ?? 0);
+      return { count: Number.isFinite(count) ? count : 0, source: "firebase_admin_sdk", errorCategory: "none" };
     } catch (err: any) {
-      const code = err?.code;
-      const msg = String(err?.message || "");
+      const msg = String(err?.message || "Count query failed").split("\n")[0].slice(0, 220);
       if (isFirestoreQuotaErrorLike(err)) {
         ctx.onAdminDbQuotaExceeded?.(err);
+        return { count: null, source: "unavailable", errorCategory: "quota_exhausted", unavailableReason: msg };
+      }
+      if (isFirestoreTimeoutErrorLike(err)) {
         return {
-          docs: [],
+          count: null,
           source: "unavailable",
-          unavailableReason:
-            "Firestore daily free-tier read quota is currently exhausted (resets daily at midnight Pacific).",
+          errorCategory: "timeout",
+          unavailableReason: `Count query for "${collectionName}" timed out after ${ADMIN_QUERY_TIMEOUT_MS}ms.`,
         };
       }
-      if (code === 7 || msg.toLowerCase().includes("permission_denied")) {
+      if (isFirestorePermissionErrorLike(err)) {
         ctx.onAdminDbPermissionDenied?.();
-      } else {
-        recordServerRuntimeError({
-          route: `firestore:${collectionName}`,
-          method: "QUERY",
-          status: 500,
-          message: msg || "Firestore query failed",
-        });
+        return { count: null, source: "unavailable", errorCategory: "permission_denied", unavailableReason: msg };
       }
+      return { count: null, source: "unavailable", errorCategory: "error", unavailableReason: msg };
     }
-  }
+  })()
+    .then((result) => {
+      countCache.set(collectionName, {
+        expiresAt: Date.now() + (result.source === "firebase_admin_sdk" ? COLLECTION_CACHE_TTL_MS : 30 * 1000),
+        result,
+      });
+      return result;
+    })
+    .finally(() => {
+      inflightCountQueries.delete(collectionName);
+    });
 
-  if (PUBLIC_READ_COLLECTIONS.has(collectionName)) {
-    const restRes = await fetchPublicCollectionViaRest(collectionName, maxDocs);
-    if (!restRes.error || restRes.docs.length > 0) {
-      return { docs: restRes.docs, source: "firestore_public_rest" };
-    }
-    if (isFirestoreQuotaErrorLike(restRes.error)) {
-      ctx.onAdminDbQuotaExceeded?.(restRes.error);
-    }
-    return {
-      docs: [],
-      source: "unavailable",
-      unavailableReason: `Public Firestore read failed for ${collectionName}: ${restRes.error}`,
-    };
-  }
-
-  return {
-    docs: [],
-    source: "unavailable",
-    unavailableReason:
-      `FIREBASE_SERVICE_ACCOUNT is not configured or lacks Firestore Admin permission on the server, so protected collection "${collectionName}" could not be queried directly.`,
-  };
+  inflightCountQueries.set(collectionName, task);
+  return task;
 }
 
 function parseTimestampMs(raw: any): number | null {
@@ -343,9 +704,9 @@ export async function queryUserRegistrationAnalytics(
   ctx: AnalyticsDbContext,
   options?: { roleFilter?: string; limit?: number }
 ) {
-  const [usersRes, archivesRes] = await Promise.all([
-    queryCollectionSafe(ctx, "users", 1000),
-    queryCollectionSafe(ctx, "deleted_user_archives", 300),
+  const [usersRes, archivesCountRes] = await Promise.all([
+    queryCollectionSafe(ctx, "users", 800),
+    queryCollectionCountSafe(ctx, "deleted_user_archives"),
   ]);
 
   let source: string = usersRes.source;
@@ -362,9 +723,21 @@ export async function queryUserRegistrationAnalytics(
   }
 
   if (records.length === 0 && usersRes.source === "unavailable") {
+    const mirror = getCatalogMirrorData();
+    if (mirror.sellers.length > 0) {
+      records = mirror.sellers.map((s) => ({
+        id: s.uid,
+        data: s as unknown as Record<string, any>,
+      }));
+      source = "catalog_mirror";
+    }
+  }
+
+  if (records.length === 0 && usersRes.source === "unavailable") {
     return {
       available: false,
       source: usersRes.source,
+      errorCategory: usersRes.errorCategory,
       unavailableReason: usersRes.unavailableReason,
     };
   }
@@ -463,9 +836,9 @@ export async function queryUserRegistrationAnalytics(
       incompleteProfiles: incompleteProfilesCount,
     },
     deletedArchivesCount:
-      archivesRes.source === "firebase_admin_sdk" ? archivesRes.docs.length : null,
+      archivesCountRes.source === "firebase_admin_sdk" ? archivesCountRes.count : null,
     deletedArchivesUnavailableReason:
-      archivesRes.source === "unavailable" ? archivesRes.unavailableReason : undefined,
+      archivesCountRes.source === "unavailable" ? archivesCountRes.unavailableReason : undefined,
     recentUsers: parsedUsers.slice(0, sampleLimit).map(({ createdMs: _m, ...rest }) => rest),
   };
 }
@@ -649,11 +1022,22 @@ export async function queryProductListingsAnalytics(
     }));
     source = "cached_admin_snapshot";
   }
+  if (productDocs.length === 0 && productsRes.source === "unavailable") {
+    const mirror = getCatalogMirrorData();
+    if (mirror.products.length > 0) {
+      productDocs = mirror.products.map((p) => ({
+        id: p.id,
+        data: p as unknown as Record<string, any>,
+      }));
+      source = "catalog_mirror";
+    }
+  }
 
   if (productDocs.length === 0 && productsRes.source === "unavailable") {
     return {
       available: false,
       source: productsRes.source,
+      errorCategory: productsRes.errorCategory,
       unavailableReason: productsRes.unavailableReason,
     };
   }
@@ -1212,10 +1596,23 @@ export async function queryWebsiteHealthAndErrors(ctx: AnalyticsDbContext) {
   const couriersMissingDeposit = logisticsRes.docs.filter((d) => !d.data.depositPaid).length;
   const recentErrors = getServerRuntimeErrors(12);
 
+  const quotaBackedOff = Boolean(ctx.isAdminDbQuotaBackedOff?.());
+  const firestoreDiag = getLastFirestoreAnalyticsDiagnostic();
+  const protectedNotice = !ctx.isAdminDbAuthorized
+    ? "FIREBASE_SERVICE_ACCOUNT is not configured on the server; private Firestore collections (orders, payouts, reports, support tickets) require server Admin SDK credentials."
+    : quotaBackedOff || firestoreDiag?.category === "quota_exhausted"
+      ? "Firestore daily free-tier read quota is exhausted (resets daily at midnight Pacific). Upgrade the Firestore database to restore live Admin SDK and REST reads."
+      : firestoreDiag?.category === "timeout"
+        ? firestoreDiag.message
+        : firestoreDiag?.category === "permission_denied"
+          ? firestoreDiag.message
+          : null;
+
   return {
     available: true,
     integrationsStatus: {
       firebaseAdminSdkAuthorized: ctx.isAdminDbAuthorized,
+      firestoreQuotaBackedOff: quotaBackedOff,
       geminiConfigured: Boolean(ctx.configFlags?.geminiConfigured),
       telegramBotConfigured: Boolean(ctx.configFlags?.telegramBotConfigured),
       telegramAdminIdConfigured: Boolean(ctx.configFlags?.telegramAdminConfigured),
@@ -1224,6 +1621,7 @@ export async function queryWebsiteHealthAndErrors(ctx: AnalyticsDbContext) {
       paystackConfigured: Boolean(ctx.configFlags?.paystackConfigured),
       whatsappConfigured: Boolean(ctx.configFlags?.whatsappConfigured),
     },
+    firestoreDiagnostic: firestoreDiag,
     emailDeliveryHealth: ctx.emailStats
       ? {
           totalLoggedDispatches: ctx.emailStats.totalLogged,
@@ -1242,9 +1640,7 @@ export async function queryWebsiteHealthAndErrors(ctx: AnalyticsDbContext) {
       zeroStockActiveProducts,
       activeOrderDisputes: activeDisputesCount,
       couriersMissingRequiredDeposit: couriersMissingDeposit,
-      protectedFirestoreUnavailableNotice: !ctx.isAdminDbAuthorized
-        ? "FIREBASE_SERVICE_ACCOUNT is not configured on the server; private Firestore collections (orders, payouts, reports, support tickets) require server Admin SDK credentials."
-        : null,
+      protectedFirestoreUnavailableNotice: protectedNotice,
     },
   };
 }
