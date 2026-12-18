@@ -35,7 +35,10 @@ import {
   Heart,
   Eye,
   ShoppingBag,
-  Wrench
+  Wrench,
+  Upload,
+  PhoneCall,
+  Radio
 } from "lucide-react";
 import {
   collection,
@@ -147,12 +150,14 @@ interface TommzyStatusSnapshot {
   syncedProductsCount?: number;
   snapshotUpdatedAt: string | null;
   metaCloudConfigured: boolean;
+  metaCallingReady?: boolean;
   twilioConfigured: boolean;
   businessWhatsAppNumber: string;
   webhookUrls: {
     metaWhatsApp: string;
     twilioWhatsApp: string;
     twilioVoiceCall: string;
+    twilioVoiceStream?: string;
     webSocketCall: string;
   };
   recentWhatsAppLogs: Array<{
@@ -429,17 +434,26 @@ export default function AdminAiAssistantPanel({
   const [autoSpeakReplies, setAutoSpeakReplies] = React.useState(false);
   const [playingTurnId, setPlayingTurnId] = React.useState<string | null>(null);
 
-  // Voice Note Recording State
+  // Voice Note Recording & Permission Recovery State
   const [isRecordingVoiceNote, setIsRecordingVoiceNote] = React.useState(false);
   const [voiceNoteSeconds, setVoiceNoteSeconds] = React.useState(0);
+  const [micBlockedInfo, setMicBlockedInfo] = React.useState<{
+    mode: "voice_note" | "call";
+    reason: string;
+    isIframe: boolean;
+  } | null>(null);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const audioChunksRef = React.useRef<Blob[]>([]);
   const mediaStreamRef = React.useRef<MediaStream | null>(null);
   const voiceTimerRef = React.useRef<number | null>(null);
+  const audioFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const waVoiceFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Real-Time Live Phone Call State (WebSocket + Gemini Live)
   const [callState, setCallState] = React.useState<"idle" | "connecting" | "active">("idle");
   const [callMuted, setCallMuted] = React.useState(false);
+  const [callMicAttached, setCallMicAttached] = React.useState(false);
+  const [callTextDraft, setCallTextDraft] = React.useState("");
   const [callSeconds, setCallSeconds] = React.useState(0);
   const [callTranscriptLines, setCallTranscriptLines] = React.useState<Array<{ speaker: "You" | "Tommzy"; text: string }>>([]);
   const [callMatches, setCallMatches] = React.useState<MatchedAiUser[]>([]);
@@ -1845,66 +1859,31 @@ export default function AdminAiAssistantPanel({
     };
   }, []);
 
-  const startVoiceNoteRecording = async () => {
-    if (loading || isRecordingVoiceNote || callState !== "idle") return;
-    setChatActionError(null);
+  const isInsideIframe = React.useCallback(() => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      audioChunksRef.current = [];
-      const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : MediaRecorder.isTypeSupported("audio/webm")
-        ? "audio/webm"
-        : "";
-      const recorder = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
-
-      recorder.ondataavailable = (evt) => {
-        if (evt.data && evt.data.size > 0) {
-          audioChunksRef.current.push(evt.data);
-        }
-      };
-
-      mediaRecorderRef.current = recorder;
-      recorder.start(250);
-      setIsRecordingVoiceNote(true);
-      setVoiceNoteSeconds(0);
-      voiceTimerRef.current = window.setInterval(() => {
-        setVoiceNoteSeconds((s) => s + 1);
-      }, 1000);
-    } catch (err: any) {
-      setChatActionError(
-        err?.message || "Microphone access is required to record a voice note for Tommzy."
-      );
-      cleanupVoiceRecorder();
-    }
-  };
-
-  const cancelVoiceNoteRecording = () => {
-    try {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.onstop = null;
-        mediaRecorderRef.current.stop();
-      }
+      return window.self !== window.top;
     } catch {
-      // Ignore
+      return true;
     }
-    cleanupVoiceRecorder();
-  };
+  }, []);
 
-  const stopAndSendVoiceNote = () => {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder) return;
+  const requestMicrophoneStream = React.useCallback(async (): Promise<MediaStream> => {
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      throw new Error("Microphone recording is unavailable in this browser context.");
+    }
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+    } catch {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+  }, []);
 
-    recorder.onstop = async () => {
-      const mimeType = recorder.mimeType || "audio/webm";
-      const blob = new Blob(audioChunksRef.current, { type: mimeType });
-      cleanupVoiceRecorder();
-
+  const submitVoiceAudioBlob = React.useCallback(
+    async (blob: Blob, mimeType: string) => {
       if (blob.size < 200) {
-        setChatActionError("Voice note was too short. Tap the mic and speak clearly.");
+        setChatActionError("Voice note was too short. Speak clearly or pick a valid audio clip.");
         return;
       }
 
@@ -1912,11 +1891,15 @@ export default function AdminAiAssistantPanel({
       setRecentlyGroupedNotice(null);
       setLoading(true);
       setChatActionError(null);
+      setMicBlockedInfo(null);
 
       try {
         const buffer = await blob.arrayBuffer();
         const audioBase64 = arrayBufferToBase64(new Uint8Array(buffer));
         const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+        if (!idToken) {
+          throw new Error("Please sign in with your executive Admin account to send voice notes.");
+        }
         const userDataset = buildCompactUserContext();
         const prodDataset = buildCompactProductContext();
         const healthSummary = buildPlatformHealthSummary(userDataset, prodDataset);
@@ -1929,7 +1912,7 @@ export default function AdminAiAssistantPanel({
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+            Authorization: `Bearer ${idToken}`
           },
           body: JSON.stringify({
             audioBase64,
@@ -2016,6 +1999,140 @@ export default function AdminAiAssistantPanel({
       } finally {
         setLoading(false);
       }
+    },
+    [
+      activeSessionId,
+      autoSpeakReplies,
+      buildCompactProductContext,
+      buildCompactUserContext,
+      buildPlatformHealthSummary,
+      executeClientSideActions,
+      finalizeAndPersistAssistantTurn,
+      maybeAutoJumpToDirectResult,
+      messages,
+      playAudioBase64Wav,
+      sessions
+    ]
+  );
+
+  const startVoiceNoteRecording = async () => {
+    if (loading || isRecordingVoiceNote || callState !== "idle") return;
+    setChatActionError(null);
+    setMicBlockedInfo(null);
+    try {
+      const stream = await requestMicrophoneStream();
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (evt) => {
+        if (evt.data && evt.data.size > 0) {
+          audioChunksRef.current.push(evt.data);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setIsRecordingVoiceNote(true);
+      setVoiceNoteSeconds(0);
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceNoteSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err: any) {
+      const rawMsg = String(err?.message || err?.name || "");
+      const inFrame = isInsideIframe();
+      setMicBlockedInfo({
+        mode: "voice_note",
+        reason: inFrame
+          ? "This embedded preview window blocked microphone capture. Open the app in a full browser tab, allow mic access, or tap Upload Audio Clip below."
+          : rawMsg.toLowerCase().includes("denied") || err?.name === "NotAllowedError"
+          ? "Microphone permission was blocked in your browser. Click the site lock/mic icon in your address bar to Allow Microphone, or upload an audio clip below."
+          : rawMsg || "Could not access microphone.",
+        isIframe: inFrame
+      });
+      cleanupVoiceRecorder();
+    }
+  };
+
+  const handleVoiceFileSelected = async (evt: React.ChangeEvent<HTMLInputElement>) => {
+    const file = evt.target.files?.[0];
+    evt.target.value = "";
+    if (!file) return;
+    await submitVoiceAudioBlob(file, file.type || "audio/mp4");
+  };
+
+  const handleWhatsAppVoiceFileSelected = async (evt: React.ChangeEvent<HTMLInputElement>) => {
+    const file = evt.target.files?.[0];
+    evt.target.value = "";
+    if (!file || loading) return;
+    setLoading(true);
+    setWaTestPreview(null);
+    setChatActionError(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const audioBase64 = arrayBufferToBase64(new Uint8Array(buffer));
+      const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+      const userDataset = buildCompactUserContext();
+      const prodDataset = buildCompactProductContext();
+      const healthSummary = buildPlatformHealthSummary(userDataset, prodDataset);
+      const res = await fetch("/api/admin/tommzy-whatsapp-simulate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        },
+        body: JSON.stringify({
+          audioBase64,
+          mimeType: file.type || "audio/ogg",
+          usersContext: userDataset,
+          productsContext: prodDataset,
+          platformHealth: healthSummary,
+          sendToRealWhatsApp: waSendReal
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "WhatsApp voice note failed.");
+      }
+      setWaTestPreview(
+        `${data.transcript ? `Heard: "${data.transcript}"\n\n` : ""}${data.formattedWhatsAppMessage || data.answer}`
+      );
+      void fetchWhatsAppStatus();
+    } catch (err: any) {
+      setChatActionError(err?.message || "Could not process WhatsApp voice note.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelVoiceNoteRecording = () => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      }
+    } catch {
+      // Ignore
+    }
+    cleanupVoiceRecorder();
+  };
+
+  const stopAndSendVoiceNote = () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder) return;
+
+    recorder.onstop = async () => {
+      const mimeType = recorder.mimeType || "audio/webm";
+      const blob = new Blob(audioChunksRef.current, { type: mimeType });
+      cleanupVoiceRecorder();
+      await submitVoiceAudioBlob(blob, mimeType);
     };
 
     try {
@@ -2070,6 +2187,7 @@ export default function AdminAiAssistantPanel({
       callWsRef.current = null;
     }
     setCallState("idle");
+    setCallMicAttached(false);
     setCallSeconds(0);
     setCallMuted(false);
   }, []);
@@ -2105,9 +2223,67 @@ export default function AdminAiAssistantPanel({
     };
   };
 
+  const attachMicToLiveCall = React.useCallback(
+    async (ws: WebSocket) => {
+      const micStream = await requestMicrophoneStream();
+      callMicStreamRef.current = micStream;
+      const inputCtx = new AudioContext({ sampleRate: 16000 });
+      callInputCtxRef.current = inputCtx;
+
+      const source = inputCtx.createMediaStreamSource(micStream);
+      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+      callProcessorRef.current = processor;
+
+      source.connect(processor);
+      processor.connect(inputCtx.destination);
+
+      processor.onaudioprocess = (evt) => {
+        if (callMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+        const channel = evt.inputBuffer.getChannelData(0);
+        const pcmB64 = float32ToPcm16Base64(channel);
+        ws.send(JSON.stringify({ type: "audio", data: pcmB64 }));
+      };
+      setCallMicAttached(true);
+      setMicBlockedInfo(null);
+      setCallError(null);
+    },
+    [requestMicrophoneStream]
+  );
+
+  const retryMicDuringCall = React.useCallback(async () => {
+    const ws = callWsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      await attachMicToLiveCall(ws);
+    } catch (err: any) {
+      const inFrame = isInsideIframe();
+      setMicBlockedInfo({
+        mode: "call",
+        reason: inFrame
+          ? "Browser preview frame blocked microphone access. Open in a full tab to speak live, or type below to hear Tommzy reply by voice."
+          : err?.message || "Microphone access was denied.",
+        isIframe: inFrame
+      });
+    }
+  }, [attachMicToLiveCall, isInsideIframe]);
+
+  const sendLiveCallTextMessage = React.useCallback(() => {
+    const clean = callTextDraft.trim();
+    const ws = callWsRef.current;
+    if (!clean || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (callOutputCtxRef.current?.state === "suspended") {
+      void callOutputCtxRef.current.resume().catch(() => {});
+    }
+    ws.send(JSON.stringify({ type: "text", text: clean }));
+    setCallTranscriptLines((prev) => [...prev.slice(-8), { speaker: "You", text: clean }]);
+    setCallTextDraft("");
+  }, [callTextDraft]);
+
   const startTommzyCall = React.useCallback(async () => {
     if (callState !== "idle") return;
     setCallError(null);
+    setMicBlockedInfo(null);
+    setCallMicAttached(false);
     setCallState("connecting");
     setCallTranscriptLines([]);
     setCallMatches([]);
@@ -2122,14 +2298,24 @@ export default function AdminAiAssistantPanel({
         throw new Error("Admin sign-in is required to call Tommzy.");
       }
 
-      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      callMicStreamRef.current = micStream;
-
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
       const outputCtx = new AudioContext({ sampleRate: 24000 });
-      callInputCtxRef.current = inputCtx;
       callOutputCtxRef.current = outputCtx;
       callNextStartTimeRef.current = 0;
+
+      // Try grabbing microphone stream; if browser/iframe denies permission, continue in Listen & Type Call Mode!
+      let preGrabbedStream: MediaStream | null = null;
+      try {
+        preGrabbedStream = await requestMicrophoneStream();
+      } catch (micErr: any) {
+        const inFrame = isInsideIframe();
+        setMicBlockedInfo({
+          mode: "call",
+          reason: inFrame
+            ? "Embedded preview blocked mic permission. Tommzy is live in Listen & Type Voice Mode — type below to hear Tommzy answer aloud, or open in a full tab for hands-free mic."
+            : micErr?.message || "Microphone permission denied. Tommzy connected in Listen & Type Voice Mode so you can still hear live voice answers.",
+          isIframe: inFrame
+        });
+      }
 
       const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(`${wsProto}//${window.location.host}/ws/tommzy-call?token=${encodeURIComponent(idToken)}`);
@@ -2148,19 +2334,23 @@ export default function AdminAiAssistantPanel({
           })
         );
 
-        const source = inputCtx.createMediaStreamSource(micStream);
-        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-        callProcessorRef.current = processor;
-
-        source.connect(processor);
-        processor.connect(inputCtx.destination);
-
-        processor.onaudioprocess = (evt) => {
-          if (callMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
-          const channel = evt.inputBuffer.getChannelData(0);
-          const pcmB64 = float32ToPcm16Base64(channel);
-          ws.send(JSON.stringify({ type: "audio", data: pcmB64 }));
-        };
+        if (preGrabbedStream) {
+          callMicStreamRef.current = preGrabbedStream;
+          const inputCtx = new AudioContext({ sampleRate: 16000 });
+          callInputCtxRef.current = inputCtx;
+          const source = inputCtx.createMediaStreamSource(preGrabbedStream);
+          const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+          callProcessorRef.current = processor;
+          source.connect(processor);
+          processor.connect(inputCtx.destination);
+          processor.onaudioprocess = (evt) => {
+            if (callMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+            const channel = evt.inputBuffer.getChannelData(0);
+            const pcmB64 = float32ToPcm16Base64(channel);
+            ws.send(JSON.stringify({ type: "audio", data: pcmB64 }));
+          };
+          setCallMicAttached(true);
+        }
       };
 
       ws.onmessage = (event) => {
@@ -2205,7 +2395,7 @@ export default function AdminAiAssistantPanel({
       };
 
       ws.onerror = () => {
-        setCallError("Live voice call connection failed. You can also ask Tommzy by voice note.");
+        setCallError("Live voice call connection failed. You can also ask Tommzy by voice note or audio upload.");
         stopTommzyCall();
       };
     } catch (err: any) {
@@ -2217,6 +2407,8 @@ export default function AdminAiAssistantPanel({
     buildCompactUserContext,
     buildCompactProductContext,
     buildPlatformHealthSummary,
+    isInsideIframe,
+    requestMicrophoneStream,
     stopTommzyCall
   ]);
 
@@ -2407,28 +2599,41 @@ export default function AdminAiAssistantPanel({
                   {callState === "connecting"
                     ? "Connecting live voice call to Tommzy..."
                     : callState === "active"
-                    ? `Live Call with Tommzy · ${formatTimer(callSeconds)}`
+                    ? `Live Call with Tommzy · ${formatTimer(callSeconds)}${callMicAttached ? "" : " (Listen & Type)"}`
                     : "Tommzy Voice Call"}
                 </p>
                 <p className="text-[11px] text-slate-300">
-                  Speak naturally — Tommzy searches live records and pushes clickable user shortcuts right here.
+                  {callMicAttached
+                    ? "Speak naturally — Tommzy searches live records and pushes clickable shortcuts right here."
+                    : "Mic blocked by browser/frame — type below or retry mic while hearing Tommzy speak live."}
                 </p>
               </div>
             </div>
 
             {callState !== "idle" && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCallMuted((m) => !m)}
-                  className={cn(
-                    "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer",
-                    callMuted ? "bg-amber-500 text-slate-950" : "bg-white/15 hover:bg-white/25 text-white"
-                  )}
-                >
-                  {callMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                  <span>{callMuted ? "Muted" : "Mute Mic"}</span>
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {!callMicAttached ? (
+                  <button
+                    type="button"
+                    onClick={() => void retryMicDuringCall()}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Mic className="w-3.5 h-3.5" />
+                    <span>Enable Mic</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setCallMuted((m) => !m)}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer",
+                      callMuted ? "bg-amber-500 text-slate-950" : "bg-white/15 hover:bg-white/25 text-white"
+                    )}
+                  >
+                    {callMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    <span>{callMuted ? "Muted" : "Mute Mic"}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={stopTommzyCall}
@@ -2448,6 +2653,55 @@ export default function AdminAiAssistantPanel({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+          )}
+
+          {micBlockedInfo && micBlockedInfo.mode === "call" && (
+            <div className="p-2.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex-1 min-w-[200px]">{micBlockedInfo.reason}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={typeof window !== "undefined" ? window.location.href : "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded bg-white text-slate-900 font-bold text-[11px] flex items-center gap-1"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Open Full Tab</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void retryMicDuringCall()}
+                  className="px-2.5 py-1 rounded bg-amber-400 text-slate-950 font-bold text-[11px] cursor-pointer"
+                >
+                  Retry Mic
+                </button>
+              </div>
+            </div>
+          )}
+
+          {callState === "active" && !callMicAttached && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendLiveCallTextMessage();
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={callTextDraft}
+                onChange={(e) => setCallTextDraft(e.target.value)}
+                placeholder="Type what you want to say on the call — Tommzy answers in voice..."
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-white/10 border border-white/20 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-emerald-400"
+              />
+              <button
+                type="submit"
+                disabled={!callTextDraft.trim()}
+                className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 text-xs font-bold cursor-pointer shrink-0"
+              >
+                Speak Reply
+              </button>
+            </form>
           )}
 
           {callTranscriptLines.length > 0 && (
@@ -2576,10 +2830,10 @@ export default function AdminAiAssistantPanel({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {waStatus?.businessWhatsAppNumber && (
+              {waStatus?.businessWhatsAppNumber ? (
                 <>
                   <a
-                    href={`https://wa.me/${waStatus.businessWhatsAppNumber.replace(/^\+/, "")}?text=${encodeURIComponent("Hi Tommzy, show reported users")}`}
+                    href={`https://wa.me/${waStatus.businessWhatsAppNumber.replace(/^\+/, "")}?text=${encodeURIComponent("Hi Tommzy, show best product and any website issues")}`}
                     target="_blank"
                     rel="noreferrer"
                     className="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-bold flex items-center gap-1.5"
@@ -2591,10 +2845,14 @@ export default function AdminAiAssistantPanel({
                     href={`tel:${waStatus.businessWhatsAppNumber}`}
                     className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold flex items-center gap-1.5"
                   >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>Call Tommzy Line</span>
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    <span>Call Tommzy Voice Line</span>
                   </a>
                 </>
+              ) : (
+                <span className="px-2.5 py-1 rounded-md bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-bold">
+                  Set Business Number &amp; WhatsApp Token in Secrets to Go Live
+                </span>
               )}
               <button
                 type="button"
@@ -2607,24 +2865,68 @@ export default function AdminAiAssistantPanel({
             </div>
           </div>
 
+          {/* Channel Readiness Badges */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            <div className="p-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700 dark:text-zinc-200">Meta Text &amp; Voice Notes</span>
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
+                  waStatus?.metaCloudConfigured
+                    ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
+                )}
+              >
+                {waStatus?.metaCloudConfigured ? "Live" : "Needs Token"}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700 dark:text-zinc-200">WhatsApp Calling API</span>
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded text-[10px] font-bold uppercase flex items-center gap-1",
+                  waStatus?.metaCallingReady
+                    ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300"
+                )}
+              >
+                <Radio className="w-3 h-3" />
+                {waStatus?.metaCallingReady ? "Ready" : "Webhook Ready"}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700 dark:text-zinc-200">Twilio Voice Stream</span>
+              <span
+                className={cn(
+                  "px-2 py-0.5 rounded text-[10px] font-bold uppercase",
+                  waStatus?.twilioConfigured
+                    ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                    : "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300"
+                )}
+              >
+                {waStatus?.twilioConfigured ? "Live" : "Optional"}
+              </span>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Webhook Endpoints & Live Sync Status */}
             <div className="p-3.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-slate-900 dark:text-white">
-                  WhatsApp Webhook Endpoints
+                  WhatsApp &amp; Voice Call Webhooks
                 </span>
                 <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                  {waStatus ? `${waStatus.syncedUsersCount} accounts synced` : "Syncing..."}
+                  {waStatus ? `${waStatus.syncedUsersCount} accounts · ${waStatus.syncedProductsCount ?? 0} products synced` : "Syncing..."}
                 </span>
               </div>
 
               {waStatus?.webhookUrls && (
                 <div className="space-y-1.5">
                   {[
-                    { key: "meta", label: "Meta Cloud API (Text & Voice Notes)", url: waStatus.webhookUrls.metaWhatsApp },
+                    { key: "meta", label: "Meta Cloud API (Subscribe: messages + calls)", url: waStatus.webhookUrls.metaWhatsApp },
                     { key: "twilioWa", label: "Twilio WhatsApp Webhook", url: waStatus.webhookUrls.twilioWhatsApp },
-                    { key: "twilioVoice", label: "Twilio Voice Call Bridge", url: waStatus.webhookUrls.twilioVoiceCall }
+                    { key: "twilioVoice", label: "Twilio Live Voice Call Bridge", url: waStatus.webhookUrls.twilioVoiceCall }
                   ].map((item) => (
                     <div key={item.key} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700">
                       <div className="min-w-0">
@@ -2644,9 +2946,17 @@ export default function AdminAiAssistantPanel({
                 </div>
               )}
 
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                Connect either Meta WhatsApp Cloud API or Twilio credentials in Server Secrets (`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`) to route live WhatsApp texts, voice notes, and calls from <strong>08147204142</strong>.
-              </p>
+              <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60 text-[11px] text-slate-700 dark:text-zinc-300 space-y-1">
+                <p className="font-bold text-emerald-900 dark:text-emerald-200">
+                  How Direct WhatsApp Text, Voice Notes &amp; Voice Calls Work:
+                </p>
+                <p>
+                  1. Add <strong>WHATSAPP_ACCESS_TOKEN</strong>, <strong>WHATSAPP_PHONE_NUMBER_ID</strong>, <strong>WHATSAPP_VERIFY_TOKEN</strong>, and <strong>WHATSAPP_BUSINESS_NUMBER</strong> in Settings &rarr; Secrets.
+                </p>
+                <p>
+                  2. In Meta App Dashboard, set the Webhook URL above and subscribe to <strong>messages</strong> AND <strong>calls</strong> (enable WhatsApp Business Calling on your number) so calling Tommzy directly inside WhatsApp connects straight to live Gemini Voice.
+                </p>
+              </div>
             </div>
 
             {/* Test WhatsApp Dispatch & Recent Logs */}
@@ -2662,6 +2972,24 @@ export default function AdminAiAssistantPanel({
                   placeholder="Ask Tommzy as 08147204142..."
                   className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-50 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-xs text-slate-900 dark:text-white"
                 />
+                <input
+                  ref={waVoiceFileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  capture="user"
+                  onChange={(e) => void handleWhatsAppVoiceFileSelected(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => waVoiceFileInputRef.current?.click()}
+                  title="Send/Upload audio clip as WhatsApp Voice Note from 08147204142"
+                  className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:border-green-600 text-slate-700 dark:text-zinc-200 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">VN Clip</span>
+                </button>
                 <button
                   type="button"
                   disabled={loading || !waTestInput.trim()}
@@ -3054,6 +3382,54 @@ export default function AdminAiAssistantPanel({
                   {chip}
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* Microphone Permission Recovery Notice (Voice Note) */}
+          {micBlockedInfo && micBlockedInfo.mode === "voice_note" && (
+            <div className="mx-4 sm:mx-6 mt-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-100 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <MicOff className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Microphone Access Blocked</p>
+                    <p className="text-[11px] opacity-90">{micBlockedInfo.reason}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMicBlockedInfo(null)}
+                  className="p-0.5 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={typeof window !== "undefined" ? window.location.href : "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-bold flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open Full Tab (Enable Mic)</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => audioFileInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Record / Upload Audio Clip</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startVoiceNoteRecording()}
+                  className="px-3 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 text-[11px] font-semibold cursor-pointer"
+                >
+                  Retry Mic
+                </button>
+              </div>
             </div>
           )}
 
@@ -3577,6 +3953,14 @@ export default function AdminAiAssistantPanel({
               }}
               className="p-3 sm:p-4 border-t border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-950/60 flex items-center gap-2"
             >
+              <input
+                ref={audioFileInputRef}
+                type="file"
+                accept="audio/*"
+                capture="user"
+                onChange={(e) => void handleVoiceFileSelected(e)}
+                className="hidden"
+              />
               <button
                 type="button"
                 onClick={() => void startVoiceNoteRecording()}
@@ -3586,6 +3970,16 @@ export default function AdminAiAssistantPanel({
                 className="p-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-orange-500 hover:text-orange-600 text-slate-700 dark:text-zinc-200 disabled:opacity-50 shrink-0 cursor-pointer transition-colors"
               >
                 <Mic className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => audioFileInputRef.current?.click()}
+                disabled={loading || callState !== "idle"}
+                title="Upload or capture an audio clip as voice note"
+                aria-label="Upload audio clip for Tommzy"
+                className="p-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-orange-500 hover:text-orange-600 text-slate-700 dark:text-zinc-200 disabled:opacity-50 shrink-0 cursor-pointer transition-colors"
+              >
+                <Upload className="w-4 h-4" />
               </button>
 
               <input

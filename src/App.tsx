@@ -52,6 +52,8 @@ import SupportPage from "./components/SupportPage";
 import AuthPage from "./components/AuthPage";
 import { ProductCard, ProductCardSkeleton } from "./components/ProductCard";
 import ProductDetail from "./components/ProductDetail";
+import SharedProductSpotlightModal from "./components/SharedProductSpotlightModal";
+import ShareProductModal from "./components/ShareProductModal";
 import CartPage from "./components/CartPage";
 import SellerDashboard from "./components/SellerDashboard";
 import ProfileSettings from "./components/ProfileSettings";
@@ -605,7 +607,10 @@ export default function App() {
   const [settingsSubView, setSettingsSubView] = React.useState<"hub" | "edit">("hub");
   const [tabHistory, setTabHistory] = React.useState<string[]>([]);
   const [viewingProduct, setViewingProduct] = React.useState<Product | null>(null);
+  const [sharedSpotlightProduct, setSharedSpotlightProduct] = React.useState<Product | null>(null);
+  const [spotlightShareProduct, setSpotlightShareProduct] = React.useState<Product | null>(null);
   const [viewingSellerId, setViewingSellerId] = React.useState<string | null>(null);
+  const handleAddToCartRef = React.useRef<((product: Product, menuItem?: any, ticketTier?: any, formResponses?: Record<string, string>) => void) | null>(null);
 
   React.useEffect(() => {
     if (activeTab === "cart") {
@@ -1159,11 +1164,38 @@ export default function App() {
       setActiveTab("market");
     }
 
-    const productId = urlParams.get('product');
+    const pathProductMatch = window.location.pathname.match(/^\/product\/([^/?#]+)/i);
+    let pathProductId: string | null = null;
+    if (pathProductMatch?.[1]) {
+      try {
+        pathProductId = decodeURIComponent(pathProductMatch[1]).trim();
+      } catch {
+        pathProductId = pathProductMatch[1].trim();
+      }
+    }
+    const productId = (urlParams.get('product') || pathProductId || "").trim();
+    const productAction = (urlParams.get('action') || "").trim().toLowerCase();
+
     if (productId) {
       getDoc(doc(db, "products", productId)).then((docSnap) => {
         if (docSnap.exists()) {
-          setViewingProduct({ id: docSnap.id, ...docSnap.data() } as any);
+          const loadedProduct = { id: docSnap.id, ...docSnap.data() } as Product;
+          const hasMenuOptions =
+            loadedProduct.category === "Food & Drinks" &&
+            Array.isArray(loadedProduct.menuItems) &&
+            loadedProduct.menuItems.length > 0;
+
+          if (productAction === "buy") {
+            if (hasMenuOptions) {
+              setViewingProduct(loadedProduct);
+            } else {
+              window.setTimeout(() => {
+                handleAddToCartRef.current?.(loadedProduct);
+              }, 80);
+            }
+          } else {
+            setSharedSpotlightProduct(loadedProduct);
+          }
         }
       }).catch((err) => {
         console.error("Error loading deep-linked product:", err);
@@ -1277,10 +1309,25 @@ export default function App() {
     const handleAddToCartEvent = (e: any) => {
       const { product, menuItem, ticketTier, formResponses } = e.detail || {};
       if (product) {
-        handleAddToCart(product, menuItem, ticketTier, formResponses);
+        (handleAddToCartRef.current || handleAddToCart)(product, menuItem, ticketTier, formResponses);
       }
     };
     window.addEventListener('add-to-cart', handleAddToCartEvent);
+
+    const handleBuyProductInCartEvent = (e: any) => {
+      const prod = e.detail as Product | undefined;
+      if (!prod) return;
+      const hasMenuOptions =
+        prod.category === "Food & Drinks" &&
+        Array.isArray(prod.menuItems) &&
+        prod.menuItems.length > 0;
+      if (hasMenuOptions) {
+        setViewingProduct(prod);
+      } else {
+        (handleAddToCartRef.current || handleAddToCart)(prod);
+      }
+    };
+    window.addEventListener('buy-product-in-cart', handleBuyProductInCartEvent);
 
     const handleSwitchRole = (e: any) => {
       // Role switching is strictly disabled for registered accounts
@@ -1987,6 +2034,7 @@ export default function App() {
       window.removeEventListener('view-seller-store', handleViewSellerStore);
       window.removeEventListener('open-chat', handleOpenChat);
       window.removeEventListener('add-to-cart', handleAddToCartEvent);
+      window.removeEventListener('buy-product-in-cart', handleBuyProductInCartEvent);
       window.removeEventListener('switch-active-role', handleSwitchRole);
       window.removeEventListener('edit-seller-product', handleEditSellerProduct);
       window.removeEventListener('switch-tab', handleSwitchTabEvent);
@@ -2484,6 +2532,8 @@ export default function App() {
       }
     }
   };
+
+  handleAddToCartRef.current = handleAddToCart;
 
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
@@ -4636,6 +4686,60 @@ export default function App() {
             setActiveTab("admin");
           }
           scrollToTop();
+        }}
+      />
+      <SharedProductSpotlightModal
+        product={sharedSpotlightProduct}
+        sellerProfile={sharedSpotlightProduct?.sellerId ? sellersMap[sharedSpotlightProduct.sellerId] : undefined}
+        onClose={() => setSharedSpotlightProduct(null)}
+        onShowMore={(prod) => {
+          setSharedSpotlightProduct(null);
+          setViewingProduct(prod);
+        }}
+        onBuyInCart={(prod) => {
+          setSharedSpotlightProduct(null);
+          const hasMenuOptions =
+            prod.category === "Food & Drinks" &&
+            Array.isArray(prod.menuItems) &&
+            prod.menuItems.length > 0;
+          if (hasMenuOptions) {
+            setViewingProduct(prod);
+          } else {
+            handleAddToCart(prod);
+          }
+        }}
+        onShare={(prod) => {
+          setSharedSpotlightProduct(null);
+          setSpotlightShareProduct(prod);
+        }}
+      />
+
+      <ShareProductModal
+        isOpen={!!spotlightShareProduct}
+        onClose={() => setSpotlightShareProduct(null)}
+        product={spotlightShareProduct}
+        sellerProfile={spotlightShareProduct?.sellerId ? sellersMap[spotlightShareProduct.sellerId] : undefined}
+        brandColor={
+          (spotlightShareProduct?.sellerId && sellersMap[spotlightShareProduct.sellerId]?.storefrontSettings?.primaryColor) ||
+          (spotlightShareProduct as any)?.sellerPrimaryColor ||
+          "#ff6b00"
+        }
+        senderRole={currentUser?.uid === spotlightShareProduct?.sellerId ? "seller" : "buyer"}
+        onShowMore={(prod) => {
+          setSpotlightShareProduct(null);
+          setViewingProduct(prod);
+        }}
+        onBuyInCart={(prod) => {
+          setSpotlightShareProduct(null);
+          const hasMenuOptions =
+            prod.category === "Food & Drinks" &&
+            Array.isArray(prod.menuItems) &&
+            prod.menuItems.length > 0;
+          if (hasMenuOptions) {
+            setViewingProduct(prod);
+          } else {
+            handleAddToCart(prod);
+          }
         }}
       />
     </motion.div>

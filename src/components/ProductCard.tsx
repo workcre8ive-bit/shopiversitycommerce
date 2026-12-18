@@ -1,11 +1,12 @@
 import React from "react";
 import { CartItem, Product } from "../types";
-import { ShoppingCart, Tag, User as UserIcon, Package, AlertTriangle, Truck, MapPin, Star, Layout, Zap, Globe, Store, MessageSquare, Trash2, ChevronLeft, ChevronRight, Heart, Sparkles } from "lucide-react";
+import { ShoppingCart, Tag, User as UserIcon, Package, AlertTriangle, Truck, MapPin, Star, Layout, Zap, Globe, Store, MessageSquare, Trash2, ChevronLeft, ChevronRight, Heart, Sparkles, Share2 } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "../lib/utils";
 import { getInCartQuantity, resolveAvailableStockForProduct } from "../lib/cartStock";
 import ReportModal from "./ReportModal";
 import ProductDetail from "./ProductDetail";
+import ShareProductModal from "./ShareProductModal";
 import { db } from "../firebase";
 import { collection, query, where, onSnapshot, deleteDoc, doc, getDocs } from "firebase/firestore";
 import { UserProfile } from "../types";
@@ -29,6 +30,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
   }
 
   const [isReportModalOpen, setIsReportModalOpen] = React.useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = React.useState(false);
   const [isHovered, setIsHovered] = React.useState(false);
 
   // Render a special modern boutique-style product mockup card
@@ -357,6 +359,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
                         STORE
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsShareModalOpen(true);
+                      }}
+                      className="p-1 text-slate-500 hover:text-emerald-600 dark:text-zinc-400 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+                      title="Share Product to WhatsApp & Instagram"
+                      aria-label="Share Product"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                    </button>
                     {!isOwner && (
                       <button
                         onClick={(e) => {
@@ -391,6 +405,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onAddToCart, 
         vendorName={product.sellerName} 
         productId={product.id}
         productName={product.name}
+      />
+
+      <ShareProductModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        product={product}
+        sellerProfile={sellerProfile}
+        brandColor={brandColor}
+        senderRole={isOwner ? "seller" : "buyer"}
+        onShowMore={(p) => window.dispatchEvent(new CustomEvent('view-product-detail', { detail: p }))}
+        onBuyInCart={(p) => {
+          const hasMenuOptions = p.category === "Food & Drinks" && p.menuItems && p.menuItems.length > 0;
+          if (hasMenuOptions) {
+            window.dispatchEvent(new CustomEvent('view-product-detail', { detail: p }));
+          } else {
+            onAddToCart(p);
+          }
+        }}
       />
     </>
   );

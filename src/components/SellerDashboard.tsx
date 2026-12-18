@@ -159,6 +159,7 @@ import ProfileSettings from "./ProfileSettings";
 import StorefrontSettingsTab from "./StorefrontSettingsTab";
 import ReceiptModal from "./ReceiptModal";
 import SellerOneDollarPanel from "./SellerOneDollarPanel";
+import ShareProductModal from "./ShareProductModal";
 import { clampOneDollarUsd, formatNaira, formatUsd, useOneDollarRate } from "../lib/oneDollarRate";
 
 
@@ -217,6 +218,7 @@ export default function SellerDashboard({
     () => userProfile || getCachedUserProfile(initialUid)
   );
   const [editingProduct, setEditingProduct] = React.useState<Product | null>(initialEditingProduct || null);
+  const [sharingProduct, setSharingProduct] = React.useState<Product | null>(null);
   const [editInitialStep, setEditInitialStep] = React.useState<"details" | "pricing" | "logistics" | "images">("details");
   const [editFocusField, setEditFocusField] = React.useState<"stock" | null>(null);
   const [editNavTrigger, setEditNavTrigger] = React.useState<number>(0);
@@ -1614,6 +1616,7 @@ export default function SellerDashboard({
                           product={product} 
                           onDelete={deleteProduct} 
                           onEdit={handleEdit} 
+                          onShare={(p: Product) => setSharingProduct(p)}
                           onRefillStock={handleGoToRefillStock}
                         />
                       ))
@@ -1900,6 +1903,7 @@ export default function SellerDashboard({
                     onDelete={deleteProduct}
                     onDeleteDraft={(id: string) => setDraftToDelete(id)}
                     onEdit={handleEdit} 
+                    onShare={(p: Product) => setSharingProduct(p)}
                     onRefillStock={handleGoToRefillStock}
                   />
                 ));
@@ -2700,6 +2704,17 @@ export default function SellerDashboard({
           </div>
         )}
       </AnimatePresence>
+
+      <ShareProductModal
+        isOpen={!!sharingProduct}
+        onClose={() => setSharingProduct(null)}
+        product={sharingProduct}
+        sellerProfile={currentUser}
+        brandColor={currentUser?.storefrontSettings?.primaryColor || "#ff6b00"}
+        senderRole="seller"
+        onShowMore={(p) => window.dispatchEvent(new CustomEvent('view-product-detail', { detail: p }))}
+        onBuyInCart={(p) => window.dispatchEvent(new CustomEvent('buy-product-in-cart', { detail: p }))}
+      />
 
     </div>
   );
@@ -5188,7 +5203,7 @@ function OrderRow({ order, product, onUpdate, full, currentTime, currentUser }: 
   );
 }
 
-function ProductRow({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRefillStock, isRestoring, isDeletedView }: any) {
+function ProductRow({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRefillStock, onShare, isRestoring, isDeletedView }: any) {
   const isDraft = product.isDraft === true || product.status === "draft";
   const isOutOfStock = !isDraft && product.type === "good" && (product.stock <= 0 || product.status === "inactive");
   const displayName = product.name?.trim() || "Untitled Draft";
@@ -5301,6 +5316,16 @@ function ProductRow({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRef
           </div>
         ) : (
           <>
+            {!isDraft && onShare && (
+              <button
+                type="button"
+                onClick={() => onShare(product)}
+                className="p-2 text-slate-400 dark:text-slate-500 hover:text-emerald-600 transition-all cursor-pointer"
+                title="Share to WhatsApp & Instagram"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
+            )}
             <button 
               onClick={() => onEdit(product)}
               className={cn(
@@ -5328,7 +5353,7 @@ function ProductRow({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRef
   );
 }
 
-function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRefillStock, isRestoring, isDeletedView }: any) {
+function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, onRefillStock, onShare, isRestoring, isDeletedView }: any) {
   const isDraft = product.isDraft === true || product.status === "draft";
   const isOutOfStock = !isDraft && product.type === "good" && (product.stock <= 0 || product.status === "inactive");
   const displayName = product.name?.trim() || "Untitled Draft";
@@ -5415,6 +5440,16 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
               </>
             ) : (
               <>
+                {!isDraft && onShare && (
+                  <button
+                    type="button"
+                    onClick={() => onShare(product)}
+                    className="w-10 h-10 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-emerald-600 shadow-lg cursor-pointer"
+                    title="Share to WhatsApp & Instagram"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                )}
                 <button 
                   onClick={() => onEdit(product)}
                   className="w-10 h-10 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-indigo-600 shadow-lg cursor-pointer"
@@ -5537,6 +5572,16 @@ function ProductGridItem({ product, onDelete, onDeleteDraft, onEdit, onRestore, 
                 <Edit2 className="w-3.5 h-3.5" />
                 <span>{isDraft ? "Finish & Publish" : "Edit Listing"}</span>
               </button>
+              {!isDraft && onShare && (
+                <button
+                  type="button"
+                  onClick={() => onShare(product)}
+                  className="w-11 h-11 sm:w-12 sm:h-12 min-h-[44px] bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-all border border-emerald-200/60 dark:border-emerald-900/40 cursor-pointer shrink-0"
+                  title="Share to WhatsApp & Instagram"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+              )}
               <button 
                 onClick={() => (isDraft && onDeleteDraft ? onDeleteDraft(product.id) : onDelete(product.id))}
                 className="w-11 h-11 sm:w-12 sm:h-12 min-h-[44px] bg-red-50 dark:bg-red-950/20 text-red-600 dark:text-red-400 rounded-xl flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900/30 transition-all border-none cursor-pointer shrink-0"

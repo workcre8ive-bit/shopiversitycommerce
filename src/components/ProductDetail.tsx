@@ -13,6 +13,7 @@ import { getInCartQuantity, resolveAvailableStockForProduct } from "../lib/cartS
 import { resolveSafeImageSrc, handleSafeImageError } from "../lib/imageFallback";
 import ReportModal from "./ReportModal";
 import ReviewSuccessModal from "./ReviewSuccessModal";
+import ShareProductModal from "./ShareProductModal";
 import { AlertTriangle } from "lucide-react";
 import { handleFirestoreError, handleListenerError, OperationType } from "../lib/firebase-errors";
 import VendorVerificationBadge from "./VendorVerificationBadge";
@@ -160,8 +161,9 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
   const [serviceDoneInputs, setServiceDoneInputs] = React.useState<Record<string, string>>({});
   const [isSubmittingServiceOrder, setIsSubmittingServiceOrder] = React.useState(false);
 
-  // Web Share API implementation and clipboard fallback
+  // Share modal & feedback state
   const [shareFeedback, setShareFeedback] = React.useState<string | null>(null);
+  const [isShareModalOpen, setIsShareModalOpen] = React.useState(false);
 
   const [isInWishlist, setIsInWishlist] = React.useState<boolean>(() => {
     return isProductInWishlist(product.id, currentUser?.wishlistProductIds);
@@ -197,43 +199,8 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
     setIsWishlistLoading(false);
   };
 
-  const fallbackCopyToClipboard = (url: string) => {
-    navigator.clipboard.writeText(url)
-      .then(() => {
-        setShareFeedback("Copied to clipboard!");
-        setTimeout(() => setShareFeedback(null), 3000);
-      })
-      .catch((err) => {
-        console.error("Clipboard copy failed:", err);
-        setShareFeedback("Could not copy link");
-        setTimeout(() => setShareFeedback(null), 3000);
-      });
-  };
-
-  const handleShare = async () => {
-    const shareUrl = `${window.location.origin}/?product=${product.id}`;
-
-    const shareData = {
-      title: product.name,
-      text: `Check out "${product.name}" on Shopiversity: ${product.description ? product.description.substring(0, 100) : "Campus Marketplace"}`,
-      url: shareUrl,
-    };
-
-    // Safely check for Web Share API availability in current context (e.g., iframe permissions)
-    if (navigator.share && typeof navigator.canShare === "function" && navigator.canShare(shareData)) {
-      try {
-        await navigator.share(shareData);
-        setShareFeedback("Shared successfully!");
-        setTimeout(() => setShareFeedback(null), 3000);
-      } catch (err: any) {
-        if (err.name !== "AbortError") {
-          console.warn("Web Share failed, using copy fallback:", err);
-          fallbackCopyToClipboard(shareUrl);
-        }
-      }
-    } else {
-      fallbackCopyToClipboard(shareUrl);
-    }
+  const handleShare = () => {
+    setIsShareModalOpen(true);
   };
 
   const renderSellerControls = () => (
@@ -2609,6 +2576,25 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
         rating={submittedReviewInfo?.rating || 5}
         productName={product.name}
         comment={submittedReviewInfo?.comment || ""}
+      />
+
+      <ShareProductModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        product={product}
+        sellerProfile={sellerProfile}
+        brandColor={sellerProfile?.storefrontSettings?.primaryColor || (product as any).sellerPrimaryColor || "#ff6b00"}
+        senderRole={currentUser?.uid === product.sellerId ? "seller" : "buyer"}
+        onShowMore={() => setIsShareModalOpen(false)}
+        onBuyInCart={(p) => {
+          const hasMenuOptions = p.category === "Food & Drinks" && p.menuItems && p.menuItems.length > 0;
+          if (hasMenuOptions) {
+            document.getElementById("food-menu-section")?.scrollIntoView({ behavior: "smooth" });
+            return;
+          }
+          onAddToCart(p);
+          onClose();
+        }}
       />
 
       {/* Immersive Fullscreen Lightbox Image Gallery Overlay */}
