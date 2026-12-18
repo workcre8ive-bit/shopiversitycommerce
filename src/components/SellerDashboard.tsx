@@ -1759,6 +1759,7 @@ export default function SellerDashboard({
             exit={{ opacity: 0, y: -10 }}
           >
             <AddProductForm 
+              key={editingProduct?.id || "new-listing"}
               onSuccess={() => {
                 setDraftSavedBanner(null);
                 setProductActiveType("all");
@@ -1799,6 +1800,9 @@ export default function SellerDashboard({
                 setEditFocusField(null);
                 setEditNavTrigger(Date.now());
                 setActiveSubTab("add-product");
+              }}
+              onShareCreatedProduct={(createdProd: Product) => {
+                setSharingProduct(createdProd);
               }}
               currentUser={currentUser} 
               editingProduct={editingProduct}
@@ -5733,6 +5737,7 @@ function AddProductForm({
   onDraftSaved,
   onDraftDiscarded,
   onEditCreatedProduct,
+  onShareCreatedProduct,
   currentUser,
   editingProduct,
   initialType,
@@ -5854,7 +5859,10 @@ function AddProductForm({
   const [addrSchoolCustom, setAddrSchoolCustom] = React.useState("");
   const [addrLga, setAddrLga] = React.useState(editingProduct?.pickupLga || "");
   const [schoolAddress, setSchoolAddress] = React.useState(
-    editingProduct?.schoolAddress || editingProduct?.businessAddress || ""
+    editingProduct?.schoolAddress ||
+      editingProduct?.businessAddress ||
+      (editingProduct?.location && editingProduct.location !== "Online/Remote" ? editingProduct.location : "") ||
+      ""
   );
   const schoolAddressInputRef = React.useRef<HTMLInputElement | null>(null);
   const lastAutoCompiledAddressRef = React.useRef<string | null>(null);
@@ -5956,7 +5964,13 @@ function AddProductForm({
       } else if (editingProduct.pickupLga) {
         setAddrLga(editingProduct.pickupLga);
       }
-      if (editingProduct.schoolAddress) setSchoolAddress(editingProduct.schoolAddress);
+      if (editingProduct.schoolAddress) {
+        setSchoolAddress(editingProduct.schoolAddress);
+      } else if (editingProduct.businessAddress) {
+        setSchoolAddress(editingProduct.businessAddress);
+      } else if (editingProduct.location && editingProduct.location !== "Online/Remote") {
+        setSchoolAddress(editingProduct.location);
+      }
       if (editingProduct.schoolLocation) {
         if (POPULAR_SCHOOL_PICKUP_LOCATIONS.includes(editingProduct.schoolLocation)) {
           setSchoolLocationPreset(editingProduct.schoolLocation);
@@ -6805,16 +6819,18 @@ function AddProductForm({
       auth.currentUser.emailVerified || currentUser?.emailVerified || currentUser?.isVerified
     );
     if (auth.currentUser && !isSellerEmailVerified) {
-      setError("Email Verification Required: Please verify your email address before publishing products or services. You can still click 'Save as Draft' for now.");
+      revealError("Email Verification Required: Please verify your email address before publishing products or services. You can still click 'Save as Draft' for now.");
       setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
     const contactViolation = validatePublicListingInputs();
     if (contactViolation) {
       setFormStep(contactViolation.step);
-      setError(`🚫 ${contactViolation.message}`);
+      revealError(`🚫 ${contactViolation.message}`);
       setLoading(false);
+      setLoadingMessage(null);
       void logBlockedAttempt({
         senderId: auth.currentUser.uid,
         senderName: currentUser?.displayName || "Seller",
@@ -6830,35 +6846,41 @@ function AddProductForm({
     const targetName = ((isFoodAndDrinks || name === "Other") ? (customServiceName || name) : name).trim();
     if (!targetName || targetName === "Other" || targetName === "Untitled Draft") {
       setFormStep("details");
-      setError("Please enter a valid product or service name in Details before publishing.");
+      revealError("Please enter a valid product or service name in Details before publishing.");
       setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
     if (!description.trim()) {
       setFormStep("details");
-      setError("Please enter a description for your listing in Details before publishing.");
+      revealError("Please enter a description for your listing in Details before publishing.");
       setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
     if (type === "service" && !category) {
       setFormStep("pricing");
-      setError("Please select a category for your service before publishing.");
+      revealError("Please select a category for your service before publishing.");
       setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
     if (!isFoodAndDrinks && (!price.trim() || isNaN(parseFloat(price)) || parseFloat(price) < 0)) {
       setFormStep("pricing");
-      setError("Please enter a valid selling price in Pricing before publishing.");
+      revealError("Please enter a valid selling price in Pricing before publishing.");
       setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
     if (deliveryOptions.delivery && logisticsType === "registered" && !selectedLogisticsCompanyId) {
       setFormStep("logistics");
-      setError("Please select a registered logistics partner from the options.");
+      revealError("Please select a registered logistics partner from the options.");
+      setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
@@ -6866,23 +6888,31 @@ function AddProductForm({
     if (type === "good") {
       if (!deliveryOptions.delivery && !deliveryOptions.pickup) {
         setFormStep("logistics");
-        setError("Please select at least one fulfillment option: Logistics Delivery or Campus Pickup.");
+        revealError("Please select at least one fulfillment option: Logistics Delivery or Campus Pickup.");
+        setLoading(false);
+        setLoadingMessage(null);
         return;
       }
       if (deliveryOptions.pickup) {
         if (!addrState) {
           setFormStep("logistics");
-          setError("Please select the State for campus pickup.");
+          revealError("Please select the State for campus pickup.");
+          setLoading(false);
+          setLoadingMessage(null);
           return;
         }
         if (!resolvedPickupSchool) {
           setFormStep("logistics");
-          setError("Please select or enter the School / Campus for pickup.");
+          revealError("Please select or enter the School / Campus for pickup.");
+          setLoading(false);
+          setLoadingMessage(null);
           return;
         }
         if (!addrLga) {
           setFormStep("logistics");
-          setError("Please select the Local Government Area (LGA) for campus pickup.");
+          revealError("Please select the Local Government Area (LGA) for campus pickup.");
+          setLoading(false);
+          setLoadingMessage(null);
           return;
         }
         const finalSchoolLoc = schoolLocationPreset === "✍️ Other / Custom School Location..." 
@@ -6890,17 +6920,23 @@ function AddProductForm({
           : schoolLocationPreset;
         if (!finalSchoolLoc) {
           setFormStep("logistics");
-          setError("Please select or enter the specific campus location for pickup (e.g., School Main Gate, SUB).");
+          revealError("Please select or enter the specific campus location for pickup (e.g., School Main Gate, SUB).");
+          setLoading(false);
+          setLoadingMessage(null);
           return;
         }
         if (!schoolAddress.trim()) {
           setFormStep("logistics");
-          setError("Please enter the specific campus address/hall/department for pickup.");
+          revealError("Please enter the specific campus address/hall/department for pickup.");
+          setLoading(false);
+          setLoadingMessage(null);
           return;
         }
         if (!pickupPolicyAccepted) {
           setFormStep("logistics");
-          setError("You must acknowledge and accept the Campus Pickup Safety & Liability Policy before publishing this item.");
+          revealError("You must acknowledge and accept the Campus Pickup Safety & Liability Policy before publishing this item.");
+          setLoading(false);
+          setLoadingMessage(null);
           return;
         }
       }
@@ -6910,8 +6946,9 @@ function AddProductForm({
     const pBefore = parseFloat(priceBefore);
     if (!isNaN(pBefore) && pBefore > 0 && !isNaN(pNow) && pBefore < pNow) {
       setFormStep("pricing");
-      setError(`Price Before (₦${priceBefore}) cannot be lower than Price Now (₦${price}). Original price must be higher than current price.`);
+      revealError(`Price Before (₦${priceBefore}) cannot be lower than Price Now (₦${price}). Original price must be higher than current price.`);
       setLoading(false);
+      setLoadingMessage(null);
       return;
     }
 
@@ -6940,22 +6977,22 @@ function AddProductForm({
         const valResult = await valResponse.json();
         if (valResult.success && !valResult.isValid) {
           if (valResult.isIllegalOrInappropriate) {
-            setError(`🚫 Listing Restricted: ${valResult.reason || "This product violates safety, compliance or campus community guidelines."}`);
+            revealError(`🚫 Listing Restricted: ${valResult.reason || "This product violates safety, compliance or campus community guidelines."}`);
             setLoading(false);
             setLoadingMessage(null);
             return;
           } else if (!valResult.exists) {
-            setError(`🚫 Verification Failed: "${targetName}" does not exist in our Google search indexes. Please verify the spelling or name.`);
+            revealError(`🚫 Verification Failed: "${targetName}" does not exist in our Google search indexes. Please verify the spelling or name.`);
             setLoading(false);
             setLoadingMessage(null);
             return;
           } else if (!valResult.imageMatches) {
-            setError(`🚫 Image Mismatch: The provided picture does not match the product name "${targetName}" or was not found on Google. Please upload a real, accurate picture.`);
+            revealError(`🚫 Image Mismatch: The provided picture does not match the product name "${targetName}" or was not found on Google. Please upload a real, accurate picture.`);
             setLoading(false);
             setLoadingMessage(null);
             return;
           } else {
-            setError(`🚫 Verification Failed: ${valResult.reason || "Google search verification failed."}`);
+            revealError(`🚫 Verification Failed: ${valResult.reason || "Google search verification failed."}`);
             setLoading(false);
             setLoadingMessage(null);
             return;
@@ -7288,6 +7325,23 @@ function AddProductForm({
 
                 {/* Footer Controls */}
                 <div className="p-4 sm:p-6 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800/50 flex flex-col gap-3">
+                  {lastCreatedProduct && onShareCreatedProduct && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetProd = lastCreatedProduct;
+                        setSuccessMessage(null);
+                        setLastCreatedProduct(null);
+                        onSuccess();
+                        onShareCreatedProduct(targetProd);
+                      }}
+                      className="w-full min-h-[46px] py-3 bg-[#25D366] hover:bg-[#1fb857] text-white rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider shadow-lg shadow-emerald-500/20 transition-all cursor-pointer flex items-center justify-center gap-2 border-none"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>Share Product Card to WhatsApp &amp; Instagram</span>
+                    </button>
+                  )}
+
                   <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-4">
                     <button 
                       type="button"

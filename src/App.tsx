@@ -1180,6 +1180,7 @@ export default function App() {
       getDoc(doc(db, "products", productId)).then((docSnap) => {
         if (docSnap.exists()) {
           const loadedProduct = { id: docSnap.id, ...docSnap.data() } as Product;
+          if (loadedProduct.isDeleted) return;
           const hasMenuOptions =
             loadedProduct.category === "Food & Drinks" &&
             Array.isArray(loadedProduct.menuItems) &&

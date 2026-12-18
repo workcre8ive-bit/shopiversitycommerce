@@ -54,21 +54,45 @@ export default function ShareProductModal({
   const [feedback, setFeedback] = React.useState<string | null>(null);
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [isGeneratingCard, setIsGeneratingCard] = React.useState(false);
-  const [instagramNotice, setInstagramNotice] = React.useState(false);
+  const [instagramNotice, setInstagramNotice] = React.useState<"copied" | "downloaded" | null>(null);
+  const [whatsappNotice, setWhatsappNotice] = React.useState<"copied" | "downloaded" | null>(null);
+  const cachedCardBlobRef = React.useRef<{ key: string; blob: Blob | null }>({ key: "", blob: null });
 
   React.useEffect(() => {
     if (!isOpen) {
       setFeedback(null);
       setCopiedLink(false);
-      setInstagramNotice(false);
+      setInstagramNotice(null);
+      setWhatsappNotice(null);
     }
   }, [isOpen, product?.id]);
+
+  // Pre-build the 1080x1350 HD Marketplace Card PNG right when the modal opens
+  // so mobile Web Share (`navigator.share({ files })`) executes synchronously inside the tap gesture.
+  React.useEffect(() => {
+    if (!isOpen || !product) return;
+    let cancelled = false;
+    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}`;
+    if (cachedCardBlobRef.current.key === cacheKey && cachedCardBlobRef.current.blob) {
+      return;
+    }
+    void generateMarketplaceCardPngBlob(product, sellerProfile, brandColor)
+      .then((blob) => {
+        if (!cancelled && blob) {
+          cachedCardBlobRef.current = { key: cacheKey, blob };
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, product, sellerProfile, brandColor]);
 
   const showNotice = React.useCallback((msg: string) => {
     setFeedback(msg);
     window.setTimeout(() => {
       setFeedback((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3600);
   }, []);
 
   if (!isOpen || !product) return null;
@@ -83,7 +107,42 @@ export default function ShareProductModal({
 
   const showMoreUrl = getProductShareUrl(product.id, "show");
   const whatsappHref = buildWhatsAppProductShareUrl(product, sellerProfile);
+  const whatsappCaption = buildProductShareCaption(product, sellerProfile, "whatsapp");
   const instagramCaption = buildProductShareCaption(product, sellerProfile, "instagram");
+
+  const getOrCreateCardBlob = async (): Promise<Blob | null> => {
+    const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}`;
+    if (cachedCardBlobRef.current.key === cacheKey && cachedCardBlobRef.current.blob) {
+      return cachedCardBlobRef.current.blob;
+    }
+    const fresh = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor);
+    if (fresh) {
+      cachedCardBlobRef.current = { key: cacheKey, blob: fresh };
+    }
+    return fresh;
+  };
+
+  const triggerDownloadCardBlob = (blob: Blob) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = objectUrl;
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "product";
+    anchor.download = `shopiversity-${slug}.png`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(objectUrl);
+  };
+
+  const openExternalTabSafely = (url: string) => {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
 
   const handleCopyShareLink = async () => {
     try {
@@ -99,20 +158,12 @@ export default function ShareProductModal({
   const handleDownloadCardPng = async () => {
     setIsGeneratingCard(true);
     try {
-      const blob = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor);
+      const blob = await getOrCreateCardBlob();
       if (!blob) {
         showNotice("Could not generate product card image");
         return;
       }
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = objectUrl;
-      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "product";
-      anchor.download = `shopiversity-${slug}.png`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(objectUrl);
+      triggerDownloadCardBlob(blob);
       showNotice("Marketplace Card PNG downloaded!");
     } catch {
       showNotice("Card download failed");
@@ -141,16 +192,21 @@ export default function ShareProductModal({
   const handleNativeShareWithCard = async (channel: "whatsapp" | "instagram") => {
     setIsGeneratingCard(true);
     try {
-      const caption = buildProductShareCaption(product, sellerProfile, channel);
-      await navigator.clipboard?.writeText(caption).catch(() => {});
+      const caption = channel === "whatsapp" ? whatsappCaption : instagramCaption;
+      const cacheKey = `${product.id}:${product.updatedAt || ""}:${brandColor}:${sellerProfile?.isVerified ? "1" : "0"}`;
+      const immediateBlob =
+        cachedCardBlobRef.current.key === cacheKey ? cachedCardBlobRef.current.blob : null;
 
-      const blob = await generateMarketplaceCardPngBlob(product, sellerProfile, brandColor);
-      if (blob && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      // Trigger mobile Web Share immediately with pre-cached blob to preserve user gesture activation
+      const attemptWebShare = async (blobToShare: Blob | null): Promise<boolean> => {
+        if (!blobToShare || typeof navigator === "undefined" || typeof navigator.share !== "function") {
+          return false;
+        }
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "product";
-        const file = new File([blob], `shopiversity-${slug}.png`, { type: "image/png" });
+        const file = new File([blobToShare], `shopiversity-${slug}.png`, { type: "image/png" });
 
         // Note: combining `files` + `url` makes `canShare` return false on Android Chrome & iOS Safari,
-        // so try `{ files, text }` first, then `{ files }` while caption (including URLs) is also in clipboard.
+        // so try `{ files, text }` first, then `{ files }`.
         const canShareFilesWithText =
           typeof navigator.canShare === "function" &&
           navigator.canShare({ files: [file], text: caption });
@@ -164,49 +220,65 @@ export default function ShareProductModal({
             title: `${title} on SHOPIVERSITY`,
             text: caption,
           });
-          showNotice(channel === "instagram" ? "Card shared! Caption copied too." : "Marketplace card shared to WhatsApp!");
-          return;
+          showNotice(
+            channel === "instagram"
+              ? "Card image shared without downloading!"
+              : "Marketplace Card image & links shared to WhatsApp!"
+          );
+          return true;
         }
         if (canShareFilesOnly) {
+          await navigator.clipboard?.writeText(caption).catch(() => {});
           await navigator.share({
             files: [file],
           });
-          showNotice("Card shared directly! Caption & links copied — paste alongside image.");
-          return;
+          showNotice("Card image shared directly! Caption & links copied — paste alongside image.");
+          return true;
         }
+        return false;
+      };
+
+      const blob = immediateBlob || (await getOrCreateCardBlob());
+      if (await attemptWebShare(blob)) {
+        return;
       }
 
-      // Desktop / non-file-share fallback: copy HD Card image directly to clipboard (no download needed!)
+      // Desktop / non-file-share path:
+      // 1) Try copying the HD Card PNG image directly to clipboard (zero file download needed!)
+      // 2) For WhatsApp, also open WhatsApp Web prefilled with product card summary + Show More & Buy links.
       if (blob) {
         const copiedImg = await tryCopyCardImageToClipboard(blob);
         if (copiedImg) {
           if (channel === "instagram") {
-            setInstagramNotice(true);
-            showNotice("HD Card image copied! Paste (Ctrl+V) in Instagram or save below.");
+            setInstagramNotice("copied");
+            showNotice("HD Card image copied (no download)! Paste (Ctrl+V) in Instagram.");
           } else {
-            showNotice("HD Card image copied! Paste (Ctrl+V) in WhatsApp Web or open WhatsApp link.");
+            setWhatsappNotice("copied");
+            showNotice("HD Card image copied (no download)! Paste (Ctrl+V) in WhatsApp Web.");
+            openExternalTabSafely(whatsappHref);
           }
           return;
         }
 
-        // Last-resort download if clipboard image write is unsupported
-        const objectUrl = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = objectUrl;
-        const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "product";
-        anchor.download = `shopiversity-${slug}.png`;
-        document.body.appendChild(anchor);
-        anchor.click();
-        document.body.removeChild(anchor);
-        URL.revokeObjectURL(objectUrl);
+        // Last-resort download if browser restricts ClipboardItem image writing
+        await navigator.clipboard?.writeText(caption).catch(() => {});
+        triggerDownloadCardBlob(blob);
+        if (channel === "instagram") {
+          setInstagramNotice("downloaded");
+          showNotice("Card PNG saved & Instagram caption copied!");
+        } else {
+          setWhatsappNotice("downloaded");
+          showNotice("Card PNG saved! Attach it in WhatsApp along with your Show More & Buy links.");
+          openExternalTabSafely(whatsappHref);
+        }
+        return;
       }
 
-      if (channel === "instagram") {
-        setInstagramNotice(true);
-        showNotice("Card PNG saved & Instagram caption copied!");
-      } else {
-        showNotice("Card PNG saved & link copied!");
+      await navigator.clipboard?.writeText(caption).catch(() => {});
+      if (channel === "whatsapp") {
+        openExternalTabSafely(whatsappHref);
       }
+      showNotice("Caption copied — ready to share!");
     } catch (err: any) {
       if (err?.name !== "AbortError") {
         showNotice("Caption copied — ready to share!");
@@ -426,22 +498,24 @@ export default function ShareProductModal({
             {/* Social Share Actions */}
             <div className="space-y-2.5">
               <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-left">
-                Send Marketplace Card & Buttons Link
+                Send Marketplace Card &amp; Buttons Link (With or Without Downloading)
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {/* Send to WhatsApp */}
-                <a
-                  href={whatsappHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => showNotice("Opening WhatsApp with product card & links...")}
-                  className="h-12 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1fb857] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-emerald-500/15 transition-all no-underline"
+                <button
+                  type="button"
+                  disabled={isGeneratingCard}
+                  onClick={() => handleNativeShareWithCard("whatsapp")}
+                  className="h-12 px-4 rounded-2xl bg-[#25D366] hover:bg-[#1fb857] text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-md shadow-emerald-500/15 transition-all cursor-pointer border-none disabled:opacity-60"
                 >
-                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  {isGeneratingCard ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                  )}
                   <span>Send to WhatsApp</span>
-                  <ExternalLink className="w-3.5 h-3.5 opacity-80" />
-                </a>
+                </button>
 
                 {/* Send to Instagram */}
                 <button
@@ -459,11 +533,47 @@ export default function ShareProductModal({
                 </button>
               </div>
 
-              {/* Instagram helper card if desktop downloaded PNG + copied caption */}
+              {/* WhatsApp desktop helper card */}
+              {whatsappNotice && (
+                <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-left space-y-2">
+                  <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                    {whatsappNotice === "copied"
+                      ? "Your crisp Shopiversity Card image is copied (no download needed) — paste (Ctrl+V / Cmd+V) directly in WhatsApp Web along with your Show More & Buy links!"
+                      : "Your crisp Shopiversity Card PNG was saved — attach it in WhatsApp along with your Show More & Buy in Cart links!"}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={whatsappHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb857] text-white text-[11px] font-bold no-underline"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      Open WhatsApp
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(whatsappCaption);
+                        showNotice("WhatsApp caption & links copied!");
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-zinc-900 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Caption
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Instagram helper card for desktop clipboard / download */}
               {instagramNotice && (
                 <div className="p-3.5 rounded-2xl bg-pink-50 dark:bg-pink-950/30 border border-pink-200 dark:border-pink-900/50 text-left space-y-2">
                   <p className="text-xs font-bold text-pink-900 dark:text-pink-200">
-                    Your Shopiversity Marketplace Card PNG was downloaded and your Instagram caption (with Show More & Buy in Cart links) was copied!
+                    {instagramNotice === "copied"
+                      ? "Your crisp Shopiversity Card image is copied (no download needed)! Paste (Ctrl+V / Cmd+V) directly in Instagram DM or click Save Card below to post on your Feed/Story."
+                      : "Your Shopiversity Marketplace Card PNG was saved and your Instagram caption (with Show More & Buy in Cart links) was copied!"}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <a

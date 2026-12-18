@@ -4780,18 +4780,18 @@ ${trimmed}
       const systemPrompt = `You are a compliance and product verification AI for Shopiversity, a university campus marketplace.
 Your task is to analyze the product name: "${productName}" (Type: "${productType || "good"}", Category: "${productCategory || "Other"}") and the attached product image (if provided).
 
-Using Google Search grounding (webSearch tool), perform search verification to check:
+Using Google Search grounding (webSearch tool), check:
 1. Compliance: Is this product illegal, inappropriate, harmful, dangerous, or restricted on a university campus? (e.g., weapons, drugs, adult services, academic cheating/dishonesty assistance, illegal software, stolen goods).
-2. Existence: Does a product with this name actually exist in the real world? Is it a real, recognizable product? If it is a completely fake or nonsensical name (e.g. "jhgfdsa" or "fake imaginary phone"), it should be flagged as not existing.
-3. Image Match: If an image is attached, does the image represent the product name "${productName}"? If the image is completely unrelated (e.g., image of a glass of water for an "iPhone", or a blank/meaningless image, or a completely different item), it is an image mismatch.
+2. Existence: Does a real-world item/service matching this description exist? NOTE: Sellers often list secondhand/UK-used goods or casual campus names (e.g. "HP windows 11pro", "Samsung A14 UK used", "Homemade Jollof Rice"). Treat genuine real-world categories/brands/descriptors as exists: true. Only mark exists: false for obvious gibberish or fake spam (e.g. "jhgfdsa" or "fake imaginary phone").
+3. Image Match: If an image is attached, treat imageMatches: true whenever the image reasonably fits the general product category (remember thumbnails can be small/cropped). Only mark imageMatches: false when the image is clearly an unrelated object (e.g., a glass of water for a laptop) or blank/corrupt.
 
 You MUST respond ONLY with a JSON object containing the exact fields below:
 {
   "isIllegalOrInappropriate": boolean (true if flagged as illegal/inappropriate, false otherwise),
-  "exists": boolean (true if the product actually exists/is recognizable, false otherwise),
-  "imageMatches": boolean (true if the image is a valid match or if no image was provided, false otherwise),
+  "exists": boolean (true if the listing describes a real product/service, false only for nonsense/spam),
+  "imageMatches": boolean (true if no image was provided or the image matches/is plausibly the item, false only for clear mismatches),
   "errorType": "illegal_or_inappropriate" | "does_not_exist" | "image_mismatch" | "none",
-  "reason": string (a clear, human-friendly explanation in English explaining why the validation succeeded or failed. Mention if the search grounding found any mismatch or illegality)
+  "reason": string (a clear, human-friendly explanation in English explaining why the validation succeeded or failed.)
 }`;
 
       contents.push({ text: systemPrompt });
