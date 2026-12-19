@@ -202,10 +202,13 @@ export async function fetchOneDollarExchangeRate(forceRefresh = false): Promise<
       const raw = localStorage.getItem(RATE_CACHE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { data: ExchangeRateSnapshot; savedAt: number };
+        const cachedDay = new Date(parsed.savedAt).toISOString().slice(0, 10);
+        const todayUtc = new Date().toISOString().slice(0, 10);
         if (
           parsed?.data &&
           typeof parsed.data.oneDollarNgnPrice === "number" &&
           parsed.data.oneDollarNgnPrice > 0 &&
+          cachedDay === todayUtc &&
           Date.now() - parsed.savedAt < CLIENT_TTL_MS &&
           new Date(parsed.data.nextRefreshAt).getTime() > Date.now()
         ) {

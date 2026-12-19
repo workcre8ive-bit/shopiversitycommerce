@@ -57,6 +57,8 @@ export interface AnalyticsDbContext {
   onAdminDbPermissionDenied?: () => void;
   isAdminDbQuotaBackedOff?: () => boolean;
   onAdminDbQuotaExceeded?: (err: unknown) => void;
+  /** When true, Telegram Tommzy reads directly from the Admin Dashboard snapshot before touching Firebase. */
+  preferDashboardSnapshot?: boolean;
   cachedSnapshot?: {
     updatedAt: string;
     users: AdminAiUserRecord[];
@@ -590,10 +592,14 @@ function getSnapshotFallbackForCollection(
     case "user_interactions":
       arr = Array.isArray(snap.userInteractions) ? snap.userInteractions : undefined;
       break;
+    case "reviews":
+      arr = ctx.preferDashboardSnapshot && snap.updatedAt ? [] : undefined;
+      break;
     default:
       return null;
   }
-  if (!arr || arr.length === 0) return null;
+  const allowEmptySynced = Boolean(ctx.preferDashboardSnapshot && snap.updatedAt);
+  if (!arr || (arr.length === 0 && !allowEmptySynced)) return null;
   const docs = arr.map((item, idx) => ({
     id: String(item?.[idKey] || item?.id || item?.uid || `${collectionName}_${idx}`),
     data: item || {},
@@ -606,6 +612,15 @@ async function queryCollectionSafe(
   collectionName: string,
   maxDocs = 500
 ): Promise<CollectionQueryResult> {
+  // Direct Admin Dashboard mode: serve synced dashboard data immediately with zero Firestore reads
+  if (ctx.preferDashboardSnapshot) {
+    const directSnapshot = getSnapshotFallbackForCollection(ctx, collectionName);
+    if (directSnapshot) {
+      recordFirestoreDiagnostic(collectionName, "none", "Served directly from Admin Dashboard snapshot");
+      return directSnapshot;
+    }
+  }
+
   // Share one cached entry per collection (regardless of slight maxDocs differences across tools)
   const cacheKey = collectionName;
   const cached = collectionCache.get(cacheKey);
@@ -673,6 +688,17 @@ async function queryCollectionCountSafe(
   if (existing) return existing;
 
   const task = (async (): Promise<CollectionCountResult> => {
+    if (
+      ctx.preferDashboardSnapshot &&
+      collectionName === "deleted_user_archives" &&
+      typeof ctx.cachedSnapshot?.deletedArchivesCount === "number"
+    ) {
+      return {
+        count: ctx.cachedSnapshot.deletedArchivesCount,
+        source: "firebase_admin_sdk",
+        errorCategory: "none",
+      };
+    }
     if (ctx.isAdminDbQuotaBackedOff?.()) {
       return {
         count: null,

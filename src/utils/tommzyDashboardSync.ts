@@ -459,14 +459,36 @@ export function buildTommzySyncPayload(input: AdminDashboardSnapshotInput) {
   };
 }
 
-export async function syncDashboardToTommzy(input: AdminDashboardSnapshotInput): Promise<boolean> {
+export interface TommzySyncStatus {
+  ok: boolean;
+  updatedAt?: string;
+  preferDashboardDirect?: boolean;
+  activeDataMode?: string;
+  usersCount?: number;
+  productsCount?: number;
+  ordersCount?: number;
+  logisticsCount?: number;
+  payoutsCount?: number;
+  ticketsCount?: number;
+  reportsCount?: number;
+}
+
+export async function syncDashboardToTommzy(
+  input: AdminDashboardSnapshotInput,
+  options?: { preferDashboardDirect?: boolean }
+): Promise<TommzySyncStatus> {
   if (input.users.length === 0 && input.products.length === 0 && input.orders.length === 0) {
-    return false;
+    return { ok: false };
   }
   try {
     const idToken = await auth.currentUser?.getIdToken().catch(() => null);
-    if (!idToken) return false;
-    const body = buildTommzySyncPayload(input);
+    if (!idToken) return { ok: false };
+    const body = {
+      ...buildTommzySyncPayload(input),
+      ...(typeof options?.preferDashboardDirect === "boolean"
+        ? { preferDashboardDirect: options.preferDashboardDirect }
+        : {}),
+    };
     const res = await fetch("/api/admin/tommzy-sync", {
       method: "POST",
       headers: {
@@ -475,8 +497,48 @@ export async function syncDashboardToTommzy(input: AdminDashboardSnapshotInput):
       },
       body: JSON.stringify(body),
     });
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: true,
+      updatedAt: data?.updatedAt,
+      preferDashboardDirect: Boolean(data?.preferDashboardDirect),
+      activeDataMode: data?.activeDataMode,
+      usersCount: data?.syncedCount,
+      productsCount: data?.syncedProductsCount,
+      ordersCount: data?.syncedOrdersCount,
+      logisticsCount: data?.syncedLogisticsCount,
+      payoutsCount: data?.syncedPayoutsCount,
+      ticketsCount: data?.syncedTicketsCount,
+      reportsCount: data?.syncedReportsCount,
+    };
   } catch {
-    return false;
+    return { ok: false };
+  }
+}
+
+export async function setTommzyDashboardSourceMode(
+  preferDashboardDirect: boolean
+): Promise<{ ok: boolean; preferDashboardDirect: boolean; activeDataMode?: string }> {
+  try {
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (!idToken) return { ok: false, preferDashboardDirect };
+    const res = await fetch("/api/admin/tommzy-source-mode", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ preferDashboardDirect }),
+    });
+    if (!res.ok) return { ok: false, preferDashboardDirect };
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: true,
+      preferDashboardDirect: Boolean(data?.preferDashboardDirect),
+      activeDataMode: data?.activeDataMode,
+    };
+  } catch {
+    return { ok: false, preferDashboardDirect };
   }
 }

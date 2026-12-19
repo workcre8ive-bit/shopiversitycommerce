@@ -7984,42 +7984,117 @@ Return ONLY a JSON object:
     }
   }
 
+  async function fetchUsdToNgnFromGoogleGrounding(): Promise<{ rate: number; source: string; updatedAt: string } | null> {
+    const { shared } = ensureGeminiClients();
+    if (!shared) return null;
+    try {
+      const interaction: any = await Promise.race([
+        shared.interactions.create({
+          model: "gemini-helium",
+          store: false,
+          tools: [{ type: "google_search" }],
+          input:
+            "Search Google Finance for the exact current USD to NGN exchange rate (1 US Dollar to Nigerian Naira) today. Reply ONLY with a JSON object in this exact format: {\"rate\": 1377.57, \"source\": \"Google Finance\"}. Do not include any extra text or markdown.",
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Google Finance lookup timed out")), 8000)
+        ),
+      ]);
+
+      const rawText = String(interaction?.output_text || "").trim();
+      const jsonMatch = rawText.match(/\{[\s\S]*?\}/);
+      let parsedRate: number | null = null;
+      let parsedSource = "Google Finance (via Google Search)";
+      if (jsonMatch) {
+        try {
+          const obj = JSON.parse(jsonMatch[0]);
+          const candidate = Number(String(obj?.rate ?? "").replace(/,/g, ""));
+          if (Number.isFinite(candidate) && candidate > 200 && candidate < 10000) {
+            parsedRate = candidate;
+            if (typeof obj?.source === "string" && obj.source.trim()) {
+              parsedSource = `${obj.source.trim()} (Daily Google Sync)`;
+            }
+          }
+        } catch {
+          // Fallback to regex extraction below
+        }
+      }
+      if (!parsedRate) {
+        const numMatch = rawText.match(/([0-9]{1,2},[0-9]{3}(?:\.[0-9]{1,4})?|[0-9]{3,4}\.[0-9]{1,4})/);
+        if (numMatch) {
+          const candidate = Number(numMatch[1].replace(/,/g, ""));
+          if (Number.isFinite(candidate) && candidate > 200 && candidate < 10000) {
+            parsedRate = candidate;
+          }
+        }
+      }
+      if (parsedRate && parsedRate > 200 && parsedRate < 10000) {
+        return {
+          rate: parsedRate,
+          source: parsedSource,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    } catch (err: any) {
+      console.warn("[ONE DOLLAR RATE] Google Finance grounding lookup failed:", err?.message || err);
+    }
+    return null;
+  }
+
   async function fetchLiveUsdToNgnRate(forceRefresh = false): Promise<{ data: CachedOneDollarRate; cached: boolean; staleFallback: boolean }> {
     const existing = loadPersistedOneDollarRate();
     const now = Date.now();
+    const todayUtc = new Date(now).toISOString().slice(0, 10);
+    const existingDayUtc = existing ? new Date(existing.fetchedAtMs).toISOString().slice(0, 10) : "";
 
-    if (!forceRefresh && existing && (now - existing.fetchedAtMs) < ONE_DOLLAR_RATE_TTL_MS) {
+    // Refresh automatically every new UTC calendar day OR after 24 hours
+    if (
+      !forceRefresh &&
+      existing &&
+      existingDayUtc === todayUtc &&
+      (now - existing.fetchedAtMs) < ONE_DOLLAR_RATE_TTL_MS
+    ) {
       return { data: existing, cached: true, staleFallback: false };
     }
 
-    // Attempt primary real exchange rate API: ExchangeRate-API (open.er-api.com)
     let liveRate: number | null = null;
     let liveSource = "";
     let liveUpdatedAt = new Date(now).toISOString();
 
-    try {
-      const resp = await axios.get("https://open.er-api.com/v6/latest/USD", { timeout: 8000 });
-      const ngn = Number(resp.data?.rates?.NGN);
-      if (resp.data?.result === "success" && Number.isFinite(ngn) && ngn > 0) {
-        liveRate = ngn;
-        liveSource = "ExchangeRate-API (open.er-api.com)";
-        if (resp.data?.time_last_update_utc) {
-          const parsedDate = new Date(resp.data.time_last_update_utc);
-          if (!isNaN(parsedDate.getTime())) {
-            liveUpdatedAt = parsedDate.toISOString();
-          }
-        }
-      }
-    } catch (err: any) {
-      console.warn("[ONE DOLLAR RATE] Primary API (open.er-api.com) failed:", err?.message || err);
+    // 1. Primary source: Google Finance directly via Google Search Grounding
+    const googleRate = await fetchUsdToNgnFromGoogleGrounding();
+    if (googleRate) {
+      liveRate = googleRate.rate;
+      liveSource = googleRate.source;
+      liveUpdatedAt = googleRate.updatedAt;
     }
 
-    // Attempt secondary verified currency API if primary fails
+    // 2. Secondary fallback: ExchangeRate-API (open.er-api.com)
+    if (!liveRate) {
+      try {
+        const resp = await axios.get("https://open.er-api.com/v6/latest/USD", { timeout: 8000 });
+        const ngn = Number(resp.data?.rates?.NGN);
+        if (resp.data?.result === "success" && Number.isFinite(ngn) && ngn > 200 && ngn < 10000) {
+          liveRate = ngn;
+          liveSource = "ExchangeRate-API (open.er-api.com)";
+          if (resp.data?.time_last_update_utc) {
+            const parsedDate = new Date(resp.data.time_last_update_utc);
+            if (!isNaN(parsedDate.getTime())) {
+              liveUpdatedAt = parsedDate.toISOString();
+            }
+          }
+        }
+      } catch (err: any) {
+        console.warn("[ONE DOLLAR RATE] Secondary API (open.er-api.com) failed:", err?.message || err);
+      }
+    }
+
+    // 3. Tertiary fallback: Fawazahmed0 Currency API
     if (!liveRate) {
       try {
         const resp2 = await axios.get("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json", { timeout: 8000 });
         const ngn2 = Number(resp2.data?.usd?.ngn);
-        if (Number.isFinite(ngn2) && ngn2 > 0) {
+        if (Number.isFinite(ngn2) && ngn2 > 200 && ngn2 < 10000) {
           liveRate = ngn2;
           liveSource = "Fawazahmed0 Currency API";
           if (resp2.data?.date) {
@@ -8030,7 +8105,7 @@ Return ONLY a JSON object:
           }
         }
       } catch (err2: any) {
-        console.warn("[ONE DOLLAR RATE] Secondary API failed:", err2?.message || err2);
+        console.warn("[ONE DOLLAR RATE] Tertiary API failed:", err2?.message || err2);
       }
     }
 
@@ -8039,7 +8114,13 @@ Return ONLY a JSON object:
         previousOneDollarRate = existing;
       }
       const roundedNgn = Math.round(liveRate);
-      const nextRefreshAt = new Date(now + ONE_DOLLAR_RATE_TTL_MS).toISOString();
+      // Next refresh at the next UTC midnight (so it updates cleanly every day)
+      const nextUtcMidnight = new Date(Date.UTC(
+        new Date(now).getUTCFullYear(),
+        new Date(now).getUTCMonth(),
+        new Date(now).getUTCDate() + 1,
+        0, 5, 0
+      ));
       const freshEntry: CachedOneDollarRate = {
         usdAmount: 1,
         rate: Number(liveRate.toFixed(4)),
@@ -8047,7 +8128,7 @@ Return ONLY a JSON object:
         source: liveSource,
         updatedAt: liveUpdatedAt,
         fetchedAtMs: now,
-        nextRefreshAt
+        nextRefreshAt: nextUtcMidnight.toISOString()
       };
       cachedOneDollarRate = freshEntry;
       persistOneDollarRate(freshEntry);
@@ -11583,6 +11664,7 @@ const FALLBACK_BANKS = [
   let tommzyCachedSnapshot: {
     updatedAt: string;
     syncedByEmail: string;
+    preferDashboardDirect?: boolean;
     users: AdminAiUserRecord[];
     products: AdminAiProductRecord[];
     platformHealth: PlatformHealthSummary;
@@ -11597,6 +11679,7 @@ const FALLBACK_BANKS = [
   } = {
     updatedAt: "",
     syncedByEmail: "",
+    preferDashboardDirect: false,
     users: [],
     products: [],
     platformHealth: {},
@@ -11621,6 +11704,7 @@ const FALLBACK_BANKS = [
         tommzyCachedSnapshot = {
           updatedAt: String(parsed.updatedAt || ""),
           syncedByEmail: String(parsed.syncedByEmail || ""),
+          preferDashboardDirect: Boolean(parsed.preferDashboardDirect),
           users: parsed.users.slice(0, 600),
           products: Array.isArray(parsed.products) ? parsed.products.slice(0, 300) : [],
           platformHealth: parsed.platformHealth && typeof parsed.platformHealth === "object" ? parsed.platformHealth : {},
@@ -13231,6 +13315,7 @@ WHEN TO CALL TOOLS:
       reportsContext,
       userInteractionsContext,
       deletedArchivesCount,
+      preferDashboardDirect,
     } = req.body || {};
     if (!Array.isArray(usersContext)) {
       return res.status(400).json({ error: "usersContext array is required." });
@@ -13249,6 +13334,10 @@ WHEN TO CALL TOOLS:
     tommzyCachedSnapshot = {
       updatedAt: new Date().toISOString(),
       syncedByEmail: authCheck.email,
+      preferDashboardDirect:
+        typeof preferDashboardDirect === "boolean"
+          ? preferDashboardDirect
+          : Boolean(tommzyCachedSnapshot.preferDashboardDirect),
       users: usersContext.slice(0, 600),
       products: Array.isArray(productsContext) ? productsContext.slice(0, 300) : tommzyCachedSnapshot.products,
       platformHealth: getEnrichedPlatformHealth(platformHealth),
@@ -13286,12 +13375,42 @@ WHEN TO CALL TOOLS:
     clearAnalyticsCollectionCache();
     return res.status(200).json({
       success: true,
+      preferDashboardDirect: Boolean(tommzyCachedSnapshot.preferDashboardDirect),
+      activeDataMode:
+        tommzyCachedSnapshot.preferDashboardDirect || Date.now() < firestoreQuotaBackoffUntil
+          ? "dashboard_direct"
+          : "firebase_with_dashboard_fallback",
       syncedCount: tommzyCachedSnapshot.users.length,
       syncedProductsCount: tommzyCachedSnapshot.products.length,
       syncedOrdersCount: tommzyCachedSnapshot.orders.length,
       syncedLogisticsCount: tommzyCachedSnapshot.logisticsCompanies.length,
       syncedPayoutsCount: tommzyCachedSnapshot.payouts.length,
+      syncedTicketsCount: tommzyCachedSnapshot.supportTickets.length,
+      syncedReportsCount: tommzyCachedSnapshot.reports.length,
       updatedAt: tommzyCachedSnapshot.updatedAt,
+    });
+  });
+
+  app.post("/api/admin/tommzy-source-mode", async (req, res) => {
+    const authCheck = await verifyAdminBearerRequest(req);
+    if ("error" in authCheck) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const preferDirect = Boolean(req.body?.preferDashboardDirect);
+    tommzyCachedSnapshot = {
+      ...tommzyCachedSnapshot,
+      preferDashboardDirect: preferDirect,
+    };
+    persistTommzySnapshot();
+    clearAnalyticsCollectionCache();
+    return res.status(200).json({
+      success: true,
+      preferDashboardDirect: preferDirect,
+      activeDataMode:
+        preferDirect || Date.now() < firestoreQuotaBackoffUntil
+          ? "dashboard_direct"
+          : "firebase_with_dashboard_fallback",
+      updatedAt: tommzyCachedSnapshot.updatedAt || null,
     });
   });
 
@@ -13359,7 +13478,17 @@ WHEN TO CALL TOOLS:
       primaryWhatsAppNumberDisplay: "+234 814 720 4142",
       syncedUsersCount: tommzyCachedSnapshot.users.length,
       syncedProductsCount: tommzyCachedSnapshot.products.length,
+      syncedOrdersCount: tommzyCachedSnapshot.orders.length,
+      syncedLogisticsCount: tommzyCachedSnapshot.logisticsCompanies.length,
+      syncedPayoutsCount: tommzyCachedSnapshot.payouts.length,
+      syncedTicketsCount: tommzyCachedSnapshot.supportTickets.length,
+      syncedReportsCount: tommzyCachedSnapshot.reports.length,
       snapshotUpdatedAt: tommzyCachedSnapshot.updatedAt || null,
+      preferDashboardDirect: Boolean(tommzyCachedSnapshot.preferDashboardDirect),
+      activeDataMode:
+        tommzyCachedSnapshot.preferDashboardDirect || Date.now() < firestoreQuotaBackoffUntil
+          ? "dashboard_direct"
+          : "firebase_with_dashboard_fallback",
       metaCloudConfigured: Boolean(
         (process.env.WHATSAPP_ACCESS_TOKEN || "").trim() &&
           (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim()
@@ -15163,6 +15292,9 @@ WHEN TO CALL TOOLS:
       onAdminDbQuotaExceeded: (err: unknown) => {
         recordFirestoreQuotaBackoff("TELEGRAM TOMMZY", err, 30 * 60 * 1000);
       },
+      preferDashboardSnapshot: Boolean(
+        tommzyCachedSnapshot.preferDashboardDirect || Date.now() < firestoreQuotaBackoffUntil
+      ),
       cachedSnapshot: {
         updatedAt: tommzyCachedSnapshot.updatedAt,
         users: tommzyCachedSnapshot.users,
@@ -15448,6 +15580,11 @@ WHEN TO CALL TOOLS:
         },
         adminDashboardSnapshot: {
           updatedAt: tommzyCachedSnapshot.updatedAt || null,
+          preferDashboardDirect: Boolean(tommzyCachedSnapshot.preferDashboardDirect),
+          activeDataMode:
+            tommzyCachedSnapshot.preferDashboardDirect || quotaBackoffRemainingSec > 0
+              ? "dashboard_direct"
+              : "firebase_with_dashboard_fallback",
           usersCount: tommzyCachedSnapshot.users.length,
           productsCount: tommzyCachedSnapshot.products.length,
           ordersCount: tommzyCachedSnapshot.orders.length,
@@ -16021,6 +16158,16 @@ WHEN TO CALL TOOLS:
 
     httpServer.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
+      // Warm & keep the Google Finance USD-to-NGN exchange rate synced daily
+      setTimeout(() => {
+        void fetchLiveUsdToNgnRate(false).then(
+          (r) => console.log(`[ONE DOLLAR RATE] Synced: $1 = ₦${r.data.oneDollarNgnPrice} (${r.data.source})`),
+          (err) => console.warn("[ONE DOLLAR RATE] Startup sync skipped:", err?.message || err)
+        );
+      }, 4000);
+      setInterval(() => {
+        void fetchLiveUsdToNgnRate(false).catch(() => {});
+      }, 6 * 60 * 60 * 1000);
     });
   }
 

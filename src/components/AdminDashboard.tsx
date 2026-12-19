@@ -72,7 +72,9 @@ import {
 import {
   loadAdminDashboardCache,
   saveAdminDashboardCache,
-  syncDashboardToTommzy
+  setTommzyDashboardSourceMode,
+  syncDashboardToTommzy,
+  type TommzySyncStatus
 } from "../utils/tommzyDashboardSync";
 import AdminSuspendModal from "./AdminSuspendModal";
 import AdminUserDetailModal from "./AdminUserDetailModal";
@@ -167,6 +169,9 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
   const [adminAppealNotes, setAdminAppealNotes] = useState<Record<string, string>>({});
   const [compReferenceMap, setCompReferenceMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<boolean>(() => !(initialCache && (initialCache.users?.length || initialCache.products?.length || initialCache.orders?.length)));
+  const [tommzySyncStatus, setTommzySyncStatus] = useState<TommzySyncStatus | null>(null);
+  const [tommzyDirectMode, setTommzyDirectMode] = useState<boolean>(false);
+  const [tommzySyncingNow, setTommzySyncingNow] = useState<boolean>(false);
 
   // User Management Filters & Controls
   const [userCategoryFilter, setUserCategoryFilter] = useState<
@@ -424,7 +429,14 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
 
     const timer = window.setTimeout(() => {
       saveAdminDashboardCache(snapshotInput);
-      void syncDashboardToTommzy(snapshotInput);
+      void syncDashboardToTommzy(snapshotInput).then((status) => {
+        if (status.ok) {
+          setTommzySyncStatus(status);
+          if (typeof status.preferDashboardDirect === "boolean") {
+            setTommzyDirectMode(status.preferDashboardDirect);
+          }
+        }
+      });
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [
@@ -1652,9 +1664,75 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
               Full user dossier analytics, AI record search, deleted account retention, live moderation controls, and mail desk forwarding.
             </p>
+            {tommzySyncStatus?.ok && (
+              <p className="text-[11px] text-emerald-300/95 font-semibold pt-0.5">
+                Telegram Tommzy linked ({tommzyDirectMode ? "Dashboard Direct" : "Auto Fallback"}) • {tommzySyncStatus.usersCount ?? users.length} users · {tommzySyncStatus.productsCount ?? allProducts.length} products · {tommzySyncStatus.ordersCount ?? orders.length} orders · {tommzySyncStatus.payoutsCount ?? payouts.length} payouts
+                {tommzySyncStatus.updatedAt ? ` • Synced ${new Date(tommzySyncStatus.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !tommzyDirectMode;
+                const res = await setTommzyDashboardSourceMode(next);
+                if (res.ok) {
+                  setTommzyDirectMode(res.preferDashboardDirect);
+                  setTommzySyncStatus((prev) => ({
+                    ok: true,
+                    ...(prev || {}),
+                    preferDashboardDirect: res.preferDashboardDirect,
+                    activeDataMode: res.activeDataMode,
+                  }));
+                }
+              }}
+              className={cn(
+                "px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer border transition-colors",
+                tommzyDirectMode
+                  ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500"
+                  : "bg-white/10 hover:bg-white/15 text-slate-100 border-white/15"
+              )}
+              title="Toggle whether Telegram Tommzy reads directly from this Admin Dashboard snapshot instead of hitting Firebase quota"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{tommzyDirectMode ? "Telegram: Dashboard Direct ON" : "Telegram: Auto Fallback"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={tommzySyncingNow}
+              onClick={async () => {
+                setTommzySyncingNow(true);
+                const snapshotInput = {
+                  users,
+                  deletedArchives,
+                  products: allProducts,
+                  orders,
+                  userInteractions,
+                  inboxMessages,
+                  supportTickets,
+                  payouts,
+                  reports,
+                  disputes,
+                  moderationLogs,
+                  logisticsCompanies,
+                  logisticsDefaults,
+                };
+                saveAdminDashboardCache(snapshotInput);
+                const status = await syncDashboardToTommzy(snapshotInput, {
+                  preferDashboardDirect: tommzyDirectMode,
+                });
+                if (status.ok) {
+                  setTommzySyncStatus(status);
+                }
+                setTommzySyncingNow(false);
+              }}
+              className="px-3.5 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={cn("w-3.5 h-3.5", tommzySyncingNow && "animate-spin")} />
+              <span>{tommzySyncingNow ? "Syncing..." : "Sync to Telegram"}</span>
+            </button>
             <button
               type="button"
               onClick={() => setIsSecurityRenewalOpen(true)}
