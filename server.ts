@@ -130,6 +130,81 @@ function ensureGeminiClients(): {
   };
 }
 
+const TOMMZY_GEMINI_MODELS: Array<{ name: string; timeoutMs: number }> = [
+  { name: "gemini-3.5-flash-lite", timeoutMs: 10000 },
+  { name: "gemini-helium", timeoutMs: 12000 },
+  { name: "gemini-4-hydrogen", timeoutMs: 10000 },
+];
+
+function withGeminiTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function isRetryableGeminiModelError(err: any): boolean {
+  const status = Number(err?.status || err?.response?.status || 0);
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    status === 404 ||
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    msg.includes("rate limit") ||
+    msg.includes("quota") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded") ||
+    msg.includes("temporarily unavailable") ||
+    msg.includes("timed out") ||
+    msg.includes("timeout") ||
+    msg.includes("deadline") ||
+    msg.includes("aborted") ||
+    msg.includes("fetch failed") ||
+    msg.includes("network") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("socket hang up") ||
+    msg.includes("no longer available") ||
+    msg.includes("not found") ||
+    msg.includes("deprecated")
+  );
+}
+
+async function generateContentWithGeminiFallback(
+  ai: GoogleGenAI,
+  params: Omit<Parameters<GoogleGenAI["models"]["generateContent"]>[0], "model">,
+  candidateModels: Array<{ name: string; timeoutMs: number }> = [
+    { name: "gemini-3.5-flash-lite", timeoutMs: 10000 },
+    { name: "gemini-helium", timeoutMs: 14000 },
+  ]
+) {
+  let lastErr: any = null;
+  for (const { name: model, timeoutMs } of candidateModels) {
+    try {
+      return await withGeminiTimeout(
+        ai.models.generateContent({ ...params, model }),
+        timeoutMs,
+        `Gemini ${model}`
+      );
+    } catch (err: any) {
+      lastErr = err;
+      if (!isRetryableGeminiModelError(err)) {
+        throw err;
+      }
+      console.warn(`[GEMINI] Model ${model} failed, trying fallback...`, err?.message || err);
+    }
+  }
+  throw lastErr || new Error("All Gemini models failed");
+}
+
 export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -4900,25 +4975,31 @@ You MUST respond ONLY with a JSON object containing the exact fields below:
 
       contents.push({ text: systemPrompt });
 
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents,
-        config: {
-          tools: [{ googleSearch: {} }],
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              isIllegalOrInappropriate: { type: Type.BOOLEAN },
-              exists: { type: Type.BOOLEAN },
-              imageMatches: { type: Type.BOOLEAN },
-              errorType: { type: Type.STRING },
-              reason: { type: Type.STRING }
-            },
-            required: ["isIllegalOrInappropriate", "exists", "imageMatches", "errorType", "reason"]
+      const response = await generateContentWithGeminiFallback(
+        ai,
+        {
+          contents,
+          config: {
+            tools: [{ googleSearch: {} }],
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                isIllegalOrInappropriate: { type: Type.BOOLEAN },
+                exists: { type: Type.BOOLEAN },
+                imageMatches: { type: Type.BOOLEAN },
+                errorType: { type: Type.STRING },
+                reason: { type: Type.STRING }
+              },
+              required: ["isIllegalOrInappropriate", "exists", "imageMatches", "errorType", "reason"]
+            }
           }
-        }
-      });
+        },
+        [
+          { name: "gemini-helium", timeoutMs: 14000 },
+          { name: "gemini-3.5-flash-lite", timeoutMs: 10000 },
+        ]
+      );
 
       const responseText = response.text || "{}";
       const result = JSON.parse(responseText.trim());
@@ -5025,8 +5106,7 @@ Return JSON in this EXACT format:
         base64Clean = parts[1];
       }
 
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+      const response = await generateContentWithGeminiFallback(ai, {
         contents: {
           parts: [
             { inlineData: { data: base64Clean, mimeType } },
@@ -5112,8 +5192,7 @@ Return JSON in this EXACT format:
         base64Clean = parts[1];
       }
 
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+      const response = await generateContentWithGeminiFallback(ai, {
         contents: {
           parts: [
             { inlineData: { data: base64Clean, mimeType } },
@@ -5164,8 +5243,7 @@ Return JSON in this EXACT format:
       const ai = new GoogleGenAI({ apiKey: geminiKey });
       const prompt = `Generate a professional, engaging, and concise product description for a ${type || 'product'} named "${name}" in the "${category || 'general'}" category for a campus student marketplace. Focus on benefits and key features. Keep it under 150 words. Do not use markdown formatting like bold or bullet points, just plain text.`;
       
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+      const response = await generateContentWithGeminiFallback(ai, {
         contents: prompt
       });
 
@@ -5271,8 +5349,7 @@ Return ONLY a JSON object:
 
       contents.push({ text: prompt });
 
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+      const response = await generateContentWithGeminiFallback(ai, {
         contents,
         config: {
           responseMimeType: "application/json",
@@ -12844,7 +12921,7 @@ WHEN TO CALL TOOLS:
     let nextDeleteReason = channelMem.pendingDeleteReason || "";
 
     try {
-      const inputHistory: any[] = [
+      const baseUserInput: any[] = [
         {
           type: "user_input",
           content: [{ type: "text", text: userInputPayload }],
@@ -12852,15 +12929,28 @@ WHEN TO CALL TOOLS:
       ];
 
       let finalText = "";
+      let activeModelUsed = TOMMZY_GEMINI_MODELS[0].name;
+      let lastAiErr: any = null;
+      let executedSideEffects = false;
 
-      for (let round = 0; round < 4; round++) {
-        const interaction: any = await activeTommzyAi.interactions.create({
-          model: "gemini-4-hydrogen",
-          store: false,
-          system_instruction: systemInstruction,
-          input: inputHistory,
-          tools,
-        });
+      for (const { name: modelName, timeoutMs } of TOMMZY_GEMINI_MODELS) {
+        const inputHistory: any[] = [...baseUserInput];
+        finalText = "";
+        activeModelUsed = modelName;
+
+        try {
+          for (let round = 0; round < 4; round++) {
+            const interaction: any = await withGeminiTimeout(
+              activeTommzyAi.interactions.create({
+                model: modelName,
+                store: false,
+                system_instruction: systemInstruction,
+                input: inputHistory,
+                tools,
+              }),
+              timeoutMs,
+              `Tommzy Gemini ${modelName}`
+            );
 
         const steps: any[] = Array.isArray(interaction.steps) ? interaction.steps : [];
         const functionCalls = steps.filter((s) => s && s.type === "function_call");
@@ -12966,6 +13056,7 @@ WHEN TO CALL TOOLS:
               })),
             };
           } else if (call.name === "send_automated_email") {
+            executedSideEffects = true;
             const dispatchRes = await executeAutomatedEmailDispatch({
               targetType: args.targetType,
               identifier: args.identifier,
@@ -13035,6 +13126,7 @@ WHEN TO CALL TOOLS:
                 };
               } else {
                 const target = resolved.matches[0];
+                executedSideEffects = true;
                 const act = await executeServerOrQueueAccountDeletion(target, delReason, channel);
                 executedActions.push(act);
                 const fmt = formatMatchedUser(target, ident);
@@ -13064,6 +13156,29 @@ WHEN TO CALL TOOLS:
         }
 
         inputHistory.push(...steps, ...resultSteps);
+          }
+
+          lastAiErr = null;
+          break;
+        } catch (modelErr: any) {
+          lastAiErr = modelErr;
+          if (executedSideEffects || !isRetryableGeminiModelError(modelErr)) {
+            throw modelErr;
+          }
+          collectedUsersMap.clear();
+          collectedProductsMap.clear();
+          collectedDirectTargetsMap.clear();
+          collectedWebsiteIssues = [];
+          maxUserMatches = 0;
+          console.warn(
+            `[TOMMZY AGENT] Model ${modelName} failed (${modelErr?.status || "timeout/transient"}), trying fallback model...`,
+            modelErr?.message || modelErr
+          );
+        }
+      }
+
+      if (lastAiErr) {
+        throw lastAiErr;
       }
 
       if (!finalText) {
@@ -13105,7 +13220,7 @@ WHEN TO CALL TOOLS:
         executedActions,
         followUpSuggestions: followUpSuggestions.slice(0, 4),
         directTargets,
-        provider: "gemini-4-hydrogen",
+        provider: activeModelUsed,
       };
     } catch (aiErr: any) {
       console.warn("[TOMMZY AGENT] Falling back to conversational local analyzer:", aiErr?.message || aiErr);
@@ -14668,32 +14783,47 @@ WHEN TO CALL TOOLS:
         httpOptions: { headers: { "User-Agent": "aistudio-build" } },
       });
 
-      const interaction = await ai.interactions.create({
-        model: "gemini-4-hydrogen",
-        store: false,
-        system_instruction:
-          "Generate a concise, descriptive 3-to-7-word title summarizing this batch of admin investigation prompts. Return JSON { \"title\": \"...\" } without quotes or trailing punctuation.",
-        input: `Prompts in this group:\n${promptList.map((p, i) => `${i + 1}. ${p}`).join("\n")}`,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              title: { type: "string" },
-            },
-            required: ["title"],
-          },
-        },
-      });
+      const titleModels: Array<{ name: string; timeoutMs: number }> = [
+        { name: "gemini-3.5-flash-lite", timeoutMs: 8000 },
+        { name: "gemini-helium", timeoutMs: 10000 },
+      ];
+      for (const { name: modelName, timeoutMs } of titleModels) {
+        try {
+          const interaction: any = await withGeminiTimeout(
+            ai.interactions.create({
+              model: modelName,
+              store: false,
+              system_instruction:
+                "Generate a concise, descriptive 3-to-7-word title summarizing this batch of admin investigation prompts. Return JSON { \"title\": \"...\" } without quotes or trailing punctuation.",
+              input: `Prompts in this group:\n${promptList.map((p, i) => `${i + 1}. ${p}`).join("\n")}`,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                  },
+                  required: ["title"],
+                },
+              },
+            }),
+            timeoutMs,
+            `Tommzy title ${modelName}`
+          );
 
-      const parsed = JSON.parse(String(interaction.output_text || "{}").trim() || "{}");
-      const cleanTitle = String(parsed.title || "").trim().slice(0, 120);
-      return res.status(200).json({
-        success: true,
-        title: cleanTitle || buildFallbackTitle(),
-        provider: "gemini-4-hydrogen",
-      });
+          const parsed = JSON.parse(String(interaction.output_text || "{}").trim() || "{}");
+          const cleanTitle = String(parsed.title || "").trim().slice(0, 120);
+          return res.status(200).json({
+            success: true,
+            title: cleanTitle || buildFallbackTitle(),
+            provider: modelName,
+          });
+        } catch (modelErr: any) {
+          if (!isRetryableGeminiModelError(modelErr)) break;
+        }
+      }
+      return res.status(200).json({ success: true, title: buildFallbackTitle(), provider: "local" });
     } catch {
       return res.status(200).json({ success: true, title: buildFallbackTitle(), provider: "local" });
     }
@@ -15600,8 +15730,9 @@ WHEN TO CALL TOOLS:
                 : `You are viewing the AI Studio/local server (${req.get("host") || "localhost"}), which does not automatically inherit Vercel Environment Variables. Check /api/telegram/webhook on your deployed *.vercel.app domain after redeploying.`,
             }
           : {}),
-        aiModel: "gemini-helium",
-        aiFallbackModel: "gemini-4-hydrogen",
+        aiModel: "gemini-3.5-flash-lite",
+        aiFallbackModel: "gemini-helium",
+        aiFallbackModels: ["gemini-helium", "gemini-4-hydrogen"],
         voicePipeline: getTelegramVoicePipelineCapabilities(geminiConfigured),
       });
   });

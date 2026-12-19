@@ -765,23 +765,42 @@ STRICT SECURITY RULES (NON-NEGOTIABLE):
     },
   ];
 
-  const candidateModels = ["gemini-helium", "gemini-4-hydrogen"];
+  const candidateModels: Array<{ name: string; timeoutMs: number }> = [
+    { name: "gemini-3.5-flash-lite", timeoutMs: 10000 },
+    { name: "gemini-helium", timeoutMs: 12000 },
+    { name: "gemini-4-hydrogen", timeoutMs: 10000 },
+  ];
   let lastModelError: any = null;
+  const failureSummaries: string[] = [];
 
-  for (const modelName of candidateModels) {
+  const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+    let timer: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
+
+  for (const { name: modelName, timeoutMs } of candidateModels) {
     const attemptInput: any[] = [...inputHistory];
     const attemptTools: string[] = [];
     try {
       let finalText = "";
 
       for (let round = 0; round < 5; round++) {
-        const interaction: any = await geminiAi.interactions.create({
-          model: modelName,
-          store: false,
-          system_instruction: systemInstruction,
-          input: attemptInput,
-          tools,
-        });
+        const interaction: any = await withTimeout(
+          geminiAi.interactions.create({
+            model: modelName,
+            store: false,
+            system_instruction: systemInstruction,
+            input: attemptInput,
+            tools,
+          }),
+          timeoutMs,
+          `Gemini ${modelName}`
+        );
 
         const steps: any[] = Array.isArray(interaction.steps) ? interaction.steps : [];
         const functionCalls = steps.filter((s) => s && s.type === "function_call");
@@ -868,32 +887,68 @@ STRICT SECURITY RULES (NON-NEGOTIABLE):
       lastModelError = err;
       toolsUsed.push(...attemptTools);
       const status = Number(err?.status || err?.response?.status || 0);
-      const msg = String(err?.message || "").toLowerCase();
+      const rawMsg = String(err?.message || err || "Unknown error");
+      const msg = rawMsg.toLowerCase();
+      failureSummaries.push(`${modelName}: ${status || "err"} ${rawMsg.slice(0, 120)}`);
+
       const shouldRetryFallback =
+        status === 404 ||
+        status === 408 ||
         status === 429 ||
         status === 500 ||
+        status === 502 ||
         status === 503 ||
         status === 504 ||
         msg.includes("rate limit") ||
+        msg.includes("quota") ||
+        msg.includes("resource_exhausted") ||
         msg.includes("high demand") ||
         msg.includes("overloaded") ||
-        msg.includes("temporarily unavailable");
+        msg.includes("temporarily unavailable") ||
+        msg.includes("timed out") ||
+        msg.includes("timeout") ||
+        msg.includes("deadline") ||
+        msg.includes("aborted") ||
+        msg.includes("fetch failed") ||
+        msg.includes("network") ||
+        msg.includes("econnreset") ||
+        msg.includes("etimedout") ||
+        msg.includes("socket hang up") ||
+        msg.includes("no longer available") ||
+        msg.includes("not found") ||
+        msg.includes("deprecated");
+
       if (!shouldRetryFallback) {
+        console.warn(`[TOMMZY TELEGRAM] Model ${modelName} failed with non-retryable error (${status || "err"}): ${rawMsg.slice(0, 160)}`);
         break;
       }
-      console.warn(`[TOMMZY TELEGRAM] Model ${modelName} failed (${status || "transient"}), trying fallback model...`);
+      console.warn(`[TOMMZY TELEGRAM] Model ${modelName} failed (${status || "transient/timeout"}), trying fallback model... ${rawMsg.slice(0, 140)}`);
     }
+  }
+
+  const lastStatus = Number(lastModelError?.status || lastModelError?.response?.status || 0);
+  const lastMsg = String(lastModelError?.message || "Gemini interactions failure").toLowerCase();
+  let friendlyError =
+    "I hit a temporary issue while contacting Gemini AI to analyze your request. Please try again in a moment.";
+  if (lastStatus === 429 || lastMsg.includes("quota") || lastMsg.includes("rate limit") || lastMsg.includes("resource_exhausted")) {
+    friendlyError =
+      "Gemini AI is currently rate-limited or out of quota. Please wait a minute and try again, or check the Gemini API key quota on your server.";
+  } else if (lastStatus === 401 || lastStatus === 403 || lastMsg.includes("api key") || lastMsg.includes("permission")) {
+    friendlyError =
+      "Gemini AI rejected the server API key (unauthorized/forbidden). Please confirm GEMINI_API_KEY is valid in your server environment variables.";
+  } else if (lastMsg.includes("timed out") || lastMsg.includes("timeout") || lastMsg.includes("deadline")) {
+    friendlyError =
+      "Gemini AI took too long to respond on all available models right now. Please try again in a moment.";
   }
 
   recordServerRuntimeError({
     route: "/api/telegram/webhook",
     method: "GEMINI",
-    status: Number(lastModelError?.status || 500),
-    message: lastModelError?.message || "Gemini interactions failure",
+    status: lastStatus || 500,
+    message: failureSummaries.join(" | ") || lastModelError?.message || "Gemini interactions failure",
   });
   return {
-    answer:
-      "I hit a temporary issue while contacting Gemini AI to analyze your request. Please try again in a moment.",
+    answer: friendlyError,
     provider: "gemini-error-fallback",
     toolsUsed: Array.from(new Set(toolsUsed)),
   };
