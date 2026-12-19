@@ -71,6 +71,10 @@ export interface AnalyticsDbContext {
     supportTickets?: Array<Record<string, any>>;
     reports?: Array<Record<string, any>>;
     userInteractions?: Array<Record<string, any>>;
+    deletedArchives?: Array<Record<string, any>>;
+    disputes?: Array<Record<string, any>>;
+    inboxMessages?: Array<Record<string, any>>;
+    moderationLogs?: Array<Record<string, any>>;
     deletedArchivesCount?: number;
   };
   emailStats?: {
@@ -1776,3 +1780,254 @@ export async function queryExecutiveOverview(ctx: AnalyticsDbContext) {
     health,
   };
 }
+
+function stripSensitiveRecordFields(raw: Record<string, any>): Record<string, any> {
+  const blockedKeys = new Set([
+    "password",
+    "passwordHash",
+    "bvn",
+    "nin",
+    "verificationIdUrl",
+    "idDocumentUrl",
+    "apiKey",
+    "secret",
+    "token",
+    "accountNumber",
+    "bankAccountNumber",
+  ]);
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(raw || {})) {
+    if (blockedKeys.has(k)) continue;
+    if (v === undefined || v === null || v === "") continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+export async function queryFullUserDossier(
+  ctx: AnalyticsDbContext,
+  identifier: string
+) {
+  const needle = String(identifier || "").trim().toLowerCase();
+  if (!needle) {
+    return { available: false, error: "Please provide a user name, email, phone number, UID, or USR code." };
+  }
+
+  const snap = ctx.cachedSnapshot;
+  const usersFromSnap = Array.isArray(snap?.users) ? snap!.users : [];
+  let userDocs: Array<Record<string, any>> = usersFromSnap.map((u) => ({ ...(u as any) }));
+  let source = "cached_admin_snapshot";
+
+  if (userDocs.length === 0 || (!ctx.preferDashboardSnapshot && ctx.adminDb && ctx.isAdminDbAuthorized && !ctx.isAdminDbQuotaBackedOff?.())) {
+    const res = await queryCollectionSafe(ctx, "users", 600);
+    if (res.docs.length > 0) {
+      userDocs = res.docs.map((d) => ({ uid: d.id, ...d.data }));
+      source = res.source;
+    }
+  }
+
+  const matchedUsers = userDocs.filter((u) => {
+    const hay = [
+      u.uid,
+      u.id,
+      u.userCode,
+      u.displayName,
+      u.businessName,
+      u.username,
+      u.email,
+      u.phoneNumber,
+      u.whatsappNumber,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
+
+  if (matchedUsers.length === 0) {
+    return {
+      available: true,
+      found: false,
+      source,
+      message: `No user found matching "${identifier}" in the ${source === "cached_admin_snapshot" ? "Admin Dashboard snapshot" : "database"}.`,
+    };
+  }
+
+  const productsAll = Array.isArray(snap?.products) ? (snap!.products as any[]) : [];
+  const ordersAll = Array.isArray(snap?.orders) ? snap!.orders : [];
+  const reportsAll = Array.isArray(snap?.reports) ? snap!.reports : [];
+  const ticketsAll = Array.isArray(snap?.supportTickets) ? snap!.supportTickets : [];
+  const payoutsAll = Array.isArray(snap?.payouts) ? snap!.payouts : [];
+  const disputesAll = Array.isArray(snap?.disputes) ? snap!.disputes : [];
+  const interactionsAll = Array.isArray(snap?.userInteractions) ? snap!.userInteractions : [];
+  const defaultsAll = Array.isArray(snap?.logisticsDefaults) ? snap!.logisticsDefaults : [];
+  const modLogsAll = Array.isArray(snap?.moderationLogs) ? snap!.moderationLogs : [];
+
+  const target = matchedUsers[0];
+  const uid = String(target.uid || target.id || "").trim();
+
+  const userProducts = productsAll
+    .filter((p) => p.sellerId === uid)
+    .slice(0, 15)
+    .map((p) => stripSensitiveRecordFields(p));
+  const buyerOrders = ordersAll
+    .filter((o) => o.buyerId === uid)
+    .slice(0, 15)
+    .map((o) => stripSensitiveRecordFields(o));
+  const sellerOrders = ordersAll
+    .filter((o) => o.sellerId === uid)
+    .slice(0, 15)
+    .map((o) => stripSensitiveRecordFields(o));
+  const userReports = reportsAll
+    .filter((r) => r.reportedUserId === uid || r.vendorId === uid || r.reporterId === uid)
+    .slice(0, 10)
+    .map((r) => stripSensitiveRecordFields(r));
+  const userTickets = ticketsAll
+    .filter((t) => t.userId === uid || (target.email && String(t.userEmail || "").toLowerCase() === String(target.email).toLowerCase()))
+    .slice(0, 10)
+    .map((t) => stripSensitiveRecordFields(t));
+  const userPayouts = payoutsAll
+    .filter((p) => p.sellerId === uid)
+    .slice(0, 10)
+    .map((p) => stripSensitiveRecordFields(p));
+  const userDisputes = disputesAll
+    .filter((d) => d.buyerId === uid || d.sellerId === uid)
+    .slice(0, 10)
+    .map((d) => stripSensitiveRecordFields(d));
+  const userDefaults = defaultsAll
+    .filter((d) => d.logisticsId === uid || d.sellerId === uid)
+    .slice(0, 10)
+    .map((d) => stripSensitiveRecordFields(d));
+  const userModLogs = modLogsAll
+    .filter((l) => l.userId === uid)
+    .slice(0, 10)
+    .map((l) => stripSensitiveRecordFields(l));
+  const userInteractions = interactionsAll
+    .filter((i) => i.userId === uid)
+    .slice(0, 20)
+    .map((i) => stripSensitiveRecordFields(i));
+
+  return {
+    available: true,
+    found: true,
+    source,
+    snapshotUpdatedAt: snap?.updatedAt || null,
+    otherMatchesCount: Math.max(0, matchedUsers.length - 1),
+    otherMatches: matchedUsers.slice(1, 6).map((m) => ({
+      uid: m.uid || m.id,
+      userCode: m.userCode,
+      displayName: m.displayName,
+      email: m.email,
+      role: m.role,
+    })),
+    profile: stripSensitiveRecordFields(target),
+    productsListed: { total: productsAll.filter((p) => p.sellerId === uid).length, sample: userProducts },
+    ordersAsBuyer: { total: ordersAll.filter((o) => o.buyerId === uid).length, sample: buyerOrders },
+    ordersAsSeller: { total: ordersAll.filter((o) => o.sellerId === uid).length, sample: sellerOrders },
+    reports: { total: userReports.length, entries: userReports },
+    supportTickets: { total: userTickets.length, entries: userTickets },
+    payouts: { total: userPayouts.length, entries: userPayouts },
+    disputes: { total: userDisputes.length, entries: userDisputes },
+    logisticsDefaults: { total: userDefaults.length, entries: userDefaults },
+    moderationLogs: { total: userModLogs.length, entries: userModLogs },
+    recentInteractions: { total: interactionsAll.filter((i) => i.userId === uid).length, sample: userInteractions },
+  };
+}
+
+export async function queryDashboardSectionDetails(
+  ctx: AnalyticsDbContext,
+  section: string,
+  options?: { search?: string; status?: string; limit?: number }
+) {
+  const cleanSection = String(section || "").trim().toLowerCase();
+  const search = String(options?.search || "").trim().toLowerCase();
+  const statusFilter = String(options?.status || "").trim().toLowerCase();
+  const limit = Math.max(1, Math.min(30, Number(options?.limit || 15)));
+  const snap = ctx.cachedSnapshot;
+
+  let records: Array<Record<string, any>> = [];
+  let source = "cached_admin_snapshot";
+
+  switch (cleanSection) {
+    case "users":
+      records = Array.isArray(snap?.users) ? (snap!.users as any[]) : [];
+      break;
+    case "deleted_archives":
+    case "deleted_users":
+      records = Array.isArray(snap?.deletedArchives) ? snap!.deletedArchives : [];
+      break;
+    case "products":
+      records = Array.isArray(snap?.products) ? (snap!.products as any[]) : [];
+      break;
+    case "orders":
+      records = Array.isArray(snap?.orders) ? snap!.orders : [];
+      break;
+    case "logistics_companies":
+    case "logistics":
+    case "couriers":
+      records = Array.isArray(snap?.logisticsCompanies) ? snap!.logisticsCompanies : [];
+      break;
+    case "logistics_defaults":
+    case "defaults":
+      records = Array.isArray(snap?.logisticsDefaults) ? snap!.logisticsDefaults : [];
+      break;
+    case "payouts":
+    case "payout_requests":
+      records = Array.isArray(snap?.payouts) ? snap!.payouts : [];
+      break;
+    case "support_tickets":
+    case "tickets":
+      records = Array.isArray(snap?.supportTickets) ? snap!.supportTickets : [];
+      break;
+    case "reports":
+      records = Array.isArray(snap?.reports) ? snap!.reports : [];
+      break;
+    case "disputes":
+      records = Array.isArray(snap?.disputes) ? snap!.disputes : [];
+      break;
+    case "inbox_messages":
+    case "inbox":
+      records = Array.isArray(snap?.inboxMessages) ? snap!.inboxMessages : [];
+      break;
+    case "moderation_logs":
+    case "moderation":
+      records = Array.isArray(snap?.moderationLogs) ? snap!.moderationLogs : [];
+      break;
+    case "interactions":
+    case "user_interactions":
+      records = Array.isArray(snap?.userInteractions) ? snap!.userInteractions : [];
+      break;
+    default:
+      return {
+        available: false,
+        error: `Unknown section "${section}". Valid sections: users, deleted_archives, products, orders, logistics_companies, logistics_defaults, payouts, support_tickets, reports, disputes, inbox_messages, moderation_logs, interactions.`,
+      };
+  }
+
+  let filtered = records;
+  if (statusFilter) {
+    filtered = filtered.filter((r) => {
+      const st = String(r.status || r.paymentStatus || r.disputeStatus || r.appealStatus || "").toLowerCase();
+      if (statusFilter === "suspended") return Boolean(r.isSuspended);
+      if (statusFilter === "banned") return Boolean(r.isBanned);
+      if (statusFilter === "unverified") return r.isVerified === false;
+      if (statusFilter === "verified") return r.isVerified === true;
+      return st.includes(statusFilter);
+    });
+  }
+  if (search) {
+    filtered = filtered.filter((r) => JSON.stringify(r).toLowerCase().includes(search));
+  }
+
+  return {
+    available: true,
+    section: cleanSection,
+    source,
+    snapshotUpdatedAt: snap?.updatedAt || null,
+    totalInSection: records.length,
+    totalMatching: filtered.length,
+    showing: Math.min(limit, filtered.length),
+    records: filtered.slice(0, limit).map((r) => stripSensitiveRecordFields(r)),
+  };
+}
+

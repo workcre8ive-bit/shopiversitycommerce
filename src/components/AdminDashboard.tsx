@@ -498,7 +498,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                   `Tommzy deleted account ${act.targetName || act.targetUid} (${act.targetUserCode || act.targetUid}).`
                 );
               }
-            } catch (delErr: any) {
+              } catch (delErr: any) {
               await fetch("/api/admin/tommzy-action-ack", {
                 method: "POST",
                 headers: {
@@ -510,6 +510,81 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                   status: "failed",
                   targetUid: act.targetUid,
                   resultMessage: delErr?.message || "Client deletion failed."
+                })
+              }).catch(() => {});
+            }
+          } else if (
+            act.targetUid &&
+            [
+              "suspend_account",
+              "unsuspend_account",
+              "ban_account",
+              "unban_account",
+              "verify_account",
+              "unverify_account",
+            ].includes(act.type)
+          ) {
+            try {
+              const reason = String(act.reason || `Updated via Tommzy (${act.type})`);
+              const days = Math.max(1, Number(act.durationDays || 7));
+              const patch: Record<string, any> =
+                act.type === "suspend_account"
+                  ? {
+                      isSuspended: true,
+                      suspensionReason: reason,
+                      suspendedUntil: new Date(Date.now() + days * 86400000).toISOString(),
+                      updatedAt: new Date().toISOString(),
+                    }
+                  : act.type === "unsuspend_account"
+                    ? { isSuspended: false, suspensionReason: "", suspendedUntil: null, updatedAt: new Date().toISOString() }
+                    : act.type === "ban_account"
+                      ? {
+                          isBanned: true,
+                          banType: "permanent",
+                          banReason: reason,
+                          isSuspended: true,
+                          suspensionReason: reason,
+                          updatedAt: new Date().toISOString(),
+                        }
+                      : act.type === "unban_account"
+                        ? { isBanned: false, banType: "", banReason: "", isSuspended: false, suspensionReason: "", updatedAt: new Date().toISOString() }
+                        : act.type === "verify_account"
+                          ? { isVerified: true, verificationStatus: "verified", updatedAt: new Date().toISOString() }
+                          : { isVerified: false, verificationStatus: "unverified", updatedAt: new Date().toISOString() };
+              await updateDoc(doc(db, "users", act.targetUid), patch);
+              if (act.targetRole === "logistics") {
+                await updateDoc(doc(db, "logistics_companies", act.targetUid), patch).catch(() => {});
+              }
+              await fetch("/api/admin/tommzy-action-ack", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                  actionId: act.actionId,
+                  status: "completed",
+                  targetUid: act.targetUid,
+                  resultMessage: `Applied ${act.type.replace(/_/g, " ")} to ${act.targetName || act.targetUid}.`
+                })
+              });
+              if (active) {
+                setActionSuccessMessage(
+                  `Tommzy applied ${act.type.replace(/_/g, " ")} to ${act.targetName || act.targetUid} (${act.targetUserCode || act.targetUid}).`
+                );
+              }
+            } catch (modErr: any) {
+              await fetch("/api/admin/tommzy-action-ack", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                  actionId: act.actionId,
+                  status: "failed",
+                  targetUid: act.targetUid,
+                  resultMessage: modErr?.message || "Client account update failed."
                 })
               }).catch(() => {});
             }

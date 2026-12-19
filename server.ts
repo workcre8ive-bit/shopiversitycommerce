@@ -63,7 +63,12 @@ import {
   TommzyConversationTurn,
   WebsiteHealthIssue
 } from "./shared/adminIntelligenceFilter.js";
-import { processTelegramWebhookUpdate } from "./server/telegramTommzyService.js";
+import {
+  processTelegramWebhookUpdate,
+  type TelegramAdminActionExecutor,
+  type TelegramExportFileResult,
+  type TelegramResolvedTarget,
+} from "./server/telegramTommzyService.js";
 import {
   AnalyticsDbContext,
   clearAnalyticsCollectionCache,
@@ -11724,13 +11729,21 @@ const FALLBACK_BANKS = [
 
   interface PendingTommzyClientAction {
     actionId: string;
-    type: "delete_account";
+    type:
+      | "delete_account"
+      | "suspend_account"
+      | "unsuspend_account"
+      | "ban_account"
+      | "unban_account"
+      | "verify_account"
+      | "unverify_account";
     targetUid: string;
     targetUserCode: string;
     targetName: string;
     targetEmail: string;
     targetRole: string;
     reason: string;
+    durationDays?: number;
     channel: string;
     status: "pending" | "completed" | "failed";
     resultMessage?: string;
@@ -11752,6 +11765,10 @@ const FALLBACK_BANKS = [
     supportTickets: Array<Record<string, any>>;
     reports: Array<Record<string, any>>;
     userInteractions: Array<Record<string, any>>;
+    deletedArchives: Array<Record<string, any>>;
+    disputes: Array<Record<string, any>>;
+    inboxMessages: Array<Record<string, any>>;
+    moderationLogs: Array<Record<string, any>>;
     deletedArchivesCount?: number;
   } = {
     updatedAt: "",
@@ -11767,6 +11784,10 @@ const FALLBACK_BANKS = [
     supportTickets: [],
     reports: [],
     userInteractions: [],
+    deletedArchives: [],
+    disputes: [],
+    inboxMessages: [],
+    moderationLogs: [],
   };
 
   let tommzyWhatsAppLogs: TommzyWhatsAppLogEntry[] = [];
@@ -11792,6 +11813,10 @@ const FALLBACK_BANKS = [
           supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets.slice(0, 400) : [],
           reports: Array.isArray(parsed.reports) ? parsed.reports.slice(0, 400) : [],
           userInteractions: Array.isArray(parsed.userInteractions) ? parsed.userInteractions.slice(0, 1200) : [],
+          deletedArchives: Array.isArray(parsed.deletedArchives) ? parsed.deletedArchives.slice(0, 300) : [],
+          disputes: Array.isArray(parsed.disputes) ? parsed.disputes.slice(0, 200) : [],
+          inboxMessages: Array.isArray(parsed.inboxMessages) ? parsed.inboxMessages.slice(0, 200) : [],
+          moderationLogs: Array.isArray(parsed.moderationLogs) ? parsed.moderationLogs.slice(0, 200) : [],
           deletedArchivesCount: typeof parsed.deletedArchivesCount === "number" ? parsed.deletedArchivesCount : undefined,
         };
       }
@@ -13429,6 +13454,10 @@ WHEN TO CALL TOOLS:
       supportTicketsContext,
       reportsContext,
       userInteractionsContext,
+      deletedArchivesContext,
+      disputesContext,
+      inboxMessagesContext,
+      moderationLogsContext,
       deletedArchivesCount,
       preferDashboardDirect,
     } = req.body || {};
@@ -13446,6 +13475,32 @@ WHEN TO CALL TOOLS:
         return out;
       });
     };
+    const stripSecrets = (arr: any, maxLen: number): Array<Record<string, any>> => {
+      const blocked = new Set([
+        "password",
+        "passwordHash",
+        "bvn",
+        "nin",
+        "verificationIdUrl",
+        "idDocumentUrl",
+        "accountNumber",
+        "bankAccountNumber",
+        "apiKey",
+        "secret",
+        "token",
+      ]);
+      if (!Array.isArray(arr)) return [];
+      return arr.slice(0, maxLen).map((raw) => {
+        const out: Record<string, any> = {};
+        if (!raw || typeof raw !== "object") return out;
+        for (const [k, v] of Object.entries(raw)) {
+          if (blocked.has(k) || v === undefined) continue;
+          out[k] = v;
+        }
+        return out;
+      });
+    };
+
     tommzyCachedSnapshot = {
       updatedAt: new Date().toISOString(),
       syncedByEmail: authCheck.email,
@@ -13453,34 +13508,101 @@ WHEN TO CALL TOOLS:
         typeof preferDashboardDirect === "boolean"
           ? preferDashboardDirect
           : Boolean(tommzyCachedSnapshot.preferDashboardDirect),
-      users: usersContext.slice(0, 600),
-      products: Array.isArray(productsContext) ? productsContext.slice(0, 300) : tommzyCachedSnapshot.products,
+      users: stripSecrets(usersContext, 600) as AdminAiUserRecord[],
+      products: Array.isArray(productsContext)
+        ? (stripSecrets(productsContext, 300) as AdminAiProductRecord[])
+        : tommzyCachedSnapshot.products,
       platformHealth: getEnrichedPlatformHealth(platformHealth),
       orders: Array.isArray(ordersContext)
         ? pickFields(
             ordersContext,
-            ["id", "sellerId", "buyerId", "productId", "quantity", "status", "paymentStatus", "paymentMethod", "deliveryType", "disputeStatus", "escrowStatus", "itemSubtotal", "totalPrice", "commissionAmount", "deliveryCommissionAmount", "sellerEarnings", "paystackFee", "createdAt"],
+            [
+              "id", "uniqueOrderId", "sellerId", "sellerName", "sellerEmail",
+              "buyerId", "buyerName", "buyerEmail", "logisticsId", "logisticsName",
+              "productId", "productName", "quantity", "status", "deliveryStatus",
+              "paymentStatus", "paymentMethod", "deliveryType", "deliveryAddress",
+              "disputeStatus", "disputeReason", "cancelReason", "escrowStatus",
+              "isOneDollar", "usdPrice", "exchangeRateUsdToNgn",
+              "itemSubtotal", "deliveryPrice", "totalPrice",
+              "commissionAmount", "deliveryCommissionAmount", "sellerEarnings", "paystackFee",
+              "createdAt", "updatedAt",
+            ],
             1200
           )
         : tommzyCachedSnapshot.orders,
       logisticsCompanies: Array.isArray(logisticsCompaniesContext)
-        ? pickFields(logisticsCompaniesContext, ["uid", "id", "companyName", "depositPaid", "isSuspended", "isBanned", "createdAt"], 300)
+        ? pickFields(
+            logisticsCompaniesContext,
+            [
+              "uid", "id", "companyName", "email", "phone", "state", "city", "address",
+              "depositPaid", "depositBalance", "isVerified", "isSuspended", "isBanned",
+              "suspensionReason", "banReason", "rating", "totalDeliveries",
+              "strikeCount", "defaultCount", "createdAt",
+            ],
+            300
+          )
         : tommzyCachedSnapshot.logisticsCompanies,
       logisticsDefaults: Array.isArray(logisticsDefaultsContext)
-        ? pickFields(logisticsDefaultsContext, ["id", "sellerCompensationStatus", "status", "appealStatus", "createdAt"], 300)
+        ? pickFields(
+            logisticsDefaultsContext,
+            [
+              "id", "orderId", "logisticsId", "logisticsName", "sellerId", "sellerName",
+              "defaultType", "reason", "compensationAmount",
+              "sellerCompensationStatus", "status", "appealStatus", "createdAt",
+            ],
+            300
+          )
         : tommzyCachedSnapshot.logisticsDefaults,
       payouts: Array.isArray(payoutsContext)
-        ? pickFields(payoutsContext, ["id", "amount", "status", "createdAt"], 500)
+        ? pickFields(
+            payoutsContext,
+            [
+              "id", "sellerId", "sellerName", "sellerEmail", "amount", "status",
+              "bankName", "accountName", "accountLast4", "reference", "note",
+              "createdAt", "updatedAt",
+            ],
+            500
+          )
         : tommzyCachedSnapshot.payouts,
       supportTickets: Array.isArray(supportTicketsContext)
-        ? pickFields(supportTicketsContext, ["id", "status", "category", "subject", "createdAt"], 400)
+        ? pickFields(
+            supportTicketsContext,
+            [
+              "id", "userId", "userName", "userEmail", "status", "priority",
+              "category", "subject", "message", "createdAt", "updatedAt",
+            ],
+            400
+          )
         : tommzyCachedSnapshot.supportTickets,
       reports: Array.isArray(reportsContext)
-        ? pickFields(reportsContext, ["id", "vendorId", "reportedUserId", "createdAt"], 400)
+        ? pickFields(
+            reportsContext,
+            [
+              "id", "vendorId", "vendorName", "reportedUserId", "reportedUserName",
+              "reporterId", "reporterName", "status", "reason", "details", "createdAt",
+            ],
+            400
+          )
         : tommzyCachedSnapshot.reports,
       userInteractions: Array.isArray(userInteractionsContext)
-        ? pickFields(userInteractionsContext, ["id", "action", "userId", "createdAt"], 1200)
+        ? pickFields(
+            userInteractionsContext,
+            ["id", "action", "userId", "productId", "productName", "productPrice", "quantity", "createdAt"],
+            1200
+          )
         : tommzyCachedSnapshot.userInteractions,
+      deletedArchives: Array.isArray(deletedArchivesContext)
+        ? stripSecrets(deletedArchivesContext, 300)
+        : tommzyCachedSnapshot.deletedArchives,
+      disputes: Array.isArray(disputesContext)
+        ? stripSecrets(disputesContext, 200)
+        : tommzyCachedSnapshot.disputes,
+      inboxMessages: Array.isArray(inboxMessagesContext)
+        ? stripSecrets(inboxMessagesContext, 200)
+        : tommzyCachedSnapshot.inboxMessages,
+      moderationLogs: Array.isArray(moderationLogsContext)
+        ? stripSecrets(moderationLogsContext, 200)
+        : tommzyCachedSnapshot.moderationLogs,
       deletedArchivesCount:
         typeof deletedArchivesCount === "number" && Number.isFinite(deletedArchivesCount)
           ? Math.max(0, Math.floor(deletedArchivesCount))
@@ -13502,6 +13624,10 @@ WHEN TO CALL TOOLS:
       syncedPayoutsCount: tommzyCachedSnapshot.payouts.length,
       syncedTicketsCount: tommzyCachedSnapshot.supportTickets.length,
       syncedReportsCount: tommzyCachedSnapshot.reports.length,
+      syncedDisputesCount: tommzyCachedSnapshot.disputes.length,
+      syncedInboxCount: tommzyCachedSnapshot.inboxMessages.length,
+      syncedModerationCount: tommzyCachedSnapshot.moderationLogs.length,
+      syncedDeletedArchivesCount: tommzyCachedSnapshot.deletedArchives.length,
       updatedAt: tommzyCachedSnapshot.updatedAt,
     });
   });
@@ -13566,13 +13692,40 @@ WHEN TO CALL TOOLS:
     }
 
     const resolvedUid = String(targetUid || tommzyPendingActions[idx]?.targetUid || "").trim();
+    const actType = tommzyPendingActions[idx]?.type || "delete_account";
     if (cleanStatus === "completed" && resolvedUid) {
-      tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
-        u.uid === resolvedUid ? { ...u, isDeleted: true, status: "deleted_archived" } : u
-      );
-      tommzyCachedSnapshot.products = tommzyCachedSnapshot.products.filter(
-        (p) => p.sellerId !== resolvedUid
-      );
+      if (actType === "delete_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isDeleted: true, status: "deleted_archived" } : u
+        );
+        tommzyCachedSnapshot.products = tommzyCachedSnapshot.products.filter(
+          (p) => p.sellerId !== resolvedUid
+        );
+      } else if (actType === "suspend_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isSuspended: true, status: "suspended" } : u
+        );
+      } else if (actType === "unsuspend_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isSuspended: false, status: u.isBanned ? "banned" : "active" } : u
+        );
+      } else if (actType === "ban_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isBanned: true, banType: "permanent", status: "banned" } : u
+        );
+      } else if (actType === "unban_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isBanned: false, banType: "", status: u.isSuspended ? "suspended" : "active" } : u
+        );
+      } else if (actType === "verify_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isVerified: true, verificationStatus: "verified" } : u
+        );
+      } else if (actType === "unverify_account") {
+        tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) =>
+          u.uid === resolvedUid ? { ...u, isVerified: false, verificationStatus: "unverified" } : u
+        );
+      }
       persistTommzySnapshot();
     }
 
@@ -15437,6 +15590,10 @@ WHEN TO CALL TOOLS:
         supportTickets: tommzyCachedSnapshot.supportTickets,
         reports: tommzyCachedSnapshot.reports,
         userInteractions: tommzyCachedSnapshot.userInteractions,
+        deletedArchives: tommzyCachedSnapshot.deletedArchives,
+        disputes: tommzyCachedSnapshot.disputes,
+        inboxMessages: tommzyCachedSnapshot.inboxMessages,
+        moderationLogs: tommzyCachedSnapshot.moderationLogs,
         deletedArchivesCount: tommzyCachedSnapshot.deletedArchivesCount,
       },
       emailStats: {
@@ -15737,6 +15894,304 @@ WHEN TO CALL TOOLS:
       });
   });
 
+  function escapeCsvCell(val: any): string {
+    if (val === null || val === undefined) return "";
+    const str =
+      typeof val === "object" ? JSON.stringify(val) : String(val);
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  function recordsToCsvBuffer(records: Array<Record<string, any>>): Buffer {
+    const blocked = new Set([
+      "password",
+      "passwordHash",
+      "bvn",
+      "nin",
+      "verificationIdUrl",
+      "idDocumentUrl",
+      "accountNumber",
+      "bankAccountNumber",
+    ]);
+    const keySet = new Set<string>();
+    for (const r of records) {
+      for (const k of Object.keys(r || {})) {
+        if (!blocked.has(k)) keySet.add(k);
+      }
+    }
+    const headers = Array.from(keySet);
+    if (headers.length === 0) return Buffer.from("", "utf8");
+    const lines = [headers.map(escapeCsvCell).join(",")];
+    for (const r of records) {
+      lines.push(headers.map((h) => escapeCsvCell((r as any)?.[h])).join(","));
+    }
+    return Buffer.from(lines.join("\n"), "utf8");
+  }
+
+  function buildTommzyExportFile(args: {
+    dataset: string;
+    format: "csv" | "json";
+    identifier?: string;
+  }): TelegramExportFileResult {
+    const ds = String(args.dataset || "all_users").trim().toLowerCase();
+    const fmt: "csv" | "json" = args.format === "json" ? "json" : "csv";
+    const ident = String(args.identifier || "").trim().toLowerCase();
+
+    let rows: Array<Record<string, any>> = [];
+    let label = ds;
+
+    if (ds === "all_users" || ds === "users") {
+      rows = tommzyCachedSnapshot.users as any[];
+      label = "shopiversity_users";
+    } else if (ds === "single_user" && ident) {
+      rows = (tommzyCachedSnapshot.users as any[]).filter((u) => {
+        const hay = [u.uid, u.userCode, u.displayName, u.businessName, u.email, u.phoneNumber]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(ident);
+      });
+      label = "shopiversity_user";
+    } else if (ds === "buyers") {
+      rows = (tommzyCachedSnapshot.users as any[]).filter((u) => u.role === "buyer" || u.role === "both");
+      label = "shopiversity_buyers";
+    } else if (ds === "sellers" || ds === "vendors") {
+      rows = (tommzyCachedSnapshot.users as any[]).filter((u) => u.role === "seller" || u.role === "both");
+      label = "shopiversity_sellers";
+    } else if (ds === "logistics" || ds === "couriers") {
+      rows = tommzyCachedSnapshot.logisticsCompanies.length > 0
+        ? tommzyCachedSnapshot.logisticsCompanies
+        : (tommzyCachedSnapshot.users as any[]).filter((u) => u.role === "logistics");
+      label = "shopiversity_logistics";
+    } else if (ds === "deleted_archives" || ds === "deleted_users") {
+      rows = tommzyCachedSnapshot.deletedArchives;
+      label = "shopiversity_deleted_archives";
+    } else if (ds === "orders") {
+      rows = tommzyCachedSnapshot.orders;
+      label = "shopiversity_orders";
+    } else if (ds === "products") {
+      rows = tommzyCachedSnapshot.products as any[];
+      label = "shopiversity_products";
+    } else if (ds === "reports") {
+      rows = tommzyCachedSnapshot.reports;
+      label = "shopiversity_reports";
+    } else if (ds === "support_tickets" || ds === "tickets") {
+      rows = tommzyCachedSnapshot.supportTickets;
+      label = "shopiversity_support_tickets";
+    } else if (ds === "payouts") {
+      rows = tommzyCachedSnapshot.payouts;
+      label = "shopiversity_payouts";
+    } else if (ds === "disputes") {
+      rows = tommzyCachedSnapshot.disputes;
+      label = "shopiversity_disputes";
+    } else if (ds === "inbox_messages" || ds === "inbox") {
+      rows = tommzyCachedSnapshot.inboxMessages;
+      label = "shopiversity_inbox";
+    } else if (ds === "moderation_logs" || ds === "moderation") {
+      rows = tommzyCachedSnapshot.moderationLogs;
+      label = "shopiversity_moderation_logs";
+    } else {
+      return { ok: false, error: `Unknown export dataset "${ds}".` };
+    }
+
+    if (rows.length === 0) {
+      return {
+        ok: false,
+        error: `No records found for "${ds}" in the current Admin Dashboard snapshot. Open Admin Dashboard and tap Sync to Telegram first.`,
+      };
+    }
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = `${label}_${stamp}.${fmt}`;
+    const buffer =
+      fmt === "json"
+        ? Buffer.from(JSON.stringify(rows, null, 2), "utf8")
+        : recordsToCsvBuffer(rows);
+    const mimeType = fmt === "json" ? "application/json" : "text/csv";
+    return {
+      ok: true,
+      filename,
+      mimeType,
+      buffer,
+      recordCount: rows.length,
+      caption: `Shopiversity ${label.replace(/_/g, " ")} (${rows.length} record${rows.length === 1 ? "" : "s"}) — generated ${stamp}`,
+    };
+  }
+
+  async function executeServerOrQueueAccountModeration(
+    action: "suspend_user" | "unsuspend_user" | "ban_user" | "unban_user" | "verify_user" | "unverify_user",
+    target: TelegramResolvedTarget,
+    reason: string,
+    durationDays?: number
+  ): Promise<{ ok: boolean; message: string }> {
+    const uid = String(target.uid || "").trim();
+    const email = String(target.email || "").trim().toLowerCase();
+    const isProtected =
+      email === SOLE_EXECUTIVE_ADMIN_EMAIL ||
+      email === "tommzypolaris@gmail.com" ||
+      target.role === "admin";
+    if (isProtected && (action === "suspend_user" || action === "ban_user")) {
+      return { ok: false, message: "Executive administrator accounts cannot be suspended or banned." };
+    }
+
+    const actionTypeMap: Record<typeof action, PendingTommzyClientAction["type"]> = {
+      suspend_user: "suspend_account",
+      unsuspend_user: "unsuspend_account",
+      ban_user: "ban_account",
+      unban_user: "unban_account",
+      verify_user: "verify_account",
+      unverify_user: "unverify_account",
+    };
+
+    const suspendedUntilIso =
+      action === "suspend_user"
+        ? new Date(Date.now() + Math.max(1, Number(durationDays || 7)) * 86400000).toISOString()
+        : null;
+
+    const firestorePatch: Record<string, any> =
+      action === "suspend_user"
+        ? { isSuspended: true, suspensionReason: reason, suspendedUntil: suspendedUntilIso, updatedAt: new Date().toISOString() }
+        : action === "unsuspend_user"
+          ? { isSuspended: false, suspensionReason: "", suspendedUntil: null, updatedAt: new Date().toISOString() }
+          : action === "ban_user"
+            ? { isBanned: true, banType: "permanent", banReason: reason, isSuspended: true, suspensionReason: reason, updatedAt: new Date().toISOString() }
+            : action === "unban_user"
+              ? { isBanned: false, banType: "", banReason: "", isSuspended: false, suspensionReason: "", updatedAt: new Date().toISOString() }
+              : action === "verify_user"
+                ? { isVerified: true, verificationStatus: "verified", updatedAt: new Date().toISOString() }
+                : { isVerified: false, verificationStatus: "unverified", updatedAt: new Date().toISOString() };
+
+    const updateSnapshot = () => {
+      tommzyCachedSnapshot.users = tommzyCachedSnapshot.users.map((u) => {
+        if (u.uid !== uid) return u;
+        const next: any = { ...u, ...firestorePatch };
+        next.status = next.isDeleted
+          ? "deleted_archived"
+          : next.isBanned
+            ? "banned"
+            : next.isSuspended
+              ? "suspended"
+              : "active";
+        return next;
+      });
+      persistTommzySnapshot();
+    };
+
+    const verbMap: Record<typeof action, string> = {
+      suspend_user: `suspended for ${Math.max(1, Number(durationDays || 7))} day(s)`,
+      unsuspend_user: "unsuspended",
+      ban_user: "permanently banned",
+      unban_user: "unbanned",
+      verify_user: "verified",
+      unverify_user: "marked unverified",
+    };
+
+    if (firebaseAdminDb && isAdminDbAuthorized && Date.now() >= firestoreQuotaBackoffUntil) {
+      try {
+        await firebaseAdminDb.collection("users").doc(uid).set(firestorePatch, { merge: true });
+        if (target.role === "logistics") {
+          await firebaseAdminDb.collection("logistics_companies").doc(uid).set(firestorePatch, { merge: true }).catch(() => {});
+        }
+        updateSnapshot();
+        return {
+          ok: true,
+          message: `${target.displayName} (${target.email || target.userCode}) has been ${verbMap[action]} directly in Firestore.`,
+        };
+      } catch (err: any) {
+        console.warn("[TOMMZY TELEGRAM] Admin SDK moderation failed, falling back to dashboard queue:", err?.message || err);
+      }
+    }
+
+    // Update cached snapshot immediately & queue client execution for open Admin Dashboard
+    updateSnapshot();
+    const pendingItem: PendingTommzyClientAction = {
+      actionId: `mod_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: actionTypeMap[action],
+      targetUid: uid,
+      targetUserCode: target.userCode,
+      targetName: target.displayName,
+      targetEmail: target.email,
+      targetRole: target.role,
+      reason,
+      durationDays: action === "suspend_user" ? Math.max(1, Number(durationDays || 7)) : undefined,
+      channel: "telegram",
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    tommzyPendingActions.unshift(pendingItem);
+    tommzyPendingActions = tommzyPendingActions.slice(0, 40);
+    persistTommzyPendingActions();
+
+    return {
+      ok: true,
+      message: `${target.displayName} (${target.email || target.userCode}) has been ${verbMap[action]} in the Tommzy snapshot and queued to apply live in Firestore as soon as your Admin Dashboard tab is open.`,
+    };
+  }
+
+  function buildTelegramActionExecutor(): TelegramAdminActionExecutor {
+    return {
+      async resolveUsers(identifier) {
+        const res = resolveAccountForAction(identifier, tommzyCachedSnapshot.users || []);
+        const mapUser = (u: AdminAiUserRecord): TelegramResolvedTarget => {
+          const email = String(u.email || "").trim().toLowerCase();
+          return {
+            uid: String(u.uid || ""),
+            userCode: String(u.userCode || ""),
+            displayName: String(u.displayName || u.businessName || "User"),
+            email,
+            role: String(u.role || "buyer"),
+            isProtected:
+              email === SOLE_EXECUTIVE_ADMIN_EMAIL ||
+              email === "tommzypolaris@gmail.com" ||
+              u.role === "admin",
+          };
+        };
+        return {
+          status: res.status,
+          matches: res.matches.map(mapUser),
+        };
+      },
+      async executeDeleteUser(target, reason) {
+        const match = (tommzyCachedSnapshot.users || []).find((u) => u.uid === target.uid) || {
+          uid: target.uid,
+          userCode: target.userCode,
+          displayName: target.displayName,
+          email: target.email,
+          role: target.role,
+          status: "active",
+          isVerified: false,
+          reportCount: 0,
+        };
+        const act = await executeServerOrQueueAccountDeletion(match, reason, "telegram");
+        return {
+          ok: act.status !== "blocked" && act.status !== "failed",
+          message: act.detail,
+        };
+      },
+      async executeModerateUser(action, target, reason, durationDays) {
+        return executeServerOrQueueAccountModeration(action, target, reason, durationDays);
+      },
+      async executeSendEmail(args) {
+        const origin = process.env.APP_URL || "https://shopiversity.app";
+        const res = await executeAutomatedEmailDispatch({
+          targetType: args.targetType,
+          identifier: args.identifier,
+          subject: args.subject,
+          message: args.message,
+          contextList: tommzyCachedSnapshot.users || [],
+          origin,
+        });
+        return { ok: res.ok, message: res.summary };
+      },
+      async buildExportFile(args) {
+        return buildTommzyExportFile(args);
+      },
+    };
+  }
+
   app.post("/api/telegram/webhook", async (req, res) => {
     try {
       const { shared: activeTommzyAi, audio: activeAudioAi } = ensureGeminiClients();
@@ -15749,6 +16204,7 @@ WHEN TO CALL TOOLS:
         geminiAi: activeTommzyAi,
         audioAi: activeAudioAi,
         dbCtx: buildTelegramAnalyticsDbContext(),
+        actionExecutor: buildTelegramActionExecutor(),
       });
       return res.status(result.httpStatus).json(result.body);
     } catch (err: any) {
