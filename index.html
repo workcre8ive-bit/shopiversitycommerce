@@ -9,26 +9,26 @@
     <meta property="og:site_name" content="SHOPIVERSITY" />
     <meta property="og:title" content="SHOPIVERSITY – Student E-Commerce Marketplace" />
     <meta property="og:description" content="Shopiversity is a student multi-vendor e-commerce platform and campus logistics network. Shop, sell, and track deliveries across campus." />
-    <meta property="og:image" content="/favicon-512x512.png?v=3" />
+    <meta property="og:image" content="/favicon-512x512.png?v=4" />
     <meta property="og:image:width" content="512" />
     <meta property="og:image:height" content="512" />
-    <meta property="og:image:alt" content="Shopiversity graduation cap and shopping cart logo icon" />
+    <meta property="og:image:alt" content="Shopiversity circular orange S logo icon" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="SHOPIVERSITY – Student E-Commerce Marketplace" />
     <meta name="twitter:description" content="Shopiversity is a student multi-vendor e-commerce platform and campus logistics network. Shop, sell, and track deliveries across campus." />
-    <meta name="twitter:image" content="/favicon-512x512.png?v=3" />
+    <meta name="twitter:image" content="/favicon-512x512.png?v=4" />
     <!-- Official Shopiversity Favicon & Google Search / Touch Icons -->
-    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=3" />
-    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png?v=3" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png?v=3" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512.png?v=3" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=3" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=3" />
-    <link rel="icon" type="image/png" href="/favicon.png?v=3" />
-    <link rel="icon" href="/favicon.ico?v=3" sizes="any" />
-    <link rel="shortcut icon" href="/favicon.ico?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
-    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon-precomposed.png?v=3" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png?v=4" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png?v=4" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png?v=4" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512.png?v=4" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=4" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=4" />
+    <link rel="icon" type="image/png" href="/favicon.png?v=4" />
+    <link rel="icon" href="/favicon.ico?v=4" sizes="any" />
+    <link rel="shortcut icon" href="/favicon.ico?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4" />
+    <link rel="apple-touch-icon-precomposed" sizes="180x180" href="/apple-touch-icon-precomposed.png?v=4" />
     <meta name="theme-color" content="#ff6b00" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -56,7 +56,7 @@
             "url": "https://shopiversity.shop",
             "logo": {
               "@type": "ImageObject",
-              "url": "https://shopiversity.shop/favicon-512x512.png?v=3",
+              "url": "https://shopiversity.shop/favicon-512x512.png?v=4",
               "width": 512,
               "height": 512
             }
@@ -140,17 +140,61 @@
       }
       .preloader-cart-wrap {
         position: relative;
+        width: 80px;
+        height: 80px;
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 22px;
+        border-radius: 9999px;
+        background-color: #ffffff;
+        border: 2px solid rgba(255, 107, 0, 0.85);
+        box-shadow: 0 12px 28px rgba(255, 107, 0, 0.22);
         animation: floatEmblem 2.4s ease-in-out infinite;
       }
       @media (prefers-color-scheme: dark) {
         .preloader-cart-wrap {
-          background-color: rgba(255, 255, 255, 0.95);
-          padding: 8px;
+          background-color: #18181b;
         }
+      }
+      .preloader-cycle-icon {
+        position: absolute;
+        width: 36px;
+        height: 36px;
+        color: #ff6200;
+        opacity: 0;
+        animation: cycleLoaderIcon 2.85s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+      .preloader-cycle-icon.icon-cart { animation-delay: 0s; }
+      .preloader-cycle-icon.icon-goods { animation-delay: 0.95s; }
+      .preloader-cycle-icon.icon-tag { animation-delay: 1.9s; }
+      @keyframes cycleLoaderIcon {
+        0% { opacity: 0; transform: scale(0.52) rotate(-18deg) translateY(6px); }
+        8%, 27% { opacity: 1; transform: scale(1) rotate(0deg) translateY(0); }
+        34%, 100% { opacity: 0; transform: scale(0.52) rotate(18deg) translateY(-6px); }
+      }
+      .preloader-dots {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .preloader-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 9999px;
+        background-color: #fed7aa;
+        animation: cycleLoaderDot 2.85s ease-in-out infinite;
+      }
+      @media (prefers-color-scheme: dark) {
+        .preloader-dot { background-color: #3f3f46; }
+      }
+      .preloader-dot.dot-1 { animation-delay: 0s; }
+      .preloader-dot.dot-2 { animation-delay: 0.95s; }
+      .preloader-dot.dot-3 { animation-delay: 1.9s; }
+      @keyframes cycleLoaderDot {
+        0%, 34%, 100% { width: 6px; background-color: #fed7aa; }
+        8%, 26% { width: 16px; background-color: #ff6200; }
       }
       .preloader-title {
         font-size: 30px;
@@ -202,9 +246,10 @@
         animation: sweepProgress 1.35s ease-in-out infinite;
       }
       @media (prefers-reduced-motion: reduce) {
-        .preloader-glow, .preloader-orbit-outer, .preloader-orbit-inner, .preloader-cart-wrap, .preloader-bar-fill {
+        .preloader-glow, .preloader-orbit-outer, .preloader-orbit-inner, .preloader-cart-wrap, .preloader-bar-fill, .preloader-cycle-icon, .preloader-dot {
           animation: none !important;
         }
+        .preloader-cycle-icon.icon-cart { opacity: 1; }
       }
     </style>
   </head>
@@ -226,15 +271,28 @@
           <svg class="preloader-orbit-inner" viewBox="0 0 120 120" aria-hidden="true">
             <circle cx="60" cy="60" r="48" fill="none" stroke="#ff6b00" stroke-opacity="0.24" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="48 110 24 120" />
           </svg>
-          <div class="preloader-cart-wrap">
-            <img
-              src="/shopiversity-logo.png"
-              alt="Shopiversity"
-              width="70"
-              height="70"
-              style="object-fit: contain; filter: drop-shadow(0 10px 22px rgba(255, 107, 0, 0.34));"
-            />
+          <div class="preloader-cart-wrap" aria-hidden="true">
+            <svg class="preloader-cycle-icon icon-cart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="8" cy="21" r="1"></circle>
+              <circle cx="19" cy="21" r="1"></circle>
+              <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"></path>
+            </svg>
+            <svg class="preloader-cycle-icon icon-goods" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path>
+              <path d="M12 22V12"></path>
+              <path d="m3.3 7 8.7 5 8.7-5"></path>
+              <path d="m7.5 4.27 9 5.15"></path>
+            </svg>
+            <svg class="preloader-cycle-icon icon-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path>
+              <circle cx="7.5" cy="7.5" r=".5" fill="currentColor"></circle>
+            </svg>
           </div>
+        </div>
+        <div class="preloader-dots" aria-hidden="true">
+          <span class="preloader-dot dot-1"></span>
+          <span class="preloader-dot dot-2"></span>
+          <span class="preloader-dot dot-3"></span>
         </div>
         <div class="preloader-title">
           <span class="preloader-title-dark">Shop</span><span style="position:relative;display:inline-block;"><span class="preloader-title-dark">ı</span><span style="position:absolute;left:50%;transform:translateX(-50%);top:0.06em;width:0.23em;height:0.23em;border-radius:9999px;background:#ff7a00;"></span></span><span class="preloader-title-orange">versity</span>

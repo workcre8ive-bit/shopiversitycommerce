@@ -466,9 +466,9 @@ export default function ShareProductModal({
               <div className="bg-gradient-to-br from-orange-50/90 via-slate-50 to-slate-100 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-950 rounded-[1.5rem] p-3 border border-slate-200/70 dark:border-zinc-800">
                 <div className="flex items-center justify-between gap-2 mb-2.5 px-1">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-0.5 shrink-0">
+                    <div className="w-7 h-7 rounded-full bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-0.5 shrink-0">
                       <img
-                        src="/shopiversity-logo.png"
+                        src="/shopiversity-logo.png?v=4"
                         alt="Shopiversity logo"
                         className="w-full h-full object-contain"
                       />

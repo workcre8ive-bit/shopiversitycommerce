@@ -79,9 +79,9 @@ export default function SharedProductSpotlightModal({
           {/* Top Bar */}
           <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-6 h-6 rounded-lg bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-0.5 shrink-0">
+              <div className="w-6 h-6 rounded-full bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-0.5 shrink-0">
                 <img
-                  src="/shopiversity-logo.png"
+                  src="/shopiversity-logo.png?v=4"
                   alt="Shopiversity logo"
                   className="w-full h-full object-contain"
                 />

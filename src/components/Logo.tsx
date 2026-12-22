@@ -20,19 +20,19 @@ export default function Logo({
 
   const content = (
     <div className={cn("flex items-center gap-1.5 sm:gap-2.5 select-none shrink-0", className)}>
-      {/* Official Shopiversity Graduation Cap + Orange Cart Emblem */}
+      {/* Official Shopiversity Circular Orange S Emblem */}
       <div
         className={cn(
-          "flex items-center justify-center shrink-0 transition-transform duration-200",
+          "flex items-center justify-center shrink-0 transition-transform duration-200 rounded-full",
           (darkSurface || isWhite)
-            ? "bg-white/95 p-1 rounded-xl shadow-sm"
-            : "dark:bg-white/95 dark:p-0.5 sm:dark:p-1 dark:rounded-xl"
+            ? "bg-white/95 p-1 shadow-sm"
+            : "dark:bg-white/95 dark:p-0.5 sm:dark:p-1"
         )}
       >
         <img
-          src="/shopiversity-logo.png"
+          src="/shopiversity-logo.png?v=4"
           alt="Shopiversity Official Logo"
-          className="h-[28px] w-[28px] min-[375px]:h-[32px] min-[375px]:w-[32px] sm:h-[40px] sm:w-[40px] object-contain shrink-0"
+          className="h-[28px] w-[28px] min-[375px]:h-[32px] min-[375px]:w-[32px] sm:h-[38px] sm:w-[38px] object-contain shrink-0"
           draggable={false}
         />
       </div>

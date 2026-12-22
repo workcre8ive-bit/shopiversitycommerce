@@ -404,7 +404,7 @@ export async function generateMarketplaceCardPngBlob(
   ctx.fillRect(0, 0, width, height);
 
   // Top Brand Bar with official Shopiversity Logo Icon + signature wordmark
-  const logoImg = await loadImageForCanvas("/shopiversity-logo.png");
+  const logoImg = await loadImageForCanvas("/shopiversity-logo.png?v=4");
   const logoTileSize = 56;
   const logoTileX = 56;
   const logoTileY = 28;

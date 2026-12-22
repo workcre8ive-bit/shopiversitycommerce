@@ -1,6 +1,6 @@
-import React from "react";
-import { motion, MotionConfig } from "motion/react";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AlertCircle, Package, RefreshCw, ShoppingCart, Tag } from "lucide-react";
 
 interface ShopiversityLoaderProps {
   message?: string;
@@ -9,12 +9,29 @@ interface ShopiversityLoaderProps {
   onRetry?: () => void;
 }
 
+const LOADER_ICONS = [
+  { key: "cart", label: "Shopping cart", Icon: ShoppingCart },
+  { key: "goods", label: "Goods", Icon: Package },
+  { key: "tag", label: "Price tag", Icon: Tag },
+] as const;
+
 export default function ShopiversityLoader({
   message = "Loading your campus marketplace...",
   fullScreen = true,
   connectionError,
   onRetry,
 }: ShopiversityLoaderProps) {
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % LOADER_ICONS.length);
+    }, 950);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const { key: activeKey, label: activeLabel, Icon: ActiveIcon } = LOADER_ICONS[activeIndex];
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -109,27 +126,37 @@ export default function ShopiversityLoader({
               />
             </motion.svg>
 
-            {/* Levitating Graduation Cap + Cart Brand Emblem with Sheen Sweep */}
+            {/* Cycling Cart -> Goods -> Tag Center Badge */}
             <motion.div
-              initial={{ scale: 0.78, opacity: 0 }}
+              initial={{ scale: 0.8, opacity: 0 }}
               animate={{
                 scale: [1, 1.04, 1],
-                y: [0, -5, 0],
+                y: [0, -3, 0],
                 opacity: 1,
               }}
               transition={{
-                opacity: { duration: 0.35 },
+                opacity: { duration: 0.3 },
                 scale: { duration: 2.4, repeat: Infinity, ease: "easeInOut" },
                 y: { duration: 2.4, repeat: Infinity, ease: "easeInOut" },
               }}
-              className="relative flex items-center justify-center w-20 h-20 sm:w-22 sm:h-22 rounded-3xl overflow-hidden dark:bg-white/95 dark:p-2 dark:shadow-lg"
+              className="relative flex items-center justify-center w-20 h-20 sm:w-22 sm:h-22 rounded-full bg-white dark:bg-zinc-900 border-2 border-[#ff6b00]/85 shadow-[0_12px_28px_rgba(255,107,0,0.22)] overflow-hidden"
             >
-              <img
-                src="/shopiversity-logo.png"
-                alt="Shopiversity Official Logo"
-                className="w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-[0_10px_22px_rgba(255,107,0,0.28)] select-none"
-                draggable={false}
-              />
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={activeKey}
+                  initial={{ scale: 0.52, opacity: 0, rotate: -18, y: 6 }}
+                  animate={{ scale: 1, opacity: 1, rotate: 0, y: 0 }}
+                  exit={{ scale: 0.52, opacity: 0, rotate: 18, y: -6 }}
+                  transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex items-center justify-center"
+                  aria-label={activeLabel}
+                >
+                  <ActiveIcon
+                    className="w-9 h-9 sm:w-10 sm:h-10 text-[#ff6200]"
+                    strokeWidth={2.35}
+                  />
+                </motion.div>
+              </AnimatePresence>
 
               {/* Diagonal glass sheen sweep */}
               <motion.div
@@ -144,6 +171,20 @@ export default function ShopiversityLoader({
                 className="pointer-events-none absolute inset-y-0 w-8 bg-gradient-to-r from-transparent via-white/45 to-transparent -skew-x-20"
               />
             </motion.div>
+          </div>
+
+          {/* Subtle step indicator dots matching Cart -> Goods -> Tag */}
+          <div className="flex items-center justify-center gap-1.5 mb-3" aria-hidden="true">
+            {LOADER_ICONS.map((item, idx) => (
+              <span
+                key={item.key}
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx === activeIndex
+                    ? "w-4 bg-[#ff6200]"
+                    : "w-1.5 bg-orange-200 dark:bg-zinc-700"
+                }`}
+              />
+            ))}
           </div>
 
           {/* Official Brand Wordmark Reveal */}

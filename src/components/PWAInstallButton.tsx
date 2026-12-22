@@ -125,7 +125,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           <div className="bg-white dark:bg-zinc-900 border border-orange-200/80 dark:border-orange-900/50 rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
               <img
-                src="/favicon-96x96.png?v=3"
+                src="/favicon-96x96.png?v=4"
                 alt="Shopiversity"
                 className="w-12 h-12 rounded-2xl object-contain bg-orange-50 dark:bg-zinc-800 p-1.5 border border-orange-100 dark:border-zinc-700 shrink-0"
               />
@@ -236,7 +236,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <img
-                  src="/favicon-96x96.png?v=3"
+                  src="/favicon-96x96.png?v=4"
                   alt="Shopiversity"
                   className="w-11 h-11 rounded-xl object-contain bg-orange-50 dark:bg-zinc-800 p-1 shrink-0"
                 />
