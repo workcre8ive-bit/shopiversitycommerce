@@ -6,7 +6,7 @@ import { cn } from "../lib/utils";
 
 interface PWAInstallButtonProps {
   className?: string;
-  variant?: "navbar" | "banner";
+  variant?: "navbar" | "banner" | "sidebar";
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
@@ -80,19 +80,38 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             </button>
           </div>
         </div>
+      ) : variant === "sidebar" ? (
+        <button
+          id="sidebar-install-app-btn"
+          type="button"
+          onClick={handleClick}
+          className={cn(
+            "w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-950/70 border border-orange-200 dark:border-orange-800/60 text-[#ff6b00] dark:text-orange-400 transition-all cursor-pointer active:scale-[0.99] touch-manipulation select-none",
+            className
+          )}
+        >
+          <span className="flex items-center gap-3">
+            <Download className="w-4.5 h-4.5 shrink-0" />
+            <span className="text-sm font-extrabold tracking-tight">Install App</span>
+          </span>
+          <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#ff6b00] text-white">
+            Web App
+          </span>
+        </button>
       ) : (
         <button
           id="header-install-app-btn"
           type="button"
           onClick={handleClick}
           className={cn(
-            "min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 border border-orange-200/90 dark:border-orange-700/60 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-950/70 text-[#ff6b00] dark:text-orange-400 touch-manipulation select-none",
+            "min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 border border-[#ff6b00]/60 dark:border-orange-500/60 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/50 dark:hover:bg-orange-950/80 text-[#ff6b00] dark:text-orange-400 shadow-sm touch-manipulation select-none",
             className
           )}
           title="Install Shopiversity App"
           aria-label="Install Shopiversity App"
         >
           <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          <span className="sm:hidden">Install</span>
           <span className="hidden sm:inline">Install App</span>
         </button>
       )}

@@ -35,6 +35,7 @@ import { UserProfile } from "../types";
 import { auth } from "../firebase";
 import { signOut } from "firebase/auth";
 import Logo from "./Logo";
+import PWAInstallButton from "./PWAInstallButton";
 import { isSignedInBuyerAccount } from "../utils/wishlist";
 
 interface SidebarProps {
@@ -318,7 +319,8 @@ export default function Sidebar({ isOpen, onClose, activeTab, setActiveTab, role
           </div>
 
           {/* Footer as part of normal side menu at the bottom */}
-          <div className="pt-8 border-t border-slate-100 dark:border-slate-800 space-y-6 px-4">
+          <div className="pt-6 border-t border-slate-100 dark:border-slate-800 space-y-5 px-4">
+             <PWAInstallButton variant="sidebar" />
              <button 
                onClick={() => {
                  setActiveTab("terms");
