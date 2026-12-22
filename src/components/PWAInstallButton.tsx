@@ -6,9 +6,13 @@ import { cn } from "../lib/utils";
 
 interface PWAInstallButtonProps {
   className?: string;
+  variant?: "navbar" | "banner";
 }
 
-export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ className }) => {
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  className,
+  variant = "navbar",
+}) => {
   const { isInstallable, isInstalled, isIOS, isInIframe, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -41,20 +45,57 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ className })
 
   return (
     <>
-      <button
-        id="header-install-app-btn"
-        type="button"
-        onClick={handleClick}
-        className={cn(
-          "min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 border border-orange-200/90 dark:border-orange-700/60 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-950/70 text-[#ff6b00] dark:text-orange-400 touch-manipulation select-none",
-          className
-        )}
-        title="Install Shopiversity App"
-        aria-label="Install Shopiversity App"
-      >
-        <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-        <span className="hidden sm:inline">Install App</span>
-      </button>
+      {variant === "banner" ? (
+        <div
+          className={cn(
+            "px-4 lg:px-8 pt-4 max-w-[1600px] mx-auto animate-in fade-in duration-300",
+            className
+          )}
+        >
+          <div className="bg-white dark:bg-zinc-900 border border-orange-200/80 dark:border-orange-900/50 rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <img
+                src="/favicon-96x96.png?v=3"
+                alt="Shopiversity"
+                className="w-12 h-12 rounded-2xl object-contain bg-orange-50 dark:bg-zinc-800 p-1.5 border border-orange-100 dark:border-zinc-700 shrink-0"
+              />
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-zinc-100 tracking-tight leading-snug">
+                  Install Shopiversity App
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5 leading-relaxed">
+                  Add Shopiversity to your phone or computer home screen for instant, app-like access.
+                </p>
+              </div>
+            </div>
+
+            <button
+              id="home-install-app-btn"
+              type="button"
+              onClick={handleClick}
+              className="w-full sm:w-auto px-5 py-2.5 rounded-2xl bg-[#ff6b00] hover:bg-[#ea6200] active:scale-[0.98] text-white text-xs sm:text-sm font-black tracking-wide shadow-sm shadow-orange-500/25 transition-all cursor-pointer border-none shrink-0 flex items-center justify-center gap-2 touch-manipulation select-none"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>Install App</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          id="header-install-app-btn"
+          type="button"
+          onClick={handleClick}
+          className={cn(
+            "min-h-[32px] sm:min-h-[36px] px-2 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 border border-orange-200/90 dark:border-orange-700/60 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-950/70 text-[#ff6b00] dark:text-orange-400 touch-manipulation select-none",
+            className
+          )}
+          title="Install Shopiversity App"
+          aria-label="Install Shopiversity App"
+        >
+          <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          <span className="hidden sm:inline">Install App</span>
+        </button>
+      )}
 
       {showGuide && typeof document !== "undefined" && createPortal(
         <div

@@ -3453,6 +3453,9 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Install Web App Home Page Banner */}
+                    <PWAInstallButton variant="banner" />
+
                     {/* Local Campus Logistics Partner Banner */}
                     <div className="px-4 lg:px-8 pt-4 max-w-[1600px] mx-auto animate-in fade-in duration-300">
                       <div className="bg-gradient-to-r from-orange-600 to-amber-500 rounded-3xl p-6 text-white shadow-md relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-6 border border-orange-500">
