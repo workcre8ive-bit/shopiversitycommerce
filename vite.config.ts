@@ -68,7 +68,6 @@ export default defineConfig(({mode}) => {
             'favicon.ico',
             'apple-touch-icon*.png',
             'maskable-icon-512x512.png',
-            'site.webmanifest',
           ],
           runtimeCaching: [
             {

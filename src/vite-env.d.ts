@@ -14,3 +14,11 @@ interface ImportMeta {
 
 declare module "exceljs/dist/exceljs.min.js";
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+interface Window {
+  __pwaInstallPrompt?: BeforeInstallPromptEvent | null;
+}
