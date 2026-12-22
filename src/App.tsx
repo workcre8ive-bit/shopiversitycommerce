@@ -3456,6 +3456,36 @@ export default function App() {
                     {/* Install Web App Home Page Banner */}
                     <PWAInstallButton variant="banner" />
 
+                    {/* Waitlist Banner */}
+                    <div className="px-4 lg:px-8 pt-4 max-w-[1600px] mx-auto animate-in fade-in duration-300">
+                      <div className="bg-zinc-900 dark:bg-zinc-900 border border-zinc-800 rounded-3xl p-5 sm:p-6 text-white shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          <div className="w-11 h-11 rounded-2xl bg-[#ff6b00]/15 border border-[#ff6b00]/30 flex items-center justify-center shrink-0">
+                            <Sparkles className="w-5 h-5 text-[#ff6b00]" />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="text-sm sm:text-base font-black text-white tracking-tight leading-snug">
+                              Join the Shopiversity Waitlist
+                            </h3>
+                            <p className="text-xs text-zinc-300 mt-0.5 leading-relaxed">
+                              Be the first to know about new campus launches, exclusive perks, and early access.
+                            </p>
+                          </div>
+                        </div>
+
+                        <a
+                          id="home-join-waitlist-btn"
+                          href="https://shopiversitywaitlist.vercel.app/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full sm:w-auto px-5 py-2.5 rounded-2xl bg-[#ff6b00] hover:bg-[#ea6200] active:scale-[0.98] text-white text-xs sm:text-sm font-black tracking-wide shadow-sm shadow-orange-500/25 transition-all no-underline shrink-0 flex items-center justify-center gap-2 touch-manipulation select-none"
+                        >
+                          <span>Join Waitlist</span>
+                          <ArrowUpRight className="w-4 h-4 shrink-0" />
+                        </a>
+                      </div>
+                    </div>
+
                     {/* Local Campus Logistics Partner Banner */}
                     <div className="px-4 lg:px-8 pt-4 max-w-[1600px] mx-auto animate-in fade-in duration-300">
                       <div className="bg-gradient-to-r from-orange-600 to-amber-500 rounded-3xl p-6 text-white shadow-md relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-6 border border-orange-500">
