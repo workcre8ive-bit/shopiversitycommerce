@@ -6,12 +6,30 @@ import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({
-    immediate: true,
-    onRegisterError(error) {
-      console.warn('Service worker registration notice:', error);
-    },
-  });
+  if (import.meta.env.PROD) {
+    registerSW({
+      immediate: true,
+      onRegisteredSW(_swUrl, registration) {
+        registration?.update().catch(() => {});
+      },
+      onRegisterError(error) {
+        console.warn('Service worker registration notice:', error);
+      },
+    });
+  } else {
+    navigator.serviceWorker.getRegistrations?.().then((registrations) => {
+      registrations.forEach((registration) => {
+        const scriptUrl =
+          registration.active?.scriptURL ||
+          registration.waiting?.scriptURL ||
+          registration.installing?.scriptURL ||
+          '';
+        if (scriptUrl.includes('dev-sw.js') || scriptUrl.includes('sw.js')) {
+          registration.unregister().catch(() => {});
+        }
+      });
+    }).catch(() => {});
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

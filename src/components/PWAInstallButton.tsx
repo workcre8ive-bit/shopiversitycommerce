@@ -104,7 +104,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           type="button"
           onClick={handleClick}
           className={cn(
-            "min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 border border-[#ff6b00]/60 dark:border-orange-500/60 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/50 dark:hover:bg-orange-950/80 text-[#ff6b00] dark:text-orange-400 shadow-sm touch-manipulation select-none",
+            "min-h-[32px] sm:min-h-[36px] px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 bg-[#ff6b00] hover:bg-[#ea6200] text-white border border-[#ff6b00] shadow-sm shadow-orange-500/25 touch-manipulation select-none",
             className
           )}
           title="Install Shopiversity App"

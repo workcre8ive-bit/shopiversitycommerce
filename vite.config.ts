@@ -13,19 +13,7 @@ export default defineConfig(({mode}) => {
       VitePWA({
         registerType: 'autoUpdate',
         manifestFilename: 'site.webmanifest',
-        includeAssets: [
-          'favicon.ico',
-          'favicon.png',
-          'favicon-16x16.png',
-          'favicon-32x32.png',
-          'favicon-48x48.png',
-          'favicon-96x96.png',
-          'favicon-192x192.png',
-          'favicon-512x512.png',
-          'maskable-icon-512x512.png',
-          'apple-touch-icon.png',
-          'apple-touch-icon-precomposed.png',
-        ],
+        includeManifestIcons: false,
         manifest: {
           id: '/',
           name: 'SHOPIVERSITY – Student E-Commerce Marketplace',
@@ -36,33 +24,34 @@ export default defineConfig(({mode}) => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
           icons: [
             {
-              src: '/favicon-48x48.png?v=3',
+              src: '/favicon-48x48.png',
               sizes: '48x48',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/favicon-96x96.png?v=3',
+              src: '/favicon-96x96.png',
               sizes: '96x96',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/favicon-192x192.png?v=3',
+              src: '/favicon-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/favicon-512x512.png?v=3',
+              src: '/favicon-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/maskable-icon-512x512.png?v=3',
+              src: '/maskable-icon-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -73,10 +62,33 @@ export default defineConfig(({mode}) => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//, /^\/product\//],
+          navigateFallback: null,
+          globPatterns: [
+            'favicon*.png',
+            'favicon.ico',
+            'apple-touch-icon*.png',
+            'maskable-icon-512x512.png',
+            'site.webmanifest',
+          ],
           runtimeCaching: [
+            {
+              urlPattern: ({request, url}) =>
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/product/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'pages-cache',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -108,8 +120,7 @@ export default defineConfig(({mode}) => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
     ],

@@ -16,8 +16,9 @@ export function usePWAInstall() {
   const [isInIframe, setIsInIframe] = useState(false);
 
   useEffect(() => {
+    const canMatchMedia = typeof window.matchMedia === "function";
     const checkStandalone = () =>
-      window.matchMedia("(display-mode: standalone)").matches ||
+      (canMatchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
 
     setIsInstalled(checkStandalone());
@@ -47,7 +48,7 @@ export function usePWAInstall() {
       setIsInstalled(true);
     };
 
-    const mediaQuery = window.matchMedia("(display-mode: standalone)");
+    const mediaQuery = canMatchMedia ? window.matchMedia("(display-mode: standalone)") : null;
     const handleDisplayModeChange = (e: MediaQueryListEvent) => {
       if (e.matches) {
         setIsInstalled(true);
@@ -56,12 +57,12 @@ export function usePWAInstall() {
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
     window.addEventListener("appinstalled", handleAppInstalled);
-    mediaQuery.addEventListener?.("change", handleDisplayModeChange);
+    mediaQuery?.addEventListener?.("change", handleDisplayModeChange);
 
     return () => {
       window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
       window.removeEventListener("appinstalled", handleAppInstalled);
-      mediaQuery.removeEventListener?.("change", handleDisplayModeChange);
+      mediaQuery?.removeEventListener?.("change", handleDisplayModeChange);
     };
   }, []);
 
