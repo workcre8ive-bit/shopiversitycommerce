@@ -47,6 +47,26 @@ export function isFirestoreQuotaError(error: unknown): boolean {
   );
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  let raw = "";
+  if (error instanceof Error) {
+    raw = `${(error as any).code || ""} ${error.message}`;
+  } else if (typeof error === "object" && error !== null) {
+    raw = `${(error as any).code || ""} ${(error as any).message || ""} ${(error as any).error || ""}`;
+  } else {
+    raw = String(error);
+  }
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes("unavailable") ||
+    lower.includes("could not reach cloud firestore backend") ||
+    lower.includes("backend didn't respond") ||
+    lower.includes("client is offline") ||
+    lower.includes("network-request-failed") ||
+    lower.includes("deadline-exceeded")
+  );
+}
+
 export const FIRESTORE_QUOTA_EVENT = "shopiversity-firestore-quota";
 let lastQuotaWarnAt = 0;
 
@@ -71,6 +91,13 @@ export function handleListenerError(
 ): void {
   if (isFirestoreQuotaError(error)) {
     notifyFirestoreQuotaExceeded(path || undefined);
+    onQuota?.();
+    return;
+  }
+  if (isFirestoreOfflineError(error)) {
+    console.warn(
+      `Firestore temporarily unreachable${path ? ` (${path})` : ""}; continuing with cached data until reconnected.`
+    );
     onQuota?.();
     return;
   }

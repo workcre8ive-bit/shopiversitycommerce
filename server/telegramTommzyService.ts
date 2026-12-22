@@ -1053,12 +1053,12 @@ STRICT SYSTEM-CREDENTIAL BOUNDARY (NON-NEGOTIABLE):
   ];
 
   const candidateModels: Array<{ name: string; timeoutMs: number }> = [
-    { name: "gemini-3.5-flash-lite", timeoutMs: 10000 },
-    { name: "gemini-helium", timeoutMs: 12000 },
-    { name: "gemini-4-hydrogen", timeoutMs: 10000 },
+    { name: "gemini-3.5-flash-lite", timeoutMs: 18000 },
+    { name: "gemini-helium", timeoutMs: 16000 },
   ];
   let lastModelError: any = null;
   const failureSummaries: string[] = [];
+  const collectedToolOutputs: Array<{ name: string; output: any }> = [];
 
   const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
     let timer: NodeJS.Timeout | null = null;
@@ -1068,6 +1068,12 @@ STRICT SYSTEM-CREDENTIAL BOUNDARY (NON-NEGOTIABLE):
     return Promise.race([promise, timeoutPromise]).finally(() => {
       if (timer) clearTimeout(timer);
     });
+  };
+
+  const truncateToolJsonForLlm = (obj: any, maxLen = 14000): string => {
+    const raw = JSON.stringify(obj);
+    if (raw.length <= maxLen) return raw;
+    return `${raw.slice(0, maxLen)}... [truncated for speed]`;
   };
 
   for (const { name: modelName, timeoutMs } of candidateModels) {
@@ -1342,11 +1348,15 @@ STRICT SYSTEM-CREDENTIAL BOUNDARY (NON-NEGOTIABLE):
             };
           }
 
+          if (call.name !== "request_admin_action") {
+            collectedToolOutputs.push({ name: String(call.name || "tool"), output: toolOutput });
+          }
+
           resultSteps.push({
             type: "function_result" as const,
             call_id: call.id,
             name: call.name,
-            result: JSON.stringify(toolOutput),
+            result: truncateToolJsonForLlm(toolOutput),
           });
         }
 
@@ -1407,20 +1417,37 @@ STRICT SYSTEM-CREDENTIAL BOUNDARY (NON-NEGOTIABLE):
     }
   }
 
+  // Fallback 1: If tools already returned real data (or simple question), try fast single-shot generateContent
+  if (collectedToolOutputs.length > 0) {
+    try {
+      const compactResults = collectedToolOutputs
+        .slice(-3)
+        .map((t) => `Tool ${t.name}: ${truncateToolJsonForLlm(t.output, 6000)}`)
+        .join("\n");
+      const genRes: any = await withTimeout(
+        geminiAi.models.generateContent({
+          model: "gemini-3.5-flash-lite",
+          contents: `You are Tommzy, Shopiversity's admin assistant on Telegram. Answer clearly in plain text using simple bullet points ("•") using ONLY these real tool outputs.\nAdmin question: "${prompt}"\n\n${compactResults}`,
+        }),
+        12000,
+        "Gemini generateContent fallback"
+      );
+      const genText = String(genRes?.text || "").trim();
+      if (genText) {
+        return {
+          answer: genText,
+          provider: "gemini-3.5-flash-lite-generate",
+          toolsUsed: Array.from(new Set(toolsUsed)),
+          pendingActionCreated,
+        };
+      }
+    } catch (genErr: any) {
+      failureSummaries.push(`generateContent-fallback: ${String(genErr?.message || genErr).slice(0, 120)}`);
+    }
+  }
+
   const lastStatus = Number(lastModelError?.status || lastModelError?.response?.status || 0);
   const lastMsg = String(lastModelError?.message || "Gemini interactions failure").toLowerCase();
-  let friendlyError =
-    "I hit a temporary issue while contacting Gemini AI to analyze your request. Please try again in a moment.";
-  if (lastStatus === 429 || lastMsg.includes("quota") || lastMsg.includes("rate limit") || lastMsg.includes("resource_exhausted")) {
-    friendlyError =
-      "Gemini AI is currently rate-limited or out of quota. Please wait a minute and try again, or check the Gemini API key quota on your server.";
-  } else if (lastStatus === 401 || lastStatus === 403 || lastMsg.includes("api key") || lastMsg.includes("permission")) {
-    friendlyError =
-      "Gemini AI rejected the server API key (unauthorized/forbidden). Please confirm GEMINI_API_KEY is valid in your server environment variables.";
-  } else if (lastMsg.includes("timed out") || lastMsg.includes("timeout") || lastMsg.includes("deadline")) {
-    friendlyError =
-      "Gemini AI took too long to respond on all available models right now. Please try again in a moment.";
-  }
 
   recordServerRuntimeError({
     route: "/api/telegram/webhook",
@@ -1428,6 +1455,98 @@ STRICT SYSTEM-CREDENTIAL BOUNDARY (NON-NEGOTIABLE):
     status: lastStatus || 500,
     message: failureSummaries.join(" | ") || lastModelError?.message || "Gemini interactions failure",
   });
+
+  // Fallback 2: Always give real Shopiversity numbers directly when Gemini is slow/unavailable (skip if it was an auth/key error)
+  const isKeyError = lastStatus === 401 || lastStatus === 403 || lastMsg.includes("api key") || lastMsg.includes("permission");
+  if (!isKeyError) {
+    try {
+      const pLower = prompt.toLowerCase();
+      const lines: string[] = [];
+      const overview = await queryExecutiveOverview(dbCtx);
+      const u = (overview as any)?.users;
+      const p = (overview as any)?.products;
+      const o = (overview as any)?.orders;
+      const rev = (overview as any)?.revenue;
+      const snapTime = dbCtx.cachedSnapshot?.updatedAt
+        ? new Date(dbCtx.cachedSnapshot.updatedAt).toUTCString()
+        : null;
+
+      lines.push("Gemini is slow right now, so here is your live Shopiversity summary straight from the database:");
+      lines.push("");
+      if (u?.available !== false && typeof u?.totalRegisteredUsers === "number") {
+        const rb = u.roleBreakdown || {};
+        const vs = u.verificationAndStatus || {};
+        lines.push(`• Users: ${u.totalRegisteredUsers} total (${rb.buyer ?? 0} buyers, ${rb.seller ?? 0} sellers, ${rb.both ?? 0} both, ${rb.logistics ?? 0} couriers, ${vs.unverified ?? 0} unverified, ${vs.suspended ?? 0} suspended, ${vs.banned ?? 0} banned)`);
+      }
+      if (p?.available !== false && typeof p?.nonDeletedListings === "number") {
+        lines.push(`• Products: ${p.activeInStockListings ?? 0} active in stock, ${p.outOfStockListings ?? 0} out of stock, ${p.nonDeletedListings} live total`);
+      }
+      if (o?.ordersAvailable !== false && o?.orders) {
+        const ord = o.orders;
+        lines.push(`• Orders: ${ord.totalOrders ?? 0} total (${ord.completedOrders ?? 0} completed, ${ord.pendingAndInTransitTotal ?? 0} pending/in-transit, ${ord.activeDisputes ?? 0} disputes)`);
+      }
+      if (rev?.available !== false && rev?.revenueNgn) {
+        const rv = rev.revenueNgn;
+        lines.push(`• Revenue: ₦${Number(rv.grossActiveOrderVolume ?? 0).toLocaleString()} gross volume | ₦${Number(rv.paidAndCompletedRevenue ?? 0).toLocaleString()} completed`);
+      }
+
+      if (/\b(users?|sellers?|vendors?|buyers?|couriers?|tickets?|reports?|disputes?|inbox|payouts?|orders?|archives?|deleted?|banned|ban|suspended|suspend)\b/.test(pLower)) {
+        const sec = pLower.includes("ticket")
+          ? "support_tickets"
+          : pLower.includes("report")
+            ? "reports"
+            : pLower.includes("dispute")
+              ? "disputes"
+              : pLower.includes("inbox")
+                ? "inbox_messages"
+                : pLower.includes("payout")
+                  ? "payouts"
+                  : pLower.includes("archive") || pLower.includes("deleted")
+                    ? "deleted_archives"
+                    : pLower.includes("order")
+                      ? "orders"
+                      : "users";
+        const secRes: any = await queryDashboardSectionDetails(dbCtx, sec, { limit: 8 });
+        if (secRes?.available && Array.isArray(secRes.records) && secRes.records.length > 0) {
+          lines.push("");
+          lines.push(`Recent ${sec.replace(/_/g, " ")} (${secRes.showing} of ${secRes.totalMatching}):`);
+          for (const rec of secRes.records) {
+            const label = rec.displayName || rec.businessName || rec.companyName || rec.productName || rec.subject || rec.name || rec.id || rec.uid;
+            const meta = rec.email || rec.status || rec.role || (rec.amount ? `₦${Number(rec.amount).toLocaleString()}` : "");
+            lines.push(`• ${label}${meta ? ` — ${meta}` : ""}`);
+          }
+        }
+      }
+
+      if (snapTime) {
+        lines.push("");
+        lines.push(`Source: Admin Dashboard snapshot (${snapTime}).`);
+      }
+      if (lines.length >= 3) {
+        return {
+          answer: lines.join("\n"),
+          provider: "direct-data-fallback",
+          toolsUsed: Array.from(new Set([...toolsUsed, "direct_overview_fallback"])),
+        };
+      }
+    } catch {
+      // Fall through to friendly error message below
+    }
+  }
+
+  let friendlyError =
+    "I hit a temporary issue while contacting Gemini AI to analyze your request. Please try again in a moment.";
+  if (lastStatus === 429 || lastMsg.includes("quota") || lastMsg.includes("rate limit") || lastMsg.includes("resource_exhausted")) {
+    friendlyError =
+      "Gemini AI is currently rate-limited or out of quota. Please wait a minute and try again, or check the Gemini API key quota on your server.";
+  } else if (isKeyError) {
+    friendlyError =
+      "Gemini AI rejected the server API key (unauthorized/forbidden). Please confirm GEMINI_API_KEY is valid in your server environment variables.";
+  } else if (lastMsg.includes("timed out") || lastMsg.includes("timeout") || lastMsg.includes("deadline")) {
+    friendlyError =
+      "Gemini AI took too long to respond right now. Please try again in a moment.";
+  }
+
   return {
     answer: friendlyError,
     provider: "gemini-error-fallback",

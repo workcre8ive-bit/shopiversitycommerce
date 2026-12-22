@@ -1,8 +1,10 @@
 {
-  "name": "SHOPIVERSITY - Student E-Commerce Platform",
+  "id": "/",
+  "name": "SHOPIVERSITY – Student E-Commerce Marketplace",
   "short_name": "Shopiversity",
-  "description": "A modern, clean, and mobile-first student multi-vendor e-commerce platform.",
+  "description": "Shop, sell, and track deliveries across campus with Shopiversity.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ff6b00",

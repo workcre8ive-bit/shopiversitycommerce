@@ -1799,6 +1799,12 @@ function stripSensitiveRecordFields(raw: Record<string, any>): Record<string, an
   for (const [k, v] of Object.entries(raw || {})) {
     if (blockedKeys.has(k)) continue;
     if (v === undefined || v === null || v === "") continue;
+    if (typeof v === "string") {
+      if (v.startsWith("data:image/") || v.startsWith("data:audio/")) continue;
+      if (k === "imageUrl" && v.length > 260) continue;
+      out[k] = v.length > 420 ? `${v.slice(0, 417)}...` : v;
+      continue;
+    }
     out[k] = v;
   }
   return out;

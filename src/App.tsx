@@ -39,7 +39,7 @@ import {
   resolveAvailableStockForCartItem,
   resolveAvailableStockForProduct,
 } from "./lib/cartStock";
-import { handleFirestoreError, OperationType, getFirestoreErrorMessage, isFirestoreQuotaError, FIRESTORE_QUOTA_EVENT, notifyFirestoreQuotaExceeded } from "./lib/firebase-errors";
+import { handleFirestoreError, OperationType, getFirestoreErrorMessage, isFirestoreQuotaError, isFirestoreOfflineError, FIRESTORE_QUOTA_EVENT, notifyFirestoreQuotaExceeded } from "./lib/firebase-errors";
 import {
   getCachedUserProfile,
   setCachedUserProfile,
@@ -98,6 +98,8 @@ import CookiesPolicy from "./components/CookiesPolicy";
 import RefundPolicy from "./components/RefundPolicy";
 import CookieConsentBanner from "./components/CookieConsentBanner";
 import ReturnPolicyModal from "./components/ReturnPolicyModal";
+import PWAInstallButton from "./components/PWAInstallButton";
+import OfflineIndicator from "./components/OfflineIndicator";
 import Carousel from "./components/HeroCarousel";
 import {
   generateSmartUsername,
@@ -1835,6 +1837,14 @@ export default function App() {
             }
             return;
           }
+          if (isFirestoreOfflineError(error)) {
+            console.warn("Firestore temporarily unreachable while subscribing to user profile; using cached fallback.");
+            const cachedProfile = getCachedUserProfile(user.uid);
+            if (cachedProfile && !currentUserRef.current) {
+              setCurrentUser(cachedProfile);
+            }
+            return;
+          }
           handleFirestoreError(error, OperationType.GET, `users/${user.uid}`);
         });
 
@@ -1861,6 +1871,10 @@ export default function App() {
           if (isFirestoreQuotaError(error)) {
             setFirestoreQuotaExceeded(true);
             notifyFirestoreQuotaExceeded("notifications");
+            return;
+          }
+          if (isFirestoreOfflineError(error)) {
+            console.warn("Firestore temporarily unreachable while subscribing to notifications; keeping cached notifications.");
             return;
           }
           handleFirestoreError(error, OperationType.LIST, "notifications");
@@ -1956,6 +1970,14 @@ export default function App() {
           setProducts((prev) => mergeProductsById(prev, cachedProducts));
         }
         console.warn("Firestore daily read quota exceeded while subscribing to products; serving cached & mirrored catalog.");
+        return;
+      }
+      if (isFirestoreOfflineError(error)) {
+        const cachedProducts = getCachedProducts();
+        if (cachedProducts.length > 0) {
+          setProducts((prev) => mergeProductsById(prev, cachedProducts));
+        }
+        console.warn("Firestore temporarily unreachable while subscribing to products; serving cached & mirrored catalog.");
         return;
       }
       handleFirestoreError(error, OperationType.LIST, "products");
@@ -3143,6 +3165,9 @@ export default function App() {
               </button>
             </>
           )}
+
+          {/* Install Web App Button */}
+          <PWAInstallButton />
 
           {/* Theme Mode toggle */}
           <button 
@@ -4880,6 +4905,7 @@ export default function App() {
           scrollToTop();
         }}
       />
+      <OfflineIndicator />
     </motion.div>
   );
 }

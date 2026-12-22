@@ -136,9 +136,8 @@ function ensureGeminiClients(): {
 }
 
 const TOMMZY_GEMINI_MODELS: Array<{ name: string; timeoutMs: number }> = [
-  { name: "gemini-3.5-flash-lite", timeoutMs: 10000 },
-  { name: "gemini-helium", timeoutMs: 12000 },
-  { name: "gemini-4-hydrogen", timeoutMs: 10000 },
+  { name: "gemini-3.5-flash-lite", timeoutMs: 18000 },
+  { name: "gemini-helium", timeoutMs: 16000 },
 ];
 
 function withGeminiTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -8070,18 +8069,17 @@ Return ONLY a JSON object:
     const { shared } = ensureGeminiClients();
     if (!shared) return null;
     try {
-      const interaction: any = await Promise.race([
+      const interaction: any = await withGeminiTimeout(
         shared.interactions.create({
-          model: "gemini-helium",
+          model: "gemini-3.5-flash-lite",
           store: false,
           tools: [{ type: "google_search" }],
           input:
-            "Search Google Finance for the exact current USD to NGN exchange rate (1 US Dollar to Nigerian Naira) today. Reply ONLY with a JSON object in this exact format: {\"rate\": 1377.57, \"source\": \"Google Finance\"}. Do not include any extra text or markdown.",
+            "Search Google Finance for the exact current USD to NGN exchange rate (1 US Dollar to Nigerian Naira) today. Reply ONLY with a JSON object in this exact format: {\"rate\": 1390.37, \"source\": \"Google Finance\"}. Do not include any extra text or markdown.",
         }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Google Finance lookup timed out")), 8000)
-        ),
-      ]);
+        10000,
+        "Google Finance lookup"
+      );
 
       const rawText = String(interaction?.output_text || "").trim();
       const jsonMatch = rawText.match(/\{[\s\S]*?\}/);
@@ -8118,7 +8116,7 @@ Return ONLY a JSON object:
         };
       }
     } catch (err: any) {
-      console.warn("[ONE DOLLAR RATE] Google Finance grounding lookup failed:", err?.message || err);
+      console.warn("[ONE DOLLAR RATE] Google Finance fallback lookup failed:", err?.message || err);
     }
     return null;
   }
@@ -8143,38 +8141,28 @@ Return ONLY a JSON object:
     let liveSource = "";
     let liveUpdatedAt = new Date(now).toISOString();
 
-    // 1. Primary source: Google Finance directly via Google Search Grounding
-    const googleRate = await fetchUsdToNgnFromGoogleGrounding();
-    if (googleRate) {
-      liveRate = googleRate.rate;
-      liveSource = googleRate.source;
-      liveUpdatedAt = googleRate.updatedAt;
-    }
-
-    // 2. Secondary fallback: ExchangeRate-API (open.er-api.com)
-    if (!liveRate) {
-      try {
-        const resp = await axios.get("https://open.er-api.com/v6/latest/USD", { timeout: 8000 });
-        const ngn = Number(resp.data?.rates?.NGN);
-        if (resp.data?.result === "success" && Number.isFinite(ngn) && ngn > 200 && ngn < 10000) {
-          liveRate = ngn;
-          liveSource = "ExchangeRate-API (open.er-api.com)";
-          if (resp.data?.time_last_update_utc) {
-            const parsedDate = new Date(resp.data.time_last_update_utc);
-            if (!isNaN(parsedDate.getTime())) {
-              liveUpdatedAt = parsedDate.toISOString();
-            }
+    // 1. Primary fast live FX source: ExchangeRate-API (open.er-api.com)
+    try {
+      const resp = await axios.get("https://open.er-api.com/v6/latest/USD", { timeout: 6000 });
+      const ngn = Number(resp.data?.rates?.NGN);
+      if (resp.data?.result === "success" && Number.isFinite(ngn) && ngn > 200 && ngn < 10000) {
+        liveRate = ngn;
+        liveSource = "ExchangeRate-API (open.er-api.com)";
+        if (resp.data?.time_last_update_utc) {
+          const parsedDate = new Date(resp.data.time_last_update_utc);
+          if (!isNaN(parsedDate.getTime())) {
+            liveUpdatedAt = parsedDate.toISOString();
           }
         }
-      } catch (err: any) {
-        console.warn("[ONE DOLLAR RATE] Secondary API (open.er-api.com) failed:", err?.message || err);
       }
+    } catch (err: any) {
+      console.warn("[ONE DOLLAR RATE] Primary API (open.er-api.com) failed:", err?.message || err);
     }
 
-    // 3. Tertiary fallback: Fawazahmed0 Currency API
+    // 2. Secondary fast CDN fallback: Fawazahmed0 Currency API
     if (!liveRate) {
       try {
-        const resp2 = await axios.get("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json", { timeout: 8000 });
+        const resp2 = await axios.get("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json", { timeout: 6000 });
         const ngn2 = Number(resp2.data?.usd?.ngn);
         if (Number.isFinite(ngn2) && ngn2 > 200 && ngn2 < 10000) {
           liveRate = ngn2;
@@ -8187,7 +8175,17 @@ Return ONLY a JSON object:
           }
         }
       } catch (err2: any) {
-        console.warn("[ONE DOLLAR RATE] Tertiary API failed:", err2?.message || err2);
+        console.warn("[ONE DOLLAR RATE] Secondary API (fawazahmed0) failed:", err2?.message || err2);
+      }
+    }
+
+    // 3. Tertiary fallback: Google Finance via Google Search grounding (only if both fast FX APIs fail)
+    if (!liveRate) {
+      const googleRate = await fetchUsdToNgnFromGoogleGrounding();
+      if (googleRate) {
+        liveRate = googleRate.rate;
+        liveSource = googleRate.source;
+        liveUpdatedAt = googleRate.updatedAt;
       }
     }
 
@@ -15889,7 +15887,7 @@ WHEN TO CALL TOOLS:
           : {}),
         aiModel: "gemini-3.5-flash-lite",
         aiFallbackModel: "gemini-helium",
-        aiFallbackModels: ["gemini-helium", "gemini-4-hydrogen"],
+        aiFallbackModels: ["gemini-helium"],
         voicePipeline: getTelegramVoicePipelineCapabilities(geminiConfigured),
       });
   });
