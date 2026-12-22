@@ -1,5 +1,6 @@
 import React from "react";
 import { Product, UserProfile } from "../types";
+import { auth } from "../firebase";
 import {
   X,
   Share2,
@@ -230,7 +231,6 @@ export default function ShareProductModal({
     }
     setIsSendingWaButton(true);
     try {
-      const { auth } = await import("../firebase");
       const token = await auth.currentUser?.getIdToken().catch(() => null);
       if (!token) {
         showNotice("Please sign in to send native WhatsApp button messages");
