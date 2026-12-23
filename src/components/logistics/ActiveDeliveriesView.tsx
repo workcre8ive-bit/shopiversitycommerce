@@ -122,7 +122,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
               placeholder="Enter courier phone..."
               value={draftVal}
               onChange={(e) => setPhoneDrafts(prev => ({ ...prev, [job.id]: e.target.value }))}
-              className="flex-1 min-w-0 h-8 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800 rounded-lg outline-none focus:border-emerald-500 text-slate-800 dark:text-zinc-100"
+              className="flex-1 min-w-0 h-10 sm:h-8 px-2.5 text-xs bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800 rounded-lg outline-none focus:border-emerald-500 text-slate-800 dark:text-zinc-100"
             />
             <button
               type="button"
@@ -139,7 +139,7 @@ export const ActiveDeliveriesView: React.FC<ActiveDeliveriesViewProps> = ({
                   }, 3500);
                 }
               }}
-              className="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border-none disabled:opacity-50 shrink-0"
+              className="h-10 sm:h-8 px-3 sm:px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer border-none disabled:opacity-50 shrink-0"
             >
               <Send className="w-3 h-3" />
               {isSending ? "Sending" : "Send"}

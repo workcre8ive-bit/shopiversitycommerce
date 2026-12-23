@@ -201,7 +201,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
               placeholder="Search by order ref (#123), item, merchant, buyer, or campus..."
               value={availableSearchQuery}
               onChange={(e) => setAvailableSearchQuery(e.target.value)}
-              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-600 dark:text-zinc-300"
+              className="w-full h-11 sm:h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-850/80 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-600 dark:text-zinc-300"
             />
             {availableSearchQuery && (
               <button
@@ -238,7 +238,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
             type="button"
             onClick={() => setAvailableTypeFilter("all")}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border tabular-nums",
+              "min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border tabular-nums shrink-0",
               availableTypeFilter === "all"
                 ? "bg-orange-600 text-white border-orange-600"
                 : "bg-slate-50 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-100"
@@ -250,7 +250,7 @@ export const AvailableJobsView: React.FC<AvailableJobsViewProps> = ({
             type="button"
             onClick={() => setAvailableTypeFilter("direct")}
             className={cn(
-              "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border flex items-center gap-1.5 tabular-nums",
+              "min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border flex items-center gap-1.5 tabular-nums shrink-0",
               availableTypeFilter === "direct"
                 ? "bg-emerald-600 text-white border-emerald-600"
                 : "bg-slate-50 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-100"

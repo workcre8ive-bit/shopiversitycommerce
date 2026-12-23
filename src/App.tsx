@@ -4208,7 +4208,7 @@ export default function App() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="h-full overflow-y-auto p-6"
+                className="h-full overflow-y-auto px-3.5 sm:px-6 py-4 sm:py-6"
               >
                 <NotificationsPage onBack={handleGoBack} />
               </motion.div>
@@ -4231,7 +4231,7 @@ export default function App() {
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
-                className="space-y-8"
+                className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6 pb-24 overflow-x-hidden"
               >
                 <OrderTracking
                   setActiveTab={setActiveTab}

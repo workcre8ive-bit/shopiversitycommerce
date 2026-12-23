@@ -1747,7 +1747,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-2.5 shrink-0 w-full lg:w-auto">
             <button
               type="button"
               onClick={async () => {
@@ -1764,15 +1764,16 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                 }
               }}
               className={cn(
-                "px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer border transition-colors",
+                "min-h-[42px] px-3 sm:px-3.5 py-2.5 rounded-xl font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer border transition-colors text-center",
                 tommzyDirectMode
                   ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500"
                   : "bg-white/10 hover:bg-white/15 text-slate-100 border-white/15"
               )}
               title="Toggle whether Telegram Tommzy reads directly from this Admin Dashboard snapshot instead of hitting Firebase quota"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{tommzyDirectMode ? "Telegram: Dashboard Direct ON" : "Telegram: Auto Fallback"}</span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{tommzyDirectMode ? "Telegram Direct" : "Auto Fallback"}</span>
+              <span className="hidden sm:inline">{tommzyDirectMode ? "Telegram: Dashboard Direct ON" : "Telegram: Auto Fallback"}</span>
             </button>
             <button
               type="button"
@@ -1803,24 +1804,27 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
                 }
                 setTommzySyncingNow(false);
               }}
-              className="px-3.5 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-h-[42px] px-3 sm:px-3.5 py-2.5 bg-white/10 hover:bg-white/15 border border-white/15 text-white rounded-xl font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={cn("w-3.5 h-3.5", tommzySyncingNow && "animate-spin")} />
-              <span>{tommzySyncingNow ? "Syncing..." : "Sync to Telegram"}</span>
+              <RefreshCw className={cn("w-3.5 h-3.5 shrink-0", tommzySyncingNow && "animate-spin")} />
+              <span className="truncate">{tommzySyncingNow ? "Syncing..." : "Sync Telegram"}</span>
             </button>
             <button
               type="button"
               onClick={() => setIsSecurityRenewalOpen(true)}
-              className="px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer"
+              className={cn(
+                "min-h-[42px] px-3 sm:px-4 py-2.5 bg-orange-600 hover:bg-orange-500 text-white rounded-xl font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer",
+                !onBack && "col-span-2"
+              )}
             >
-              <KeyRound className="w-4 h-4" />
-              Renew Credentials
+              <KeyRound className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate">Renew Keys</span>
             </button>
             {onBack && (
               <button
                 type="button"
                 onClick={onBack}
-                className="px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold text-xs cursor-pointer"
+                className="min-h-[42px] px-3 sm:px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl font-semibold text-[11px] sm:text-xs flex items-center justify-center cursor-pointer"
               >
                 Back to Market
               </button>
@@ -1829,48 +1833,48 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mt-6 pt-6 border-t border-white/10">
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 mt-5 sm:mt-6 pt-5 sm:pt-6 border-t border-white/10">
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
               Accounts &amp; Archives
             </span>
-            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+            <p className="text-lg sm:text-2xl font-black text-white mt-0.5 tabular-nums truncate">
               {users.length + archivedAsUserProfiles.length}
             </p>
-            <p className="text-[11px] text-slate-300 tabular-nums">
-              {buyerCount} Buyers · {sellerCount} Sellers · {archivedAsUserProfiles.length} Deleted
+            <p className="text-[10px] sm:text-[11px] text-slate-300 tabular-nums truncate">
+              {buyerCount} Buy · {sellerCount} Sell · {archivedAsUserProfiles.length} Del
             </p>
           </div>
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
               Confirmed Orders
             </span>
-            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+            <p className="text-lg sm:text-2xl font-black text-white mt-0.5 tabular-nums truncate">
               {orders.length}
             </p>
-            <p className="text-[11px] text-emerald-400 font-semibold tabular-nums">
+            <p className="text-[10px] sm:text-[11px] text-emerald-400 font-semibold tabular-nums truncate">
               ₦{totalGrossVolume.toLocaleString()} Gross
             </p>
           </div>
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
               Active Listings
             </span>
-            <p className="text-xl sm:text-2xl font-black text-white mt-0.5 tabular-nums">
+            <p className="text-lg sm:text-2xl font-black text-white mt-0.5 tabular-nums truncate">
               {allProducts.filter((p) => !p.isDeleted && !p.isDraft && p.status !== "draft").length}
             </p>
-            <p className="text-[11px] text-slate-300 tabular-nums">
+            <p className="text-[10px] sm:text-[11px] text-slate-300 tabular-nums truncate">
               {allProducts.filter((p) => p.isDeleted).length} deleted
             </p>
           </div>
-          <div className="p-3 rounded-xl bg-white/5 border border-white/10">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="p-3 rounded-xl bg-white/5 border border-white/10 min-w-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block truncate">
               Pending Payouts
             </span>
-            <p className="text-xl sm:text-2xl font-black text-amber-400 mt-0.5 tabular-nums">
+            <p className="text-lg sm:text-2xl font-black text-amber-400 mt-0.5 tabular-nums truncate">
               ₦{pendingPayoutsTotal.toLocaleString()}
             </p>
-            <p className="text-[11px] text-amber-200 tabular-nums">
+            <p className="text-[10px] sm:text-[11px] text-amber-200 tabular-nums truncate">
               {payouts.filter((p) => p.status === "pending").length} waiting
             </p>
           </div>
@@ -1897,7 +1901,7 @@ function AdminDashboardContent({ currentUser, onBack }: AdminDashboardProps) {
             aria-label="Admin Dashboard Section"
             value={activeTab}
             onChange={(e) => setActiveTab(e.target.value as AdminTabId)}
-            className="w-full appearance-none pl-4 pr-10 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 cursor-pointer"
+            className="w-full min-h-[44px] appearance-none pl-4 pr-10 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500/40 cursor-pointer"
           >
             <option value="analytics">Analytics &amp; Revenue Overview</option>
             <option value="users">User Directory ({users.length + archivedAsUserProfiles.length})</option>

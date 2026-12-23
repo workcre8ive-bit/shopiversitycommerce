@@ -3378,13 +3378,13 @@ export default function LogisticsHub({
             <Logo showText={false} />
             <div className="h-7 w-px bg-slate-200 dark:bg-zinc-800 hidden sm:block" />
             <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-zinc-100 leading-tight flex flex-wrap items-center gap-2">
-                <span>Shopiversity Logistics</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 border border-orange-200/70 dark:border-orange-900/50">
+              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-zinc-100 leading-tight flex items-center gap-2 truncate">
+                <span className="truncate">Shopiversity Logistics</span>
+                <span className="hidden sm:inline-flex text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 border border-orange-200/70 dark:border-orange-900/50 shrink-0">
                   Fleet Portal
                 </span>
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium">Campus Dispatch &amp; Delivery Operations</p>
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400 font-medium truncate">Campus Dispatch &amp; Delivery Operations</p>
             </div>
           </div>
           {(!companyProfile && view === "splash") && (
@@ -3979,21 +3979,21 @@ export default function LogisticsHub({
                     type="button"
                     onClick={() => setActiveTab("available-jobs")}
                     className={cn(
-                      "text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
+                      "text-left bg-white dark:bg-zinc-900 p-3 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
                       activeTab === "available-jobs"
                         ? "border-orange-500/70 ring-1 ring-orange-500/20"
                         : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Available Jobs</span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Available</span>
                       <Package className="w-4 h-4 text-orange-600 shrink-0" />
                     </div>
-                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
+                    <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1 tabular-nums truncate">
                       {availableJobs.length}
                     </p>
-                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
-                      {directOffersCount > 0 ? `${directOffersCount} direct contract${directOffersCount > 1 ? "s" : ""}` : "Ready to accept"}
+                    <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      {directOffersCount > 0 ? `${directOffersCount} direct` : "Ready to accept"}
                     </p>
                   </button>
 
@@ -4001,21 +4001,22 @@ export default function LogisticsHub({
                     type="button"
                     onClick={() => setActiveTab("active-deliveries")}
                     className={cn(
-                      "text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
+                      "text-left bg-white dark:bg-zinc-900 p-3 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
                       activeTab === "active-deliveries"
                         ? "border-orange-500/70 ring-1 ring-orange-500/20"
                         : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">In Progress</span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">In Progress</span>
                       <Truck className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
                     </div>
-                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
+                    <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1 tabular-nums truncate">
                       {activeDeliveries.length}
                     </p>
-                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
-                      {stageAcceptedCount} pickup • {stagePickedUpCount} transit • {stageInTransitCount} doorstep
+                    <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      <span className="sm:hidden">{stageAcceptedCount}P · {stagePickedUpCount}T · {stageInTransitCount}D</span>
+                      <span className="hidden sm:inline">{stageAcceptedCount} pickup • {stagePickedUpCount} transit • {stageInTransitCount} doorstep</span>
                     </p>
                   </button>
 
@@ -4023,38 +4024,38 @@ export default function LogisticsHub({
                     type="button"
                     onClick={() => setActiveTab("history")}
                     className={cn(
-                      "text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
+                      "text-left bg-white dark:bg-zinc-900 p-3 sm:p-4 rounded-2xl border transition-all cursor-pointer min-w-0",
                       activeTab === "history"
                         ? "border-orange-500/70 ring-1 ring-orange-500/20"
                         : "border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Completed</span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Completed</span>
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
-                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
+                    <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1 tabular-nums truncate">
                       {historyDeliveredCount}
                     </p>
-                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
-                      {deliveryHistory.length} total historical logs
+                    <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      {deliveryHistory.length} total logs
                     </p>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setActiveTab("history")}
-                    className="text-left bg-white dark:bg-zinc-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer min-w-0"
+                    className="text-left bg-white dark:bg-zinc-900 p-3 sm:p-4 rounded-2xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all cursor-pointer min-w-0"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-700 dark:text-zinc-200 truncate">Net Earnings (97.5%)</span>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">Net (97.5%)</span>
                       <DollarSign className="w-4 h-4 text-emerald-600 shrink-0" />
                     </div>
-                    <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1.5 tabular-nums truncate">
+                    <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-zinc-100 mt-1 tabular-nums truncate">
                       ₦{totalNetSettledFare.toLocaleString()}
                     </p>
-                    <p className="text-[11px] text-slate-700 dark:text-zinc-200 mt-0.5 truncate tabular-nums">
-                      After 2.5% fee • Base: ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()}
+                    <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate tabular-nums">
+                      Base: ₦{Number(companyProfile.baseDeliveryPrice || 0).toLocaleString()}
                     </p>
                   </button>
                 </div>
@@ -4064,49 +4065,45 @@ export default function LogisticsHub({
             <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
               {/* Left Column: Fleet Card and Navigation Menu */}
               <div className="lg:col-span-1 space-y-4 lg:sticky lg:top-4">
-                <div className="bg-slate-900 dark:bg-zinc-900 p-5 rounded-2xl text-white space-y-4 border border-slate-800 dark:border-zinc-800">
-                  <div className="space-y-1">
-                    <span className="text-[10px] font-bold tracking-widest uppercase text-orange-400">Active Fleet Partner</span>
-                    <h3 className="text-base font-black tracking-tight truncate">{companyProfile.companyName}</h3>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 text-zinc-100 text-[10px] font-mono font-bold tabular-nums">
-                      {getUserTagCode({ uid: companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode })} · {companyProfile.companyName}
-                    </span>
+                <div className="bg-slate-900 dark:bg-zinc-900 p-4 sm:p-5 rounded-2xl text-white space-y-3 sm:space-y-4 border border-slate-800 dark:border-zinc-800">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-mono text-[10px] font-bold text-orange-400 uppercase tracking-wider truncate">
+                        Fleet · {getUserTagCode({ uid: companyProfile.id, uniqueCode: (companyProfile as any).uniqueCode })}
+                      </p>
+                      <h3 className="text-base font-black tracking-tight truncate">{companyProfile.companyName}</h3>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400 pt-0.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                        Online &amp; Active
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab("profile");
+                          setIsEditingProfile(true);
+                        }}
+                        className="min-h-[38px] px-2.5 py-1.5 bg-white/10 hover:bg-orange-600 text-white rounded-lg transition-colors cursor-pointer border-none text-[11px] font-bold flex items-center gap-1"
+                        title="Edit Company Profile"
+                      >
+                        <Building className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center bg-white/5 hover:bg-red-500/20 text-slate-200 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
+                        title="Log Out"
+                        aria-label="Log Out"
+                      >
+                        <LogOut className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                  <div className="pt-2.5 border-t border-slate-800 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[10px] font-semibold text-slate-200 uppercase tracking-wider">Dispatch Status</p>
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400 mt-0.5">
-                          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                          Online &amp; Active
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTab("profile");
-                            setIsEditingProfile(true);
-                          }}
-                          className="px-2.5 py-1.5 bg-white/10 hover:bg-orange-600 text-white rounded-lg transition-colors cursor-pointer border-none text-[11px] font-bold flex items-center gap-1"
-                          title="Edit Company Profile"
-                        >
-                          <Building className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleLogout}
-                          className="p-1.5 bg-white/5 hover:bg-red-500/20 text-slate-200 hover:text-red-400 rounded-lg transition-colors cursor-pointer border-none"
-                          title="Log Out"
-                        >
-                          <LogOut className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
                       <span className="text-[10px] font-semibold text-slate-300 uppercase tracking-wider">Default Deposit</span>
                       {isLogisticsDepositPaid(companyProfile) ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-400 uppercase tracking-wider tabular-nums">
@@ -4243,16 +4240,16 @@ export default function LogisticsHub({
                         </p>
                         {myDefaults.slice(0, 5).map((def) => (
                           <div key={def.id} className="p-3 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-2 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <span className="font-black text-slate-900 dark:text-zinc-100">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2">
+                              <div className="min-w-0 space-y-0.5">
+                                <span className="font-black text-slate-900 dark:text-zinc-100 block sm:inline">
                                   {def.defaultType === "non_delivery_to_buyer" ? "Non-Delivery to Buyer (₦5,000 Forfeiture)" : `Non-Collection From Seller (-₦${Number(def.penaltyAmount || 1000).toLocaleString()})`}
                                 </span>
-                                <span className="ml-2 text-[11px] text-slate-500 dark:text-zinc-400">
-                                  Order: {def.productName || def.orderId} • Strike #{def.strikeNumber}
+                                <span className="block sm:inline sm:ml-2 text-[11px] text-slate-500 dark:text-zinc-400 break-words">
+                                  Order: {def.productName || def.orderId} · Strike #{def.strikeNumber}
                                 </span>
                               </div>
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200">
+                              <span className="self-start sm:self-auto px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 shrink-0">
                                 {def.appealStatus && def.appealStatus !== "none" ? def.appealStatus.replace(/_/g, " ") : def.status.replace(/_/g, " ")}
                               </span>
                             </div>

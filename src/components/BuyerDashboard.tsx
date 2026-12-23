@@ -310,18 +310,13 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              <span className="px-2.5 py-0.5 rounded-full bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00] text-[10px] font-black uppercase tracking-wider border border-orange-200 dark:border-orange-800/60">
-                Customer Account
-              </span>
-              <span className="px-2.5 py-0.5 rounded-md bg-slate-900 dark:bg-zinc-800 text-white dark:text-zinc-100 font-mono text-[11px] font-bold border border-slate-700">
-                {getUserTagCode(user)} · {user.displayName || user.username || "Customer"}
-              </span>
-            </div>
-            <h2 className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight break-words">
+            <p className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-0.5 truncate">
+              <span className="text-[#ff6b00] font-black uppercase tracking-wider font-sans">Customer</span> · {getUserTagCode(user)}
+            </p>
+            <h2 className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight break-words leading-tight">
               Welcome back, {user.displayName || "Customer"}!
             </h2>
-            <p className="text-slate-500 dark:text-slate-400 font-medium text-xs sm:text-sm">
+            <p className="text-slate-500 dark:text-slate-400 font-medium text-xs sm:text-sm mt-0.5">
               Manage your orders, campus deliveries, and saved wishlist products.
             </p>
           </div>
@@ -472,7 +467,7 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
                 {wishlistItems.map((item) => (
                   <motion.div
                     key={`wishlist-card-${item.id}`}
@@ -523,45 +518,45 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                     </div>
 
                     {/* Card Content */}
-                    <div className="p-4 flex flex-col flex-1 gap-2">
+                    <div className="p-3 sm:p-4 flex flex-col flex-1 gap-1.5 sm:gap-2 min-w-0">
                       <div 
                         onClick={() => handleViewWishlistProduct(item)}
-                        className="cursor-pointer"
+                        className="cursor-pointer min-w-0"
                       >
-                        <h4 className="text-sm font-bold text-slate-900 dark:text-white line-clamp-2 leading-snug hover:text-orange-600 transition-colors">
+                        <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white line-clamp-2 leading-snug hover:text-orange-600 transition-colors">
                           {item.productName}
                         </h4>
                         {item.sellerName && (
                           <p className="text-[10px] font-semibold text-slate-400 mt-0.5 truncate">
-                            Vendor: {item.sellerName}
+                            {item.sellerName}
                           </p>
                         )}
                       </div>
 
-                      <div className="mt-auto pt-2 flex items-baseline gap-1">
+                      <div className="mt-auto pt-1.5 sm:pt-2 flex items-baseline gap-0.5 sm:gap-1 tabular-nums">
                         <span className="text-xs font-black text-slate-800 dark:text-zinc-200">₦</span>
-                        <span className="text-base font-black text-slate-900 dark:text-white tracking-tight">
+                        <span className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight">
                           {Math.floor(item.productPrice).toLocaleString()}
                         </span>
                       </div>
 
                       {/* Action Buttons */}
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                      <div className="grid grid-cols-2 gap-1.5 sm:gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                         <button
                           type="button"
                           onClick={() => handleViewWishlistProduct(item)}
-                          className="min-h-[40px] px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-zinc-200 font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer"
+                          className="min-h-[40px] px-1.5 sm:px-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-zinc-200 font-bold text-[11px] sm:text-xs rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <Eye className="w-3.5 h-3.5" />
+                          <Eye className="w-3.5 h-3.5 shrink-0" />
                           <span>View</span>
                         </button>
 
                         <button
                           type="button"
                           onClick={(e) => handleAddWishlistToCart(item, e)}
-                          className="min-h-[40px] px-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs rounded-xl transition-all flex items-center justify-center gap-1 shadow-sm cursor-pointer"
+                          className="min-h-[40px] px-1.5 sm:px-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px] sm:text-xs rounded-xl transition-all flex items-center justify-center gap-1 shadow-sm cursor-pointer"
                         >
-                          <ShoppingCart className="w-3.5 h-3.5" />
+                          <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
                           <span>Cart</span>
                         </button>
                       </div>
@@ -584,23 +579,23 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
               {/* Wishlist Quick Highlight */}
               {wishlistItems.length > 0 && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Heart className="w-4 h-4 text-rose-500 fill-current" />
-                      <h3 className="text-xl font-bold text-slate-900 dark:text-white">Saved in Wishlist</h3>
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-600 dark:text-rose-400">
-                        {wishlistItems.length}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Heart className="w-4 h-4 text-rose-500 fill-current shrink-0" />
+                      <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate">Saved in Wishlist</h3>
+                      <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums shrink-0">
+                        ({wishlistItems.length})
                       </span>
                     </div>
                     <button 
                       onClick={() => setActiveSection("wishlist")}
-                      className="text-xs font-bold text-rose-600 hover:text-rose-700 dark:text-rose-400 flex items-center gap-1 cursor-pointer"
+                      className="text-xs font-bold text-rose-600 hover:text-rose-700 dark:text-rose-400 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 min-h-[36px]"
                     >
-                      View All Wishlist <ArrowRight className="w-3 h-3 text-rose-600" />
+                      View All <ArrowRight className="w-3 h-3 text-rose-600" />
                     </button>
                   </div>
 
-                  <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800/90 p-4 overflow-hidden shadow-sm">
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800/90 p-3 sm:p-4 overflow-hidden shadow-sm">
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {wishlistItems.slice(0, 4).map((item) => (
                         <div 
@@ -650,36 +645,38 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                   ) : (
                     <div className="divide-y divide-slate-50 dark:divide-slate-800/50">
                       {recentOrders.map((order, orderIdx) => (
-                        <div key={`recent-order-${order.id || orderIdx}-${orderIdx}`} className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
-                          <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                        <div key={`recent-order-${order.id || orderIdx}-${orderIdx}`} className="p-3.5 sm:p-5 flex items-center justify-between gap-3 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
                               <Package className="w-5 h-5 sm:w-6 sm:h-6" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{order.productName}</p>
-                              <p className="text-[11px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-wider tabular-nums">₦{order.totalPrice.toLocaleString()}</p>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                                <span className="text-[11px] font-black text-slate-600 dark:text-slate-300 tabular-nums">₦{order.totalPrice.toLocaleString()}</span>
+                                <span className="text-slate-300 dark:text-slate-600 sm:hidden">·</span>
+                                <span className={cn(
+                                  "text-[10px] font-black uppercase tracking-wider sm:px-2 sm:py-0.5 sm:rounded-lg whitespace-nowrap",
+                                  order.status === "completed" ? "text-emerald-600 sm:bg-emerald-50 dark:sm:bg-emerald-900/10 dark:text-emerald-400" :
+                                  order.status === "cancelled" ? "text-red-600 sm:bg-red-50 dark:sm:bg-red-900/10 dark:text-red-400" : 
+                                  order.status === "accepted" ? "text-emerald-600 sm:bg-emerald-50 dark:sm:bg-emerald-900/10 dark:text-emerald-400" : "text-purple-600 sm:bg-purple-50 dark:sm:bg-purple-900/10 dark:text-purple-400"
+                                )}>
+                                  {order.status.replace(/-/g, ' ')}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                          <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 pl-14 sm:pl-0 shrink-0">
-                            <span className={cn(
-                              "text-[9px] font-black uppercase tracking-wider px-2.5 py-1 rounded-xl whitespace-nowrap",
-                              order.status === "completed" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-900/10 dark:text-emerald-400" :
-                              order.status === "cancelled" ? "bg-red-50 text-red-600 dark:bg-red-900/10 dark:text-red-400" : 
-                              order.status === "accepted" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-900/10 dark:text-emerald-400" : "bg-purple-50 text-purple-600 dark:bg-purple-900/10 dark:text-purple-400"
-                            )}>
-                              {order.status.replace(/-/g, ' ')}
-                            </span>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOrderToDelete(order.id);
-                              }}
-                              className="p-2.5 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/15 rounded-xl transition-all cursor-pointer"
-                              title="Delete order"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOrderToDelete(order.id);
+                            }}
+                            className="p-2.5 min-w-[42px] min-h-[42px] flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/15 rounded-xl transition-all cursor-pointer shrink-0"
+                            title="Delete order"
+                            aria-label="Delete order"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -759,61 +756,57 @@ export default function BuyerDashboard({ user, setActiveTab, onBack, initialSect
                 </div>
               </div>
 
-              <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800/90 p-4 sm:p-6 shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none space-y-4 min-h-[260px] sm:min-h-[300px]">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800/90 overflow-hidden shadow-[0_2px_12px_rgba(0,0,0,0.03)] dark:shadow-none min-h-[220px] sm:min-h-[300px]">
                 {notifications.length === 0 ? (
-                  <div className="py-16 text-center space-y-3">
-                    <Bell className="w-12 h-12 text-slate-200 dark:text-slate-800 mx-auto" />
+                  <div className="py-12 sm:py-16 px-4 text-center space-y-3">
+                    <Bell className="w-10 h-10 sm:w-12 sm:h-12 text-slate-200 dark:text-slate-800 mx-auto" />
                     <p className="text-xs font-medium text-slate-400">All caught up! No recent alerts.</p>
                   </div>
                 ) : (
-                  <div className="space-y-3.5">
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
                     {notifications.map((notif, idx) => {
                       const typeColors: any = {
-                        welcome: "bg-purple-100 text-purple-700 dark:bg-purple-900/20 dark:text-purple-400",
-                        profile: "bg-pink-100 text-pink-700 dark:bg-pink-900/20 dark:text-pink-400",
-                        order: "bg-blue-100 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400",
-                        payout: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400",
-                        default: "bg-orange-100 text-[#ff6b00] dark:bg-orange-950/40 dark:text-orange-400"
+                        welcome: "text-purple-600 dark:text-purple-400",
+                        profile: "text-pink-600 dark:text-pink-400",
+                        order: "text-blue-600 dark:text-blue-400",
+                        payout: "text-emerald-600 dark:text-emerald-400",
+                        default: "text-[#ff6b00] dark:text-orange-400"
                       };
-                      const pillStyle = typeColors[notif.type] || typeColors.default;
+                      const labelStyle = typeColors[notif.type] || typeColors.default;
 
                       return (
                         <div 
                           key={`dashboard-notif-${notif.id || idx}`} 
                           onClick={(e) => handleMarkNotifRead(notif.id, e)}
                           className={cn(
-                            "p-4 rounded-2xl border transition-all relative group flex flex-col gap-2.5 cursor-pointer touch-manipulation",
+                            "p-3.5 sm:p-4 transition-colors relative group flex flex-col gap-1.5 cursor-pointer touch-manipulation",
                             notif.isRead 
-                              ? "bg-slate-50/50 dark:bg-slate-850/20 border-slate-100 dark:border-slate-800/40 opacity-75" 
-                              : "bg-white dark:bg-slate-850/60 border-indigo-100/80 dark:border-indigo-900/40 shadow-sm"
+                              ? "opacity-75 hover:bg-slate-50/70 dark:hover:bg-slate-800/30" 
+                              : "bg-indigo-50/35 dark:bg-indigo-950/15 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/25"
                           )}
                         >
-                          <div className="flex items-start justify-between gap-3">
-                            <span className={cn("text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full select-none", pillStyle)}>
-                              {notif.type || "Update"}
-                            </span>
-                            <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
                               {!notif.isRead && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleMarkNotifRead(notif.id, e)}
-                                  className="w-2.5 h-2.5 rounded-full bg-indigo-600 hover:scale-125 transition-transform"
-                                  title="Mark as read"
-                                />
+                                <span className="w-2 h-2 rounded-full bg-indigo-600 shrink-0" aria-hidden="true" />
                               )}
-                              <button
-                                type="button"
-                                onClick={(e) => handleDeleteNotif(notif.id, e)}
-                                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-2 min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-red-500 rounded-lg transition-all"
-                                title="Delete"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <span className={cn("text-[10px] font-black uppercase tracking-wider select-none", labelStyle)}>
+                                {notif.type || "Update"}
+                              </span>
                             </div>
+                            <button
+                              type="button"
+                              onClick={(e) => handleDeleteNotif(notif.id, e)}
+                              className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-2 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-red-500 rounded-lg transition-all shrink-0"
+                              title="Delete"
+                              aria-label="Delete notification"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          <div>
+                          <div className="min-w-0 pr-1">
                             <h4 className="text-xs font-bold text-slate-900 dark:text-white leading-snug">{notif.title}</h4>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-relaxed mt-1">{notif.message}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium leading-relaxed mt-0.5">{notif.message}</p>
                           </div>
                         </div>
                       );
@@ -924,7 +917,7 @@ function StatCard({ icon: Icon, label, value, color, onClick, highlight }: any) 
     <div 
       onClick={onClick}
       className={cn(
-        "bg-white dark:bg-slate-900 p-3.5 sm:p-5 rounded-2xl border flex items-center gap-2.5 sm:gap-4 shadow-sm transition-all select-none min-w-0",
+        "bg-white dark:bg-slate-900 p-3.5 sm:p-5 rounded-2xl border flex flex-col items-start sm:flex-row sm:items-center gap-2.5 sm:gap-4 shadow-sm transition-all select-none min-w-0",
         onClick ? "cursor-pointer hover:scale-[1.02] active:scale-[0.98]" : "",
         highlight 
           ? "border-rose-500 dark:border-rose-500 ring-2 ring-rose-500/20" 
@@ -934,9 +927,9 @@ function StatCard({ icon: Icon, label, value, color, onClick, highlight }: any) 
       <div className={cn("w-9 h-9 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0 shadow-inner", colors[color] || colors.orange)}>
         <Icon className={cn("w-4 h-4 sm:w-6 sm:h-6", color === "rose" ? "fill-current" : "")} />
       </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider truncate mb-0.5">{label}</p>
-        <p className="text-lg sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight tabular-nums">{value}</p>
+      <div className="min-w-0 w-full flex-1">
+        <p className="text-[10px] sm:text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate mb-0.5">{label}</p>
+        <p className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight tabular-nums leading-tight">{value}</p>
       </div>
     </div>
   );

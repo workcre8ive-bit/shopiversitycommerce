@@ -1145,20 +1145,40 @@ export default function CartPage({
 
   const renderPendingOnlineOrdersSection = () => {
     if (pendingOnlineOrders.length === 0) return null;
+    const isOrderReadyForPayment = (ord: Order) => {
+      const isPickup = ord.deliveryType === "pickup" || Boolean(ord.ticketTierId);
+      return (
+        isPickup ||
+        (!ord.awaitingLogisticsBeforePayment &&
+          (ord.logisticsOfferStatus === "accepted" || ord.kwikTrackingUrl === "outsourced"))
+      );
+    };
+    const prioritizedOrders = [...pendingOnlineOrders].sort((a, b) => {
+      const aReady = isOrderReadyForPayment(a) ? 1 : 0;
+      const bReady = isOrderReadyForPayment(b) ? 1 : 0;
+      if (bReady !== aReady) return bReady - aReady;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+    const MAX_VISIBLE_PENDING = 2;
+    const visiblePendingOrders = prioritizedOrders.slice(0, MAX_VISIBLE_PENDING);
+    const remainingPendingCount = pendingOnlineOrders.length - visiblePendingOrders.length;
+
     return (
-      <div className="bg-white dark:bg-zinc-950 rounded-3xl border border-orange-200 dark:border-orange-900/40 p-5 sm:p-6 space-y-4 shadow-sm text-left">
+      <div className="bg-white dark:bg-zinc-950 rounded-3xl border border-orange-200 dark:border-orange-900/40 p-4 sm:p-6 space-y-4 shadow-sm text-left">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-zinc-800 pb-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
-              <CreditCard className="w-5 h-5 text-[#ff6b00]" />
-              Pending Online Checkout Orders
+              <CreditCard className="w-5 h-5 text-[#ff6b00] shrink-0" />
+              <span>Pending Online Checkout Orders</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-zinc-400">
               Combined Item + Delivery Fee + Paystack Processing Fee checkout once seller assigns a delivery partner and the courier accepts.
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00]">
-            {pendingOnlineOrders.length} {pendingOnlineOrders.length === 1 ? "order" : "orders"}
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-orange-100 dark:bg-orange-950/50 text-[#ff6b00] tabular-nums shrink-0">
+            {remainingPendingCount > 0
+              ? `Showing ${visiblePendingOrders.length} of ${pendingOnlineOrders.length}`
+              : `${pendingOnlineOrders.length} ${pendingOnlineOrders.length === 1 ? "order" : "orders"}`}
           </span>
         </div>
 
@@ -1170,12 +1190,9 @@ export default function CartPage({
         )}
 
         <div className="space-y-3">
-          {pendingOnlineOrders.map((ord) => {
+          {visiblePendingOrders.map((ord) => {
             const isPickup = ord.deliveryType === "pickup" || Boolean(ord.ticketTierId);
-            const hasDeliveryChosen =
-              isPickup ||
-              (!ord.awaitingLogisticsBeforePayment &&
-                (ord.logisticsOfferStatus === "accepted" || ord.kwikTrackingUrl === "outsourced"));
+            const hasDeliveryChosen = isOrderReadyForPayment(ord);
             const breakdown = resolveOrderPayableBreakdown(ord, true);
             return (
               <div
@@ -1217,7 +1234,7 @@ export default function CartPage({
                       type="button"
                       onClick={() => handlePayPendingOrderCombined(ord)}
                       disabled={payingOrderId === ord.id}
-                      className="w-full sm:w-auto px-5 py-3 bg-[#ff6b00] hover:bg-[#e05e00] text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                      className="w-full sm:w-auto min-h-[44px] px-5 py-3 bg-[#ff6b00] hover:bg-[#e05e00] text-white rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
                     >
                       {payingOrderId === ord.id ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -1230,7 +1247,7 @@ export default function CartPage({
                     <button
                       type="button"
                       onClick={() => setActiveTab("orders")}
-                      className="w-full sm:w-auto px-4 py-2.5 bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 rounded-xl font-bold text-xs cursor-pointer"
+                      className="w-full sm:w-auto min-h-[42px] px-4 py-2.5 bg-slate-200 dark:bg-zinc-800 hover:bg-slate-300 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 rounded-xl font-bold text-xs cursor-pointer transition-colors"
                     >
                       View in Tracking
                     </button>
@@ -1240,6 +1257,23 @@ export default function CartPage({
             );
           })}
         </div>
+
+        {remainingPendingCount > 0 && (
+          <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-slate-100 dark:border-zinc-800">
+            <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium pt-2 sm:pt-0">
+              <strong className="text-slate-800 dark:text-zinc-200 tabular-nums">{remainingPendingCount}</strong>{" "}
+              more unpaid {remainingPendingCount === 1 ? "order is" : "orders are"} available in Order Tracking.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveTab("orders")}
+              className="w-full sm:w-auto min-h-[42px] px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-zinc-100 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <span>View All {pendingOnlineOrders.length} in Order Tracking</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          </div>
+        )}
       </div>
     );
   };

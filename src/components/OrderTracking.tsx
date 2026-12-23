@@ -1709,21 +1709,27 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
           </button>
         </div>
       )}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <button 
-            onClick={onBack || (() => setActiveTab("market"))}
-            className="p-2.5 bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors text-slate-600 dark:text-slate-300 group cursor-pointer"
-            title="Back to Market"
-          >
-            <ArrowLeft className="w-5 h-5 group-hover:-translate-x-0.5 transition-transform" />
-          </button>
-          <div>
-            <h2 className="text-2xl font-black text-slate-900 dark:text-white font-display tracking-tight">My Orders</h2>
-            <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400">Track deliveries, handover PINs, and escrow settlements</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center justify-between sm:justify-start gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button 
+              onClick={onBack || (() => setActiveTab("market"))}
+              className="p-2.5 min-w-[42px] min-h-[42px] flex items-center justify-center bg-white dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-colors text-slate-600 dark:text-slate-300 group cursor-pointer shrink-0"
+              title="Back to Market"
+              aria-label="Back to Market"
+            >
+              <ArrowLeft className="w-5 h-5 group-hover:-translate-x-0.5 transition-transform" />
+            </button>
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white font-display tracking-tight leading-tight">My Orders</h2>
+              <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400 truncate">Track deliveries, PINs &amp; escrow</p>
+            </div>
+          </div>
+          <div className="sm:hidden px-2.5 py-1.5 bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-xl shrink-0">
+            <span className="text-xs font-black text-slate-900 dark:text-white tabular-nums">{arrangedOrders.length}/{orders.length}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
           <div className="px-3.5 py-2 bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 rounded-xl flex items-center gap-2">
             <span className="text-[11px] font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">Showing</span>
             <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">{arrangedOrders.length} / {orders.length}</span>
@@ -1741,13 +1747,13 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
               value={orderSearchQuery}
               onChange={(e) => setOrderSearchQuery(e.target.value)}
               placeholder="Search by order ref (#ABC123), product, merchant, courier, or address..."
-              className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
+              className="w-full h-11 sm:h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 focus:bg-white dark:focus:bg-zinc-900 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400"
             />
             {orderSearchQuery && (
               <button
                 type="button"
                 onClick={() => setOrderSearchQuery("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1 cursor-pointer bg-transparent border-none"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 p-1.5 cursor-pointer bg-transparent border-none"
                 aria-label="Clear order search"
               >
                 <X className="w-3.5 h-3.5" />
@@ -1755,13 +1761,13 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
             <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Sort:</span>
             <select
               value={orderSortBy}
               onChange={(e) => setOrderSortBy(e.target.value as any)}
-              className="h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
+              className="flex-1 md:flex-initial min-w-0 h-10 sm:h-9 px-3 text-xs font-bold bg-slate-50 dark:bg-zinc-800/70 border border-slate-200 dark:border-zinc-700 rounded-xl outline-none focus:border-orange-500 text-slate-700 dark:text-zinc-200 cursor-pointer"
             >
               <option value="action_first">Action Needed First</option>
               <option value="newest">Newest Orders First</option>
@@ -1785,7 +1791,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                 type="button"
                 onClick={() => setOrderStatusFilter(tab.id)}
                 className={cn(
-                  "px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border flex items-center gap-1.5 tabular-nums",
+                  "min-h-[40px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer border flex items-center gap-1.5 tabular-nums shrink-0",
                   isSelected
                     ? tab.id === "action_needed"
                       ? "bg-amber-600 text-white border-amber-600"
@@ -1856,106 +1862,129 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
               )}
             >
               {/* Top Order Metadata Strip */}
-              <div className="px-5 sm:px-7 py-3 bg-slate-50/70 dark:bg-zinc-800/40 border-b border-slate-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                  <span className="font-mono font-black text-slate-900 dark:text-zinc-100 bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 px-2 py-0.5 rounded-md tabular-nums">
-                    #{shortRef}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-zinc-300 font-semibold tabular-nums">
-                    <Calendar className="w-3.5 h-3.5" />
-                    {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : "Recent"}
+              <div className="px-4 sm:px-7 py-3 bg-slate-50/70 dark:bg-zinc-800/40 border-b border-slate-100 dark:border-zinc-800 space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5">
+                {/* Mobile row 1 / Desktop left group */}
+                <div className="flex items-center justify-between sm:justify-start gap-2 text-xs min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono font-black text-slate-900 dark:text-zinc-100 tabular-nums shrink-0">
+                      #{shortRef}
+                    </span>
+                    <span className="text-slate-300 dark:text-zinc-600">·</span>
+                    <span className="text-slate-600 dark:text-zinc-300 font-semibold tabular-nums truncate">
+                      {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : "Recent"}
+                    </span>
+                  </div>
+                  <span className="sm:hidden text-sm font-black text-slate-900 dark:text-white tabular-nums shrink-0">
+                    ₦{order.totalPrice.toLocaleString()}
                   </span>
                   {order.sellerName && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 font-bold truncate max-w-[240px]" title="Seller ID & Name">
+                    <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 font-bold truncate max-w-[240px]" title="Seller ID & Name">
                       Seller: {formatEntityTag({ uid: order.sellerId, uniqueCode: order.sellerCode, name: order.sellerName })}
                     </span>
                   )}
                   {(order.buyerId || order.buyerName) && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 font-semibold truncate max-w-[240px]" title="Buyer ID & Name">
+                    <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-zinc-200 font-semibold truncate max-w-[240px]" title="Buyer ID & Name">
                       Buyer: {formatEntityTag({ uid: order.buyerId, uniqueCode: order.buyerCode, name: order.buyerName })}
                     </span>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums mr-1">
-                    ₦{order.totalPrice.toLocaleString()}
-                  </span>
-                  <span className={cn(
-                    "px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border",
-                    order.deliveryType === "delivery"
-                      ? "bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border-blue-200/70 dark:border-blue-900/50"
-                      : "bg-white dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700"
-                  )}>
-                    {order.deliveryType === "delivery" ? <Truck className="w-3 h-3" /> : <Package className="w-3 h-3" />}
-                    {order.deliveryType}
-                  </span>
-                  {(() => {
-                    const isUnderReview = Boolean(
-                      order.settlementOnHold || order.paymentReceipt?.verifiedStatus === "under_review"
-                    );
-                    const isOnlineFailed =
-                      order.paymentMethod === "online" && order.paymentStatus === "failed";
-                    const isOnlineProcessing =
-                      order.paymentMethod === "online" && order.paymentStatus === "pending";
-                    const isPaidEscrow =
-                      order.paymentStatus === "paid" ||
-                      (order.paymentMethod === "online" && !isOnlineFailed && !isOnlineProcessing && !isUnderReview);
-
-                    return (
-                      <span
-                        className={cn(
-                          "px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 border",
-                          isUnderReview
-                            ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-900/50"
-                            : isOnlineFailed
-                            ? "bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border-red-200/70 dark:border-red-900/50"
-                            : isOnlineProcessing
-                            ? "bg-orange-50 dark:bg-orange-950/30 text-[#ff6b00] border-orange-200/70 dark:border-orange-900/50"
-                            : isPaidEscrow
-                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-900/50"
-                            : "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-900/50"
-                        )}
-                      >
-                        {isUnderReview || isOnlineFailed || isOnlineProcessing ? (
-                          <ShieldAlert className="w-3 h-3" />
-                        ) : isPaidEscrow ? (
-                          <CreditCard className="w-3 h-3" />
-                        ) : (
-                          <Wallet className="w-3 h-3" />
-                        )}
-                        {isUnderReview
-                          ? "Payment Under Review"
-                          : isOnlineFailed
-                          ? "Payment Failed"
-                          : isOnlineProcessing
-                          ? "Payment Processing"
-                          : isPaidEscrow
-                          ? "Paid (Escrow)"
-                          : "Pay on Delivery"}
-                      </span>
-                    );
-                  })()}
-                  {(order.paymentReceipt?.isTestTransaction || order.paymentReceipt?.environment === "test") && (
-                    <span className="px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800">
-                      TEST
+                {/* Mobile row 2 / Desktop right group */}
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-2.5 gap-y-1.5 text-[11px] sm:text-xs">
+                  {order.sellerName && (
+                    <span className="sm:hidden text-slate-600 dark:text-zinc-300 font-semibold truncate max-w-[55%]">
+                      {order.sellerName}
                     </span>
                   )}
+                  <span className="hidden sm:inline text-sm font-black text-slate-900 dark:text-white tabular-nums mr-1">
+                    ₦{order.totalPrice.toLocaleString()}
+                  </span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={cn(
+                      "px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 border",
+                      order.deliveryType === "delivery"
+                        ? "bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border-blue-200/70 dark:border-blue-900/50"
+                        : "bg-white dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border-slate-200 dark:border-zinc-700"
+                    )}>
+                      {order.deliveryType === "delivery" ? <Truck className="w-3 h-3" /> : <Package className="w-3 h-3" />}
+                      {order.deliveryType}
+                    </span>
+                    {(() => {
+                      const isUnderReview = Boolean(
+                        order.settlementOnHold || order.paymentReceipt?.verifiedStatus === "under_review"
+                      );
+                      const isOnlineFailed =
+                        order.paymentMethod === "online" && order.paymentStatus === "failed";
+                      const isOnlineProcessing =
+                        order.paymentMethod === "online" && order.paymentStatus === "pending";
+                      const isPaidEscrow =
+                        order.paymentStatus === "paid" ||
+                        (order.paymentMethod === "online" && !isOnlineFailed && !isOnlineProcessing && !isUnderReview);
+
+                      return (
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md sm:rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 border",
+                            isUnderReview
+                              ? "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-900/50"
+                              : isOnlineFailed
+                              ? "bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 border-red-200/70 dark:border-red-900/50"
+                              : isOnlineProcessing
+                              ? "bg-orange-50 dark:bg-orange-950/30 text-[#ff6b00] border-orange-200/70 dark:border-orange-900/50"
+                              : isPaidEscrow
+                              ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-900/50"
+                              : "bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-900/50"
+                          )}
+                        >
+                          {isUnderReview || isOnlineFailed || isOnlineProcessing ? (
+                            <ShieldAlert className="w-3 h-3 shrink-0" />
+                          ) : isPaidEscrow ? (
+                            <CreditCard className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <Wallet className="w-3 h-3 shrink-0" />
+                          )}
+                          {isUnderReview
+                            ? "Under Review"
+                            : isOnlineFailed
+                            ? "Pay Failed"
+                            : isOnlineProcessing
+                            ? "Processing"
+                            : isPaidEscrow
+                            ? "Paid"
+                            : "POD"}
+                          <span className="hidden sm:inline">
+                            {isUnderReview
+                              ? " (Payment)"
+                              : isPaidEscrow
+                              ? " (Escrow)"
+                              : !isOnlineFailed && !isOnlineProcessing
+                              ? " (Pay on Delivery)"
+                              : ""}
+                          </span>
+                        </span>
+                      );
+                    })()}
+                    {(order.paymentReceipt?.isTestTransaction || order.paymentReceipt?.environment === "test") && (
+                      <span className="px-1.5 py-0.5 sm:px-2 sm:py-1 rounded-md sm:rounded-lg text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-800">
+                        TEST
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="p-5 sm:p-7">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                  <div className="flex items-center gap-3.5">
-                    <div className={cn("w-11 h-11 rounded-xl flex items-center justify-center shrink-0", getStatusColor(effectiveStatus))}>
+              <div className="p-4 sm:p-7">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
+                  <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 min-w-0">
+                    <div className={cn("w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center shrink-0", getStatusColor(effectiveStatus))}>
                       {getStatusIcon(effectiveStatus, order.deliveryType)}
                     </div>
-                    <div>
+                    <div className="min-w-0 flex-1">
                       {(() => {
                         const heading = getStatusHeadingInfo(order, effectiveStatus);
                         return (
                           <div className="flex flex-col">
-                            <h4 className="text-base sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                            <h4 className="text-sm sm:text-lg font-black text-slate-900 dark:text-white flex items-center gap-2 flex-wrap leading-snug">
                               <span>{heading.title}</span>
                               {order.deliveryTime && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 lowercase tabular-nums">
@@ -1975,13 +2004,13 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
 
               {/* 3-Day Protection & Refund Countdown Section */}
               {(effectiveStatus === "completed") && (
-                <div className="px-6 sm:px-8 pb-6 space-y-4">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="px-0 sm:px-2 pb-5 sm:pb-6 space-y-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                     {/* 3-Day Refund Countdown Card */}
                     <div className={cn(
-                      "rounded-[2rem] p-6 border transition-all",
+                      "rounded-2xl sm:rounded-[2rem] p-4 sm:p-6 border transition-all",
                       (order.paymentStatus === "paid" || order.paymentMethod === "online") && getComplaintCountdown(order) !== "expired" 
-                        ? "bg-amber-50 dark:bg-amber-900/10 border-amber-100 dark:border-amber-900/20 shadow-lg shadow-amber-500/5" 
+                        ? "bg-amber-50 dark:bg-amber-900/10 border-amber-200/80 dark:border-amber-900/20 shadow-sm sm:shadow-lg sm:shadow-amber-500/5" 
                         : "bg-slate-50 dark:bg-slate-900/50 border-slate-100 dark:border-slate-800"
                     )}>
                       <div className="flex items-center justify-between mb-4">
@@ -2119,10 +2148,10 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                 </div>
               )}
 
-              <div className="flex flex-col lg:flex-row gap-8 p-6 sm:p-8 pt-0">
-                <div className="flex-1 space-y-6">
-                  <div className="flex flex-col sm:flex-row gap-4">
-                    <div className="w-full sm:w-20 h-40 sm:h-20 rounded-2xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
+              <div className="flex flex-col lg:flex-row gap-5 lg:gap-8 p-0 sm:px-2 pt-0">
+                <div className="flex-1 space-y-4 sm:space-y-6 min-w-0">
+                  <div className="flex flex-row gap-3 sm:gap-4 items-start">
+                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl sm:rounded-2xl bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
                       <img 
                         src={resolveSafeImageSrc(order.productImageUrl, "/placeholder-product.png")} 
                         alt={order.productName}
@@ -2131,9 +2160,9 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         referrerPolicy="no-referrer"
                       />
                     </div>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <h5 className="font-bold text-slate-900 dark:text-white text-lg">{order.productName}</h5>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1">
+                        <h5 className="font-bold text-slate-900 dark:text-white text-sm sm:text-lg leading-snug break-words">{order.productName}</h5>
                         {order.isOneDollar && (
                           <span className="px-2 py-0.5 rounded bg-[#ff6b00] text-white text-[10px] font-black uppercase tracking-wider tabular-nums">
                             One Dollar (${(order.usdPrice ?? 1).toFixed(2)})
@@ -2279,21 +2308,21 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                       )}
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-6 border-t border-slate-50 dark:border-slate-800">
-                    <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
-                      <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-1 text-center sm:text-left">Order Date</p>
-                      <p className="text-sm font-bold text-slate-700 dark:text-slate-300 text-center sm:text-left">{new Date(order.createdAt).toLocaleDateString()}</p>
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 pt-4 sm:pt-6 border-t border-slate-100 dark:border-slate-800">
+                    <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl min-w-0">
+                      <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1 text-left">Order Date</p>
+                      <p className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 text-left tabular-nums">{new Date(order.createdAt).toLocaleDateString()}</p>
                     </div>
-                    <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
-                      <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-1 text-center sm:text-left">
+                    <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl min-w-0">
+                      <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-1 text-left truncate">
                         {order.isOneDollar
                           ? "Vendor Delivery"
-                          : (order.deliveryType === "pickup" ? "Expected Pickup (Set by Seller)" : "Delivery Day (Set by Seller)")}
+                          : (order.deliveryType === "pickup" ? "Expected Pickup" : "Delivery Day")}
                       </p>
-                      <div className="text-sm font-bold text-slate-700 dark:text-slate-300 text-center sm:text-left">
+                      <div className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 text-left break-words">
                         {order.isOneDollar ? (
-                          <span className="text-[#ff6b00] font-bold text-xs">
-                            Handled directly by vendor (No Shopiversity courier assigned)
+                          <span className="text-[#ff6b00] font-bold text-[11px] sm:text-xs">
+                            Direct by vendor
                           </span>
                         ) : order.deliveryType === "pickup" ? (
                           formatSellerDeliverySchedule(order, "Ready after merchant confirmation")
@@ -2359,18 +2388,18 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                             Paystack Fee Non-Refundable
                           </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-2 text-xs pt-1">
-                          <div>
-                            <p className="text-[9px] text-slate-500 font-bold uppercase">Order Paid</p>
-                            <p className="font-semibold text-slate-900 dark:text-white">₦{(order.totalPrice || order.refundAmount || 0).toLocaleString()}</p>
+                        <div className="grid grid-cols-3 gap-2 text-[11px] sm:text-xs pt-1 tabular-nums">
+                          <div className="min-w-0">
+                            <p className="text-[9px] text-slate-500 font-bold uppercase truncate">Order Paid</p>
+                            <p className="font-semibold text-slate-900 dark:text-white truncate">₦{(order.totalPrice || order.refundAmount || 0).toLocaleString()}</p>
                           </div>
-                          <div>
-                            <p className="text-[9px] text-slate-500 font-bold uppercase">Paystack Fee</p>
-                            <p className="font-semibold text-red-600">-₦{displayedFee.toLocaleString()}</p>
+                          <div className="min-w-0">
+                            <p className="text-[9px] text-slate-500 font-bold uppercase truncate">Fee</p>
+                            <p className="font-semibold text-red-600 truncate">-₦{displayedFee.toLocaleString()}</p>
                           </div>
-                          <div>
-                            <p className="text-[9px] text-slate-500 font-bold uppercase">Net Refund</p>
-                            <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                          <div className="min-w-0">
+                            <p className="text-[9px] text-slate-500 font-bold uppercase truncate">Net Refund</p>
+                            <p className="font-bold text-emerald-600 dark:text-emerald-400 truncate">
                               ₦{displayedNet.toLocaleString()}
                             </p>
                           </div>
@@ -2567,7 +2596,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                     const feedback = deliveryInfoFeedback[order.id];
 
                     return (
-                      <div className="p-5 bg-indigo-50/30 dark:bg-indigo-900/5 rounded-2xl border border-indigo-100/50 dark:border-indigo-900/20 space-y-2.5">
+                      <div className="p-4 sm:p-5 bg-indigo-50/30 dark:bg-indigo-900/5 rounded-2xl border border-indigo-100/50 dark:border-indigo-900/20 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <MapPin className="w-4 h-4 text-indigo-500" />
@@ -2667,7 +2696,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 type="button"
                                 disabled={savingDeliveryInfo}
                                 onClick={() => handleSaveBuyerContactAndAddress(order)}
-                                className="flex-1 h-8 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 border-none"
+                                className="flex-1 min-h-[40px] h-10 sm:h-8 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 border-none"
                               >
                                 {savingDeliveryInfo ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
                                 <span>Save</span>
@@ -2676,7 +2705,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                 type="button"
                                 disabled={savingDeliveryInfo}
                                 onClick={() => setEditingDeliveryOrderId(null)}
-                                className="px-3 h-8 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-[10px] font-bold cursor-pointer border-none"
+                                className="px-4 min-h-[40px] h-10 sm:h-8 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-[10px] font-bold cursor-pointer border-none"
                               >
                                 Cancel
                               </button>
@@ -3127,7 +3156,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                         </div>
                       )}
 
-                      <div className="p-5 bg-stone-50 dark:bg-slate-800/40 rounded-3xl border border-stone-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="p-4 sm:p-5 bg-stone-50 dark:bg-slate-800/40 rounded-2xl sm:rounded-3xl border border-stone-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-900/30 rounded-xl flex items-center justify-center text-emerald-700">
                             <CheckCircle className="w-5 h-5" />
@@ -3498,7 +3527,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                     }
                                   }}
                                   placeholder="Enter 6-digit Delivery PIN"
-                                  className="w-full h-13 px-4 text-center font-mono text-xl font-black tracking-[0.25em] bg-white dark:bg-slate-900 border-2 border-orange-300 dark:border-orange-700 rounded-xl text-slate-900 dark:text-white outline-none focus:border-emerald-500"
+                                  className="w-full h-14 px-4 text-center font-mono text-xl font-black tracking-[0.25em] bg-white dark:bg-slate-900 border-2 border-orange-300 dark:border-orange-700 rounded-xl text-slate-900 dark:text-white outline-none focus:border-emerald-500"
                                 />
                                 {buyerPinErrors[order.id] && (
                                   <p className="text-xs font-bold text-red-600 dark:text-red-400 flex items-center gap-1.5">
@@ -3510,7 +3539,7 @@ export default function OrderTracking({ setActiveTab, onBack, userProfile, initi
                                   type="button"
                                   disabled={verifyingDeliveryPinOrderId === order.id || !(buyerPinInputs[order.id] || "").trim() || order.disputeStatus === "active"}
                                   onClick={() => handleBuyerVerifyDeliveryPin(order)}
-                                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer border-none disabled:opacity-50"
+                                  className="w-full min-h-[46px] py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 shadow-md cursor-pointer border-none disabled:opacity-50"
                                 >
                                   {verifyingDeliveryPinOrderId === order.id ? (
                                     <Loader2 className="w-4 h-4 animate-spin" />
