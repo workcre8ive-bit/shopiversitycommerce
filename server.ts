@@ -950,9 +950,9 @@ ${trimmed}
                 tls: {
                   rejectUnauthorized: false
                 },
-                connectionTimeout: 3500,
-                greetingTimeout: 3500,
-                socketTimeout: 5000
+                connectionTimeout: 8000,
+                greetingTimeout: 8000,
+                socketTimeout: 12000
               });
 
               const smtpHeaders: Record<string, string> = {
@@ -1232,7 +1232,7 @@ ${trimmed}
     }
 
     const websiteOrigin = resolveRequestOrigin(req);
-    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=4`;
     const testCtaBlock = buildEmailCtaBlock("Open Shopiversity Website", `${websiteOrigin}/`, "Visit the live Shopiversity marketplace");
 
     const testHtml = `
@@ -1351,7 +1351,7 @@ ${trimmed}
     }
 
     const websiteOrigin = resolveRequestOrigin(req);
-    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=4`;
     const secureTestCta = buildEmailCtaBlock("Open Shopiversity Website", `${websiteOrigin}/`, "Visit Shopiversity Campus Marketplace");
 
     const testHtml = `
@@ -1473,7 +1473,7 @@ ${trimmed}
     const verificationToken = createVerificationToken(targetEmail, "email", cleanCode, expiresAt);
 
     const websiteOrigin = resolveRequestOrigin(req);
-    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=4`;
     const verifyCtaUrl = `${websiteOrigin}/?tab=${req.body?.role === "logistics" ? "logistics" : "signup"}`;
     const verifyCtaBlock = buildEmailCtaBlock("Enter Verification Code on Website", verifyCtaUrl);
 
@@ -1540,7 +1540,7 @@ ${trimmed}
       return res.status(400).json({
         success: false,
         sent: false,
-        error: dispatchResult.error || `Failed to deliver verification code to ${targetEmail} via Brevo. Please verify your Brevo API Key and verified sender.`,
+        error: dispatchResult.error || `Failed to deliver verification code to ${targetEmail}. Please try again shortly.`,
         targetEmail
       });
     }
@@ -1617,7 +1617,7 @@ ${trimmed}
         success: false,
         sent: false,
         phoneNumber: cleanPhone,
-        error: smsResult.error || "Failed to send SMS verification code via Brevo."
+        error: smsResult.error || "Failed to send SMS verification code."
       });
     }
 
@@ -1628,7 +1628,7 @@ ${trimmed}
       messageId: smsResult.messageId,
       verificationToken,
       phoneNumber: cleanPhone,
-      message: `SMS verification code dispatched via Brevo to ${cleanPhone}`
+      message: `SMS verification code dispatched to ${cleanPhone}`
     });
   });
 
@@ -1760,7 +1760,7 @@ ${trimmed}
     console.log(`[RECEIPT ENGINE] Dispatching official escrow receipt for order ${finalOrderId} to ${targetEmail}`);
 
     const websiteOrigin = resolveRequestOrigin(req);
-    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=4`;
     const receiptCtaUrl = `${websiteOrigin}/?tab=orders&order=${encodeURIComponent(String(finalOrderId))}`;
     const receiptCtaBlock = buildEmailCtaBlock("View Order & Receipt on Website", receiptCtaUrl);
 
@@ -1870,12 +1870,30 @@ ${trimmed}
       tags: ["receipt", "order-confirmation", "escrow"]
     });
 
+    await recordEmailAuditLog({
+      id: `ELG_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      templateId: "order_escrow_receipt",
+      templateCode: "B-RCP",
+      templateName: "Official Escrow Transaction Receipt",
+      recipientCategory: "buyer",
+      classification: "transactional",
+      recipientEmail: targetEmail,
+      subject: `Shopiversity Escrow Receipt: Order ${finalOrderId}`,
+      triggerEvent: "order.receipt.dispatched",
+      status: dispatchResult.success ? "sent" : "failed",
+      provider: dispatchResult.provider,
+      messageId: dispatchResult.messageId,
+      retryCount: 0,
+      error: dispatchResult.error,
+      createdAt: new Date().toISOString()
+    });
+
     return res.status(200).json({
       success: dispatchResult.success,
       provider: dispatchResult.provider,
       messageId: dispatchResult.messageId,
       message: dispatchResult.success 
-        ? `Official receipt dispatched to ${targetEmail} via ${dispatchResult.provider.toUpperCase()}`
+        ? `Official receipt sent to ${targetEmail}`
         : "Failed to dispatch receipt email",
       orderId: finalOrderId
     });
@@ -1936,7 +1954,7 @@ ${trimmed}
     const verificationToken = createVerificationToken(targetEmail, "password_reset", resetCode, expiresAt);
 
     const websiteOrigin = resolveRequestOrigin(req);
-    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=4`;
     const resetCtaUrl = `${websiteOrigin}/?tab=auth`;
     const resetCtaBlock = buildEmailCtaBlock("Enter Password Reset Code on Website", resetCtaUrl);
 
@@ -2007,7 +2025,7 @@ ${trimmed}
       return res.status(400).json({
         success: false,
         sent: false,
-        error: dispatchResult.error || "Failed to send password reset code via Brevo. Please verify your Brevo configuration.",
+        error: dispatchResult.error || "Failed to send password reset code. Please try again shortly.",
         targetEmail
       });
     }
@@ -2035,7 +2053,7 @@ ${trimmed}
       provider: dispatchResult.provider,
       messageId: dispatchResult.messageId,
       verificationToken,
-      message: `Password reset security code sent to ${targetEmail} via Brevo!`,
+      message: `Password reset security code sent to ${targetEmail}!`,
       targetEmail
     });
   });
@@ -2137,7 +2155,7 @@ ${trimmed}
 
     console.log(`[SUPPORT ENGINE] Dispatching support confirmation for ticket ${refId} to ${requesterEmail || "no-reply"} and alerting ${teamEmail}`);
 
-    const supportLogoUrl = `${resolveRequestOrigin(req)}/favicon-192x192.png?v=2`;
+    const supportLogoUrl = `${resolveRequestOrigin(req)}/favicon-192x192.png?v=4`;
 
     // Email to the student/requester confirming receipt
     const studentHtml = `
@@ -2202,7 +2220,7 @@ ${trimmed}
     const teamHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
         <div style="margin-bottom: 16px;">
-          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Customer Services & Support Desk" })}
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=4`, subtitle: "Customer Services & Support Desk" })}
         </div>
         <h2 style="color: #0f172a; margin: 0 0 10px 0;">New Customer Support Ticket</h2>
         <p><strong>Ticket ID:</strong> ${refId}</p>
@@ -2268,7 +2286,7 @@ ${trimmed}
 
     const thankYouHtml = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
-        ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Student Voice & Platform Feedback" })}
+        ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=4`, subtitle: "Student Voice & Platform Feedback" })}
 
         <div style="background-color: #fef3c7; padding: 24px; border-radius: 18px; margin: 20px 0; border: 1px solid #fcd34d; text-align: center;">
           <h2 style="color: #92400e; font-size: 20px; font-weight: 800; margin: 0 0 8px 0;">Thank You for Your Feedback</h2>
@@ -2312,7 +2330,7 @@ ${trimmed}
     const teamNotice = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
         <div style="margin-bottom: 14px;">
-          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Platform Feedback Desk" })}
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=4`, subtitle: "Platform Feedback Desk" })}
         </div>
         <h3 style="color: #0f172a; margin: 0 0 12px 0;">New User Feedback Received</h3>
         <p><strong>User:</strong> ${requesterName} (${requesterEmail || "Anonymous"})</p>
@@ -2716,7 +2734,7 @@ ${trimmed}
     try {
       const resp = await axios.get(url, { timeout: 3500 });
       const fields = resp.data?.fields || {};
-      for (const key of ["email", "companyEmail", "contactEmail", "businessEmail"]) {
+      for (const key of ["email", "companyEmail", "contactEmail", "businessEmail", "ownerEmail"]) {
         const val = fields?.[key]?.stringValue;
         if (typeof val === "string" && val.includes("@")) {
           return val.trim().toLowerCase();
@@ -3089,7 +3107,7 @@ ${trimmed}
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>Unsubscribed - Shopiversity</title></head>
 <body style="margin:0;padding:32px 16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
   <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:20px;padding:32px;text-align:center;">
-    <img src="${origin}/favicon-192x192.png?v=2" alt="Shopiversity" width="52" height="52" style="border-radius:50%;border:2px solid #fed7aa;padding:3px;background:#ffffff;margin-bottom:12px;" />
+    <img src="${origin}/favicon-192x192.png?v=4" alt="Shopiversity" width="52" height="52" style="border-radius:50%;border:2px solid #fed7aa;padding:3px;background:#ffffff;margin-bottom:12px;" />
     <h1 style="margin:0 0 8px 0;font-size:22px;font-weight:900;color:#ff6b00;">Shopiversity</h1>
     <h2 style="margin:0 0 12px 0;font-size:18px;font-weight:800;color:#0f172a;">Promotional Emails Unsubscribed</h2>
     <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#475569;">
@@ -4417,6 +4435,9 @@ ${trimmed}
       if ((!resolvedEmail || !resolvedEmail.includes("@")) && recipientRole === "logistics") {
         resolvedEmail = await fetchPublicFirestoreDocEmail("logistics_companies", String(recipientUserId));
       }
+      if (!resolvedEmail || !resolvedEmail.includes("@")) {
+        resolvedEmail = await fetchPublicFirestoreDocEmail("users", String(recipientUserId));
+      }
     }
 
     if (!resolvedEmail || !resolvedEmail.includes("@")) {
@@ -4564,7 +4585,7 @@ ${trimmed}
           : "Share this Handover PIN with the courier during physical package collection.";
     const orderCtaBlock = buildEmailCtaBlock(resolvedCtaLabel, resolvedCtaUrl);
 
-    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=2`;
+    const emailLogoUrl = `${websiteOrigin}/favicon-192x192.png?v=4`;
 
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff; color: #0f172a;">
@@ -4727,7 +4748,7 @@ ${trimmed}
       provider: dispatchResult.provider,
       messageId: dispatchResult.messageId,
       message: dispatchResult.success
-        ? `Status email dispatched to ${targetEmail} via ${dispatchResult.provider.toUpperCase()}`
+        ? `Status email sent to ${targetEmail}`
         : (dispatchResult.error || `Failed to dispatch status email to ${targetEmail}`)
     });
   });
@@ -4801,7 +4822,7 @@ ${trimmed}
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 24px; background-color: #ffffff;">
         <div style="margin-bottom: 20px;">
-          ${buildEmailBrandHeaderHtml({ logoUrl: `${appOrigin}/favicon-192x192.png?v=2`, subtitle: "Admin Access Gateway" })}
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${appOrigin}/favicon-192x192.png?v=4`, subtitle: "Admin Access Gateway" })}
         </div>
         <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 30px; text-align: center; border-radius: 20px; color: #ffffff; margin-bottom: 24px;">
           <div style="display: inline-block; background-color: rgba(255,107,0,0.2); border: 1px solid #ff6b00; color: #ff6b00; padding: 4px 14px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 1px; margin-bottom: 14px;">
@@ -5669,7 +5690,7 @@ Return ONLY a JSON object:
                 : `[Shopiversity] Strike 1 Default Warning & ₦${LOGISTICS_NON_COLLECTION_PENALTY_NGN.toLocaleString()} Deduction (${orderRef})`;
 
           const bodyHtml = `
-            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Logistics Collateral Enforcement" })}
+            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Logistics Collateral Enforcement" })}
             <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
               <h2 style="margin:0 0 10px;color:#0f172a;">${escapeHtml(strikeStatusLabel)}</h2>
               <p style="color:#475569;font-size:14px;line-height:1.6;">
@@ -5695,7 +5716,7 @@ Return ONLY a JSON object:
             to: SOLE_EXECUTIVE_ADMIN_EMAIL,
             subject: `[Admin Escalation] Courier Non-Delivery Reported (${orderRef})`,
             htmlContent: `
-              ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Urgent Non-Delivery Escalation" })}
+              ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Urgent Non-Delivery Escalation" })}
               <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #fecdd3;border-radius:16px;padding:24px;">
                 <h2 style="margin:0 0 10px;color:#be123c;">Courier Failed Delivery Reported</h2>
                 <p style="font-size:14px;color:#334155;">Order <strong>${escapeHtml(orderRef)}</strong> (${escapeHtml(String(productName || "Item"))}) assigned to <strong>${escapeHtml(String(logisticsName || "Courier"))}</strong> was reported as non-delivered.</p>
@@ -5711,7 +5732,7 @@ Return ONLY a JSON object:
               to: courierAddr,
               subject: `[Shopiversity] ₦5,000 Default Deposit Forfeited & Account Banned 🚫 (${orderRef})`,
               htmlContent: `
-                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "₦5,000 Default Collateral Forfeited" })}
+                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "₦5,000 Default Collateral Forfeited" })}
                 <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #fecdd3;border-radius:16px;padding:24px;">
                   <h2 style="margin:0 0 10px;color:#be123c;">Non-Delivery Forfeiture &amp; Account Ban 🚫</h2>
                   <p style="font-size:14px;color:#334155;line-height:1.6;">
@@ -5727,7 +5748,7 @@ Return ONLY a JSON object:
               to: sellerAddr,
               subject: `[Shopiversity] Full Seller Product Price Refund Scheduled (${orderRef})`,
               htmlContent: `
-                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "5-Working-Day Seller Compensation" })}
+                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "5-Working-Day Seller Compensation" })}
                 <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d1fae5;border-radius:16px;padding:24px;">
                   <h2 style="margin:0 0 10px;color:#065f46;">Full Website Product Price Compensation Scheduled</h2>
                   <p style="font-size:14px;color:#334155;line-height:1.6;">
@@ -5743,7 +5764,7 @@ Return ONLY a JSON object:
               to: String(buyerEmail).trim(),
               subject: `[Shopiversity] Non-Delivery Action Taken (${orderRef})`,
               htmlContent: `
-                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Non-Delivery Enforcement Update" })}
+                ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Non-Delivery Enforcement Update" })}
                 <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
                   <h2 style="margin:0 0 10px;color:#0f172a;">Courier Default Enforcement Completed</h2>
                   <p style="font-size:14px;color:#334155;">We have forfeited the defaulting courier's ₦5,000 collateral deposit for order <strong>${escapeHtml(orderRef)}</strong> and initiated settlement resolution.</p>
@@ -5781,7 +5802,7 @@ Return ONLY a JSON object:
         to: SOLE_EXECUTIVE_ADMIN_EMAIL,
         subject: `[Shopiversity Appeal] Restitution Review from ${logisticsName || "Courier"}`,
         htmlContent: `
-          ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Courier Default Appeal Submitted" })}
+          ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Courier Default Appeal Submitted" })}
           <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
             <h2 style="margin:0 0 10px;color:#0f172a;">Logistics Restitution &amp; Unban Appeal</h2>
             <p style="font-size:14px;color:#334155;"><strong>Courier:</strong> ${escapeHtml(String(logisticsName || "Partner"))}</p>
@@ -5813,7 +5834,7 @@ Return ONLY a JSON object:
             ? `[Shopiversity] Appeal Approved — Logistics Account Restored`
             : `[Shopiversity] Appeal Rejected — Permanent Ban 🚫 Maintained`,
           htmlContent: `
-            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Logistics Appeal Resolution" })}
+            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Logistics Appeal Resolution" })}
             <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;">
               <h2 style="margin:0 0 10px;color:${restored ? "#065f46" : "#be123c"};">
                 ${restored ? "Account Restored After Restitution Verification" : "Appeal Denied — Account Remains Banned 🚫"}
@@ -5846,7 +5867,7 @@ Return ONLY a JSON object:
           to: sellerAddr,
           subject: `[Shopiversity] Full Product Price Refund Paid (₦${Number(amountNgn || 0).toLocaleString()})`,
           htmlContent: `
-            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Seller Compensation Paid" })}
+            ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Seller Compensation Paid" })}
             <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d1fae5;border-radius:16px;padding:24px;">
               <h2 style="margin:0 0 10px;color:#065f46;">Full Product Price Paid Within 5 Working Days</h2>
               <p style="font-size:14px;color:#334155;line-height:1.6;">
@@ -10962,7 +10983,7 @@ const FALLBACK_BANKS = [
           const sendRes = await sendBrevoOrFallbackEmail({
             to: resolved,
             subject: `Shopiversity Order ${displayOrdId}: ${titleVal}`,
-            htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;"><div style="margin-bottom:16px;">${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=2`, subtitle: "Verified Order Completion" })}</div><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${titleVal}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${nameVal},</p><p style="font-size:14px;line-height:1.6;color:#334155;">${msgVal}</p>${buildEmailCtaBlock(roleCtaLabel, roleCtaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Order Reference: ${displayOrdId} | Product: ${prodName}</p></div>`,
+            htmlContent: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:18px;background:#fff;color:#0f172a;"><div style="margin-bottom:16px;">${buildEmailBrandHeaderHtml({ logoUrl: `${websiteOrigin}/favicon-192x192.png?v=4`, subtitle: "Verified Order Completion" })}</div><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${titleVal}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${nameVal},</p><p style="font-size:14px;line-height:1.6;color:#334155;">${msgVal}</p>${buildEmailCtaBlock(roleCtaLabel, roleCtaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Order Reference: ${displayOrdId} | Product: ${prodName}</p></div>`,
             textContent: `Shopiversity - ${titleVal}\nOrder: ${displayOrdId}\nHello ${nameVal},\n${msgVal}\n\n${roleCtaLabel}: ${roleCtaUrl}`,
             tags: ["order-lifecycle", "completed"]
           });
@@ -11532,7 +11553,7 @@ const FALLBACK_BANKS = [
     const replySubject = String(subject || "Response from Shopiversity Support").trim();
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 20px; background-color: #ffffff;">
-        ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Official Customer Support Reply" })}
+        ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Official Customer Support Reply" })}
         <div style="padding: 20px 0; color: #1e293b; font-size: 14px; line-height: 1.6;">
           <p>Hi ${escapeHtml(targetName)},</p>
           <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px; margin: 14px 0;">
@@ -11662,7 +11683,7 @@ const FALLBACK_BANKS = [
     const origin = resolveRequestOrigin(req);
     const htmlContent = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 20px; background-color: #ffffff;">
-        ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=2`, subtitle: "Trust, Safety & Compliance" })}
+        ${buildEmailBrandHeaderHtml({ logoUrl: `${origin}/favicon-192x192.png?v=4`, subtitle: "Trust, Safety & Compliance" })}
         <div style="margin: 20px 0; padding: 20px; border-radius: 16px; background: #f8fafc; border: 1px solid #e2e8f0;">
           <span style="display: inline-block; background: ${meta.color}; color: #ffffff; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;">
             ${meta.badge}
@@ -12480,7 +12501,7 @@ const FALLBACK_BANKS = [
     for (const recipient of cappedTargets) {
       const safeName = escapeHtml(recipient.displayName || "Member");
       const safeMsgHtml = escapeHtml(message).replace(/\n/g, "<br/>");
-      const htmlContent = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;color:#0f172a;"><div style="margin-bottom:16px;">${buildEmailBrandHeaderHtml({ logoUrl: `${args.origin}/favicon-192x192.png?v=2`, subtitle: "Official Shopiversity Notice" })}</div><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${escapeHtml(subject)}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${safeName},</p><div style="font-size:14px;line-height:1.65;color:#334155;">${safeMsgHtml}</div>${buildEmailCtaBlock(ctaLabel, ctaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Sent by Shopiversity Executive Operations.</p></div>`;
+      const htmlContent = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#fff;color:#0f172a;"><div style="margin-bottom:16px;">${buildEmailBrandHeaderHtml({ logoUrl: `${args.origin}/favicon-192x192.png?v=4`, subtitle: "Official Shopiversity Notice" })}</div><p style="font-size:15px;font-weight:700;margin:0 0 12px 0;">${escapeHtml(subject)}</p><p style="font-size:14px;line-height:1.6;color:#334155;">Hello ${safeName},</p><div style="font-size:14px;line-height:1.65;color:#334155;">${safeMsgHtml}</div>${buildEmailCtaBlock(ctaLabel, ctaUrl)}<p style="font-size:12px;color:#64748b;margin-top:16px;">Sent by Shopiversity Executive Operations.</p></div>`;
 
       const sendRes = await sendBrevoOrFallbackEmail({
         to: [{ email: recipient.email, name: recipient.displayName }],
@@ -15425,7 +15446,7 @@ WHEN TO CALL TOOLS:
     <div style="max-width:420px;width:100%;">
       <div class="brand-bar">
         <div class="brand-lockup">
-          <img class="brand-icon" src="${escapeHtml(origin)}/shopiversity-logo.png" alt="Shopiversity logo" />
+          <img class="brand-icon" src="${escapeHtml(origin)}/shopiversity-logo.png?v=4" alt="Shopiversity logo" />
           <span class="brand-name"><span class="s-dark">Shopi</span><span class="s-orange">versity</span></span>
         </div>
         <span class="brand-sub">Campus Marketplace</span>

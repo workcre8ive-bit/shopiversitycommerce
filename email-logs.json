@@ -1,5 +1,20 @@
 [
   {
+    "id": "ELG_1798031857855_a40fcb",
+    "templateId": "order_lifecycle_buyer_order_placed",
+    "templateCode": "B-ORD",
+    "templateName": "Diag",
+    "recipientCategory": "buyer",
+    "classification": "transactional",
+    "recipientEmail": "nonexistent-diag-user",
+    "subject": "Shopiversity Order DIAG-TEST-000: Diag",
+    "triggerEvent": "order.lifecycle.order placed",
+    "status": "failed",
+    "retryCount": 0,
+    "error": "No recipient email address on file for this account.",
+    "createdAt": "2026-12-23T13:17:37.856Z"
+  },
+  {
     "id": "ELG_1795423666847_20675e",
     "templateId": "buyer_email_verification",
     "templateCode": "B-02",

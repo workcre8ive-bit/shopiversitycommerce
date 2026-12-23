@@ -134,7 +134,7 @@ ${divider}
                 onClick={handleSendEmail}
                 disabled={isSendingEmail}
                 className="p-2.5 bg-white/95 rounded-xl text-stone-700 hover:text-orange-600 transition-all border border-stone-200 active:scale-95 shadow-sm flex items-center gap-1.5"
-                title="Send Receipt to Email via Brevo"
+                title="Send Receipt to Email"
               >
                 {isSendingEmail ? (
                   <Loader2 className="w-4 h-4 animate-spin text-orange-600" />

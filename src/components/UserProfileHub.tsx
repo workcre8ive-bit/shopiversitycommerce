@@ -22,12 +22,10 @@ import {
   Activity, 
   ShieldAlert as AlertIcon,
   Sparkles,
-  Mail,
   Store
 } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "../lib/utils";
-import BrevoConnectionModal from "./BrevoConnectionModal";
 import { isUserAccountProfileVerified } from "../utils/vendorVerification";
 
 interface UserProfileHubProps {
@@ -51,7 +49,6 @@ export default function UserProfileHub({
   isDarkMode,
   toggleDarkMode
 }: UserProfileHubProps) {
-  const [showBrevoModal, setShowBrevoModal] = useState(false);
   const isProfileComplete = !!user?.displayName && !!user?.username && !!user?.schoolName && (user?.role === "seller" || !!user?.deliveryAddress);
 
   const menuGroups = [
@@ -324,27 +321,6 @@ export default function UserProfileHub({
                 )} />
               </div>
             </button>
-
-            {/* Brevo Email & SMS Gateway Settings */}
-            <button
-              onClick={() => setShowBrevoModal(true)}
-              className="w-full px-4 py-3.5 hover:bg-orange-50/20 dark:hover:bg-zinc-800/45 transition-colors flex items-center justify-between text-left group cursor-pointer"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-9 h-9 rounded-2xl bg-orange-500/10 text-orange-500 flex items-center justify-center shrink-0">
-                  <Mail className="w-5 h-5" />
-                </div>
-                <div>
-                  <span className="font-bold text-slate-800 dark:text-white text-sm block tracking-tight">
-                    Brevo Email &amp; SMS Gateway
-                  </span>
-                  <span className="text-xs text-slate-500 dark:text-zinc-400 font-medium block">
-                    Connect Brevo account for OTP, email &amp; SMS auth
-                  </span>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-350 dark:text-zinc-650 group-hover:translate-x-0.5 transition-transform shrink-0 ml-2" />
-            </button>
           </div>
         </div>
 
@@ -359,12 +335,6 @@ export default function UserProfileHub({
           </button>
         </div>
       </div>
-
-      {/* Brevo Connection Modal */}
-      <BrevoConnectionModal
-        isOpen={showBrevoModal}
-        onClose={() => setShowBrevoModal(false)}
-      />
     </div>
   );
 }

@@ -28,6 +28,7 @@ import {
   where
 } from "firebase/firestore";
 import { Order, UserProfile } from "../types";
+import { notifyOrderPlaced } from "../utils/orderEmailNotifications";
 import { cn } from "../lib/utils";
 import Logo from "./Logo";
 import { handleFirestoreError, OperationType } from "../lib/firebase-errors";
@@ -296,9 +297,31 @@ export default function EscrowReturnPage({
           updateFields.escrowStatus = "not_applicable";
         }
 
+        const wasUnpaid = found.paymentStatus !== "paid";
         try {
           await updateDoc(doc(db, "orders", found.id), updateFields);
           found = { ...found, ...updateFields } as Order;
+          if (finalStatus === "secured" && wasUnpaid) {
+            void notifyOrderPlaced({
+              orderId: found.id,
+              order: {
+                ...found,
+                paymentStatus: "paid",
+                buyerEmail: found.buyerEmail || auth.currentUser?.email || "",
+              },
+              buyerEmail: found.buyerEmail || auth.currentUser?.email || "",
+              sellerEmail: found.sellerEmail,
+              logisticsPartner:
+                found.logisticsId && found.logisticsId !== "outsourced"
+                  ? {
+                      id: found.logisticsId,
+                      name: found.logisticsName,
+                      email: found.logisticsEmail,
+                      deliveryPrice: Number(found.deliveryFee || found.deliveryPrice || 0),
+                    }
+                  : null,
+            });
+          }
         } catch (syncErr) {
           try {
             handleFirestoreError(syncErr, OperationType.UPDATE, `orders/${found.id}`);

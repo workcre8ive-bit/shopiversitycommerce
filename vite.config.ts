@@ -27,31 +27,31 @@ export default defineConfig(({mode}) => {
           prefer_related_applications: false,
           icons: [
             {
-              src: '/favicon-48x48.png',
+              src: '/favicon-48x48.png?v=4',
               sizes: '48x48',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/favicon-96x96.png',
+              src: '/favicon-96x96.png?v=4',
               sizes: '96x96',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/favicon-192x192.png',
+              src: '/favicon-192x192.png?v=4',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/favicon-512x512.png',
+              src: '/favicon-512x512.png?v=4',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/maskable-icon-512x512.png',
+              src: '/maskable-icon-512x512.png?v=4',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

@@ -594,10 +594,10 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success && data.sent) {
-        setVerificationBannerNotice(`Verification email sent to ${verifyingEmail} via Brevo! Check your inbox.`);
+        setVerificationBannerNotice(`Verification email sent to ${verifyingEmail}! Check your inbox.`);
         triggerDynamicIsland("Verification email sent! ✉️");
       } else {
-        setVerificationBannerNotice(data.error || "Failed to dispatch email via Brevo. Please check your Brevo settings.");
+        setVerificationBannerNotice(data.error || "Failed to send verification email. Please try again shortly.");
       }
     } catch (err: any) {
       console.error("Error resending verification email:", err);
@@ -3227,7 +3227,7 @@ export default function App() {
                     Please verify your email address (<span className="underline">{currentUser?.email || (typeof window !== "undefined" ? sessionStorage.getItem("shopiversity_verifying_email") : null) || auth.currentUser?.email}</span>)
                   </p>
                   <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 font-normal mt-0.5">
-                    {verificationBannerNotice || "Check your inbox for the 6-digit verification code sent by SHOPIVERSITY via Brevo."}
+                    {verificationBannerNotice || "Check your inbox for the 6-digit verification code sent by SHOPIVERSITY."}
                   </p>
                 </div>
               </div>

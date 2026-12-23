@@ -453,7 +453,7 @@ export default function AuthPage({
           });
           return;
         }
-        setResetError(bData.error || "Failed to dispatch password reset code via Brevo. Please try again.");
+        setResetError(bData.error || "Failed to dispatch password reset code. Please try again.");
         setResetLoading(false);
         return;
       }
@@ -462,13 +462,13 @@ export default function AuthPage({
       setResetCodeInput("");
       setResetNewPassword("");
       setResetConfirmPassword("");
-      setResetNotice(`A 6-digit reset code has been sent to ${cleanEmail} via Brevo. Check your Inbox (or Spam/Promotions folder) and enter it below.`);
+      setResetNotice(`A 6-digit reset code has been sent to ${cleanEmail}. Check your Inbox (or Spam/Promotions folder) and enter it below.`);
       setResetResendCooldown(30);
       setResetStep("verify");
       setResetEmailSent(true);
     } catch (err: any) {
       console.error("Password reset error:", err);
-      setResetError(err.message || "Failed to send password reset code via Brevo. Please check your network and try again.");
+      setResetError(err.message || "Failed to send password reset code. Please check your network and try again.");
     } finally {
       setResetLoading(false);
     }
@@ -488,12 +488,12 @@ export default function AuthPage({
       });
       const bData = await bRes.json().catch(() => ({}));
       if (!bRes.ok || !bData.sent) {
-        setResetError(bData.error || "Failed to resend reset code via Brevo.");
+        setResetError(bData.error || "Failed to resend reset code.");
         return;
       }
       setResetVerificationToken(bData.verificationToken || "");
       setResetCodeInput("");
-      setResetNotice(`A fresh 6-digit reset code has been dispatched to ${cleanEmail} via Brevo. Check your inbox.`);
+      setResetNotice(`A fresh 6-digit reset code has been dispatched to ${cleanEmail}. Check your inbox.`);
       setResetResendCooldown(30);
     } catch (err: any) {
       setResetError(err.message || "Network error resending reset code.");
@@ -507,7 +507,7 @@ export default function AuthPage({
     const cleanEmail = resetEmail.trim().toLowerCase();
     const cleanCode = resetCodeInput.trim();
     if (cleanCode.length !== 6) {
-      setResetError("Please enter the full 6-digit code sent to your email via Brevo.");
+      setResetError("Please enter the full 6-digit code sent to your email.");
       return;
     }
     if (resetNewPassword.length < 6) {
@@ -1221,13 +1221,13 @@ export default function AuthPage({
                 isOpen: true,
                 type: "google_account_no_password",
                 title: "Google Sign-In Account",
-                message: `The account for "${cleanEmail}" was created with Google and does not have a password yet. Click "Continue with Google" below to sign in, or reset/set a password via Brevo.`,
+                message: `The account for "${cleanEmail}" was created with Google and does not have a password yet. Click "Continue with Google" below to sign in, or reset/set a password by email.`,
                 email: cleanEmail,
                 primaryActionLabel: "Continue with Google",
                 onPrimaryAction: () => {
                   void handleGoogleSignIn();
                 },
-                secondaryActionLabel: "Set / Reset Password via Brevo",
+                secondaryActionLabel: "Set / Reset Password",
                 onSecondaryAction: () => {
                   setResetEmail(cleanEmail);
                   setResetStep("email");
@@ -1245,7 +1245,7 @@ export default function AuthPage({
             setError("Please enter a valid email address.");
             setFieldErrors({ email: "Invalid email format." });
           } else if (authCode === "auth/too-many-requests") {
-            setError("Too many sign-in attempts. Please wait a few minutes or reset your password via Brevo.");
+            setError("Too many sign-in attempts. Please wait a few minutes or reset your password.");
           } else if (authCode === "auth/user-disabled") {
             setError("This account has been disabled. Please contact Shopiversity support.");
           } else if (authCode === "auth/network-request-failed") {
@@ -1428,13 +1428,13 @@ export default function AuthPage({
                     isOpen: true,
                     type: "profile_missing",
                     title: "Re-registering Account",
-                    message: `An authentication login exists for "${cleanEmail}", but its profile was deleted. Please enter your account password to register with your new role (${role === "seller" ? "Seller" : "Buyer"}), or send a password reset code via Brevo.`,
+                    message: `An authentication login exists for "${cleanEmail}", but its profile was deleted. Please enter your account password to register with your new role (${role === "seller" ? "Seller" : "Buyer"}), or send a password reset code by email.`,
                     email: cleanEmail,
                     primaryActionLabel: "Sign In to Complete Registration",
                     onPrimaryAction: () => {
                       switchAuthMode(true);
                     },
-                    secondaryActionLabel: "Reset Password via Brevo",
+                    secondaryActionLabel: "Reset Password",
                     onSecondaryAction: () => {
                       setErrorPopup(null);
                       setResetEmail(cleanEmail);
@@ -1463,7 +1463,7 @@ export default function AuthPage({
                     switchAuthMode(true);
                     setEmail(cleanEmail);
                   },
-                  secondaryActionLabel: "Reset Password via Brevo",
+                  secondaryActionLabel: "Reset Password",
                   onSecondaryAction: () => {
                     setErrorPopup(null);
                     setResetEmail(cleanEmail);
@@ -2011,9 +2011,9 @@ export default function AuthPage({
       setResendCooldown(30);
 
       if (pRes.ok && pData.sent) {
-        setError(`SMS verification code delivered to ${fullPhoneNumber} via Brevo! Enter the 6-digit code.`);
+        setError(`SMS verification code delivered to ${fullPhoneNumber}! Enter the 6-digit code.`);
       } else {
-        setError(pData.error || "Could not dispatch SMS via Brevo. Please verify with Email instead.");
+        setError(pData.error || "Could not dispatch SMS. Please verify with Email instead.");
       }
     } catch (err: any) {
       console.error("Brevo phone auth dispatch error:", err);
@@ -4264,7 +4264,7 @@ export default function AuthPage({
                       </div>
                       <div className="text-left">
                         <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">Reset Password</h3>
-                        <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium">Brevo email code verification</p>
+                        <p className="text-xs text-slate-500 dark:text-zinc-400 font-medium">Email code verification</p>
                       </div>
                     </div>
                     <button
@@ -4351,7 +4351,7 @@ export default function AuthPage({
                           disabled={resetResendCooldown > 0 || resetLoading}
                           className="text-orange-600 dark:text-orange-400 font-bold hover:underline disabled:opacity-50 cursor-pointer bg-transparent border-none p-0"
                         >
-                          {resetResendCooldown > 0 ? `Resend Code in ${resetResendCooldown}s` : "Resend Code via Brevo"}
+                          {resetResendCooldown > 0 ? `Resend Code in ${resetResendCooldown}s` : "Resend Code"}
                         </button>
                         <button
                           type="button"
@@ -4386,7 +4386,7 @@ export default function AuthPage({
                   ) : (
                     <form onSubmit={handlePasswordReset} className="space-y-4 text-left">
                       <p className="text-xs text-slate-600 dark:text-zinc-300 font-medium leading-relaxed">
-                        Enter your registered email address below. We'll send a 6-digit reset code directly to your inbox via Brevo.
+                        Enter your registered email address below. We'll send a 6-digit reset code directly to your inbox.
                       </p>
 
                       {resetError && (

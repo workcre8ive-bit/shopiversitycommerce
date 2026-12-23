@@ -225,7 +225,7 @@ export default function CartDrawer({ isOpen, onClose, cart, onUpdateQuantity, on
             dbSellerName = String(sellerData.displayName || "Merchant").trim() || "Merchant";
             dbSellerPhone = String(sellerData.phoneNumber || sellerData.phone || "").trim().slice(0, 60);
             dbSellerAddress = String(sellerData.deliveryAddress || sellerData.location || sellerData.campus || "").trim().slice(0, 1000);
-            dbSellerEmail = String(sellerData.email || "").trim().slice(0, 320);
+            dbSellerEmail = String(sellerData.email || sellerData.contactEmail || sellerData.businessEmail || sellerData.ownerEmail || "").trim().slice(0, 320);
           }
         } catch (err) {
           console.error("Error fetching seller profile details:", err);

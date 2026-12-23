@@ -358,6 +358,43 @@ export default function CartPage({
             },
           });
 
+          const paidOrderPayload = {
+            ...order,
+            paymentStatus: "paid",
+            paymentReference: response.reference,
+            awaitingLogisticsBeforePayment: false,
+            itemSubtotal: breakdown.itemSubtotal,
+            deliveryFee: breakdown.deliveryFee,
+            deliveryPrice: breakdown.deliveryFee,
+            paystackFee: breakdown.paystackFee,
+            totalPrice: breakdown.totalPayable,
+            deliveryCommissionRate,
+            deliveryCommissionAmount,
+            courierNetEarnings,
+            escrowStatus: "held",
+            payoutStatus: "escrow",
+            status: nextStatus,
+            paymentVerifiedAt: nowIso,
+            updatedAt: nowIso,
+            buyerEmail: currentUser?.email || auth.currentUser?.email || order.buyerEmail || "",
+          };
+
+          void notifyOrderPlaced({
+            orderId: order.id,
+            order: paidOrderPayload,
+            buyerEmail: paidOrderPayload.buyerEmail,
+            sellerEmail: order.sellerEmail,
+            logisticsPartner:
+              order.logisticsId && order.logisticsId !== "outsourced"
+                ? {
+                    id: order.logisticsId,
+                    name: order.logisticsName,
+                    email: order.logisticsEmail,
+                    deliveryPrice: breakdown.deliveryFee,
+                  }
+                : null,
+          });
+
           void syncUnpaidOrdersForReminders([{ ...order, paymentStatus: "paid", status: nextStatus }]);
           setOrderPaymentNotice(
             `Combined payment of ₦${breakdown.totalPayable.toLocaleString()} (Items + ₦${breakdown.deliveryFee.toLocaleString()} delivery + ₦${breakdown.paystackFee.toLocaleString()} Paystack fee) confirmed and held in Escrow!`
@@ -458,7 +495,7 @@ export default function CartPage({
             dbSellerName = String(sellerData.displayName || "Merchant").trim() || "Merchant";
             dbSellerPhone = String(sellerData.phoneNumber || sellerData.phone || "").trim().slice(0, 60);
             dbSellerAddress = String(sellerData.deliveryAddress || sellerData.location || sellerData.campus || "").trim().slice(0, 1000);
-            dbSellerEmail = String(sellerData.email || "").trim().slice(0, 320);
+            dbSellerEmail = String(sellerData.email || sellerData.contactEmail || sellerData.businessEmail || sellerData.ownerEmail || "").trim().slice(0, 320);
           }
         } catch (err) {
           console.error("Error fetching seller profile details:", err);

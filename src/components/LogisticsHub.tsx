@@ -399,16 +399,16 @@ export default function LogisticsHub({
         setResetCodeInput("");
         setResetNewPassword("");
         setResetConfirmPassword("");
-        setResetNotice(`A 6-digit reset code has been sent to ${cleanEmail} via Brevo. Check your email inbox and enter it below.`);
+        setResetNotice(`A 6-digit reset code has been sent to ${cleanEmail}. Check your email inbox and enter it below.`);
         setResetResendCooldown(30);
         setResetStep("verify");
         setResetEmailSent(true);
       } else {
-        setResetError(data.error || "Failed to send reset code via Brevo. Please verify your Brevo configuration.");
+        setResetError(data.error || "Failed to send reset code. Please try again.");
       }
     } catch (err: any) {
       console.error("Password reset error:", err);
-      setResetError(err.message || "Failed to send password reset code via Brevo. Please try again.");
+      setResetError(err.message || "Failed to send password reset code. Please try again.");
     } finally {
       setResetLoading(false);
     }
@@ -428,12 +428,12 @@ export default function LogisticsHub({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.sent) {
-        setResetError(data.error || "Failed to resend reset code via Brevo.");
+        setResetError(data.error || "Failed to resend reset code.");
         return;
       }
       setResetVerificationToken(data.verificationToken || "");
       setResetCodeInput("");
-      setResetNotice(`A fresh 6-digit reset code has been dispatched to ${cleanEmail} via Brevo. Check your inbox.`);
+      setResetNotice(`A fresh 6-digit reset code has been dispatched to ${cleanEmail}. Check your inbox.`);
       setResetResendCooldown(30);
     } catch (err: any) {
       setResetError(err.message || "Failed to resend reset code.");
@@ -1649,12 +1649,12 @@ export default function LogisticsHub({
           const vData = await vRes.json().catch(() => ({}));
           if (vRes.ok && vData.sent) {
             setVerificationToken(vData.verificationToken || "");
-            setSuccessMsg(`Your account is not verified yet. A 6-digit verification code has been sent to ${targetEmail} via Brevo. Check your email inbox and enter it below.`);
+            setSuccessMsg(`Your account is not verified yet. A 6-digit verification code has been sent to ${targetEmail}. Check your email inbox and enter it below.`);
           } else {
-            setError(vData.error || `Failed to send verification code to ${targetEmail} via Brevo. Please click Resend Code.`);
+            setError(vData.error || `Failed to send verification code to ${targetEmail}. Please click Resend Code.`);
           }
         } catch {
-          setError("Network error sending Brevo verification code. Please click Resend Code.");
+          setError("Network error sending verification code. Please click Resend Code.");
         }
         setView("verify");
         return;
@@ -3865,7 +3865,7 @@ export default function LogisticsHub({
                 {error && !successMsg ? (
                   <>Email verification pending for <strong className="text-slate-700 dark:text-zinc-300">{email}</strong>. Resolve the delivery notice below and click Resend Code.</>
                 ) : (
-                  <>A 6-digit verification code was sent to <strong className="text-slate-700 dark:text-zinc-300">{email}</strong> via Brevo. Check your email inbox and enter the code below.</>
+                  <>A 6-digit verification code was sent to <strong className="text-slate-700 dark:text-zinc-300">{email}</strong>. Check your email inbox and enter the code below.</>
                 )}
               </p>
             </div>
@@ -5049,7 +5049,7 @@ export default function LogisticsHub({
                     </div>
                     <div className="text-left">
                       <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">Reset Password</h3>
-                      <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400 font-medium">Brevo email code verification</p>
+                      <p className="text-xs text-slate-700 dark:text-zinc-200 dark:text-zinc-400 font-medium">Email code verification</p>
                     </div>
                   </div>
                   <button
@@ -5142,7 +5142,7 @@ export default function LogisticsHub({
                         disabled={resetResendCooldown > 0 || resetLoading}
                         className="text-orange-600 dark:text-orange-400 font-bold hover:underline disabled:opacity-50 cursor-pointer bg-transparent border-none p-0"
                       >
-                        {resetResendCooldown > 0 ? `Resend Code in ${resetResendCooldown}s` : "Resend Code via Brevo"}
+                        {resetResendCooldown > 0 ? `Resend Code in ${resetResendCooldown}s` : "Resend Code"}
                       </button>
                       <button
                         type="button"
@@ -5177,7 +5177,7 @@ export default function LogisticsHub({
                 ) : (
                   <form onSubmit={handlePasswordReset} className="space-y-4 text-left">
                     <p className="text-xs text-slate-600 dark:text-zinc-300 font-medium leading-relaxed">
-                      Enter your registered partner email address below, and we will send a 6-digit reset code to your inbox via Brevo.
+                      Enter your registered partner email address below, and we will send a 6-digit reset code to your inbox.
                     </p>
 
                     {resetError && (

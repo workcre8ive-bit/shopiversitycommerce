@@ -293,8 +293,9 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
       try {
         const sellerSnap = await getDoc(doc(db, "users", product.sellerId));
         if (sellerSnap.exists()) {
-          dbSellerName = sellerSnap.data().displayName || "Merchant";
-          dbSellerEmail = sellerSnap.data().email || "";
+          const sData = sellerSnap.data();
+          dbSellerName = sData.displayName || "Merchant";
+          dbSellerEmail = String(sData.email || sData.contactEmail || sData.businessEmail || sData.ownerEmail || "").trim();
         }
       } catch (err) {
         console.error("Error fetching seller profile name:", err);
@@ -421,8 +422,9 @@ export default function ProductDetail({ product, isOpen, onClose, onAddToCart, c
     try {
       const sellerSnap = await getDoc(doc(db, "users", product.sellerId));
       if (sellerSnap.exists()) {
-        dbSellerName = sellerSnap.data().displayName || "Merchant";
-        dbSellerEmail = sellerSnap.data().email || "";
+        const sData = sellerSnap.data();
+        dbSellerName = sData.displayName || "Merchant";
+        dbSellerEmail = String(sData.email || sData.contactEmail || sData.businessEmail || sData.ownerEmail || "").trim();
       }
     } catch (err) {
       console.error("Error fetching seller profile name:", err);

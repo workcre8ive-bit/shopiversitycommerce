@@ -166,31 +166,44 @@ async function postOrderStatusEmail(
   }
 
   const publicOrigin = getSafeWebsiteOrigin();
+  const body = JSON.stringify({
+    ...payload,
+    appOrigin: payload.appOrigin || publicOrigin,
+    recipientEmail: cleanEmail || undefined
+  });
 
-  try {
-    const res = await fetch("/api/send-order-status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...payload,
-        appOrigin: payload.appOrigin || publicOrigin,
-        recipientEmail: cleanEmail || undefined
-      })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || data?.success === false) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch("/api/send-order-status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success !== false) {
+        return { success: true, email: cleanEmail || undefined, message: data?.message };
+      }
+      if (attempt === 0 && (res.status >= 500 || res.status === 429)) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
       const msg = data?.message || data?.error || res.statusText || "Failed to send email.";
       console.warn(
-        `[BREVO NOTICE] Order lifecycle email dispatch issue (${payload.recipientRole || "user"} / ${payload.orderId}):`,
+        `[EMAIL NOTICE] Order lifecycle email dispatch issue (${payload.recipientRole || "user"} / ${payload.orderId}):`,
         msg
       );
       return { success: false, email: cleanEmail || undefined, message: msg };
+    } catch (err: any) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      console.warn("[EMAIL NOTICE] Order lifecycle email dispatch failed:", err);
+      return { success: false, email: cleanEmail || undefined, message: err?.message || "Email dispatch failed." };
     }
-    return { success: true, email: cleanEmail || undefined, message: data?.message };
-  } catch (err: any) {
-    console.warn("[BREVO NOTICE] Order lifecycle email dispatch failed:", err);
-    return { success: false, email: cleanEmail || undefined, message: err?.message || "Email dispatch failed." };
   }
+  return { success: false, email: cleanEmail || undefined, message: "Email dispatch failed." };
 }
 
 export async function dispatchOrderStatusEmail(payload: SendOrderStatusPayload): Promise<void> {
@@ -206,19 +219,36 @@ export async function dispatchReceiptEmail(params: {
   const cleanEmail = normalizeEmail(params.recipientEmail);
   if (!cleanEmail) return;
 
-  try {
-    await fetch("/api/send-receipt", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: params.orderId,
-        recipientEmail: cleanEmail,
-        recipientName: params.recipientName || params.order?.buyerName || "Customer",
-        order: params.order
-      })
-    });
-  } catch (err) {
-    console.warn("[BREVO NOTICE] Receipt email dispatch failed:", err);
+  const body = JSON.stringify({
+    orderId: params.orderId,
+    recipientEmail: cleanEmail,
+    recipientName: params.recipientName || params.order?.buyerName || "Customer",
+    order: params.order
+  });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch("/api/send-receipt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body
+      });
+      if (res.ok) return;
+      if (attempt === 0 && (res.status >= 500 || res.status === 429)) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      const data = await res.json().catch(() => null);
+      console.warn("[EMAIL NOTICE] Receipt email dispatch issue:", data?.message || data?.error || res.statusText);
+      return;
+    } catch (err) {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      console.warn("[EMAIL NOTICE] Receipt email dispatch failed:", err);
+    }
   }
 }
 
@@ -293,7 +323,7 @@ export async function notifyOrderPlaced(params: {
             : `Thank you for your order (${displayOrderId}) for "${productName}" (x${quantity}). Merchant ${sellerName} has been notified to accept and fulfill your order.`,
         ctaLabel: "Track Order on Website",
         ctaUrl: `${publicOrigin}/?tab=orders&order=${encodeURIComponent(orderId)}`,
-        idempotencyKey: `order_placed_${orderId}_buyer`
+        idempotencyKey: isPaid ? `order_paid_${orderId}_buyer` : `order_placed_${orderId}_buyer`
       })
     );
 
@@ -335,7 +365,7 @@ export async function notifyOrderPlaced(params: {
         statusMessage: `${buyerName} placed order ${displayOrderId} for "${productName}" (x${quantity}) totaling NGN ${totalPrice.toLocaleString()}. Please open your Seller Dashboard to accept and process this order.`,
         ctaLabel: "Review & Accept Order in Dashboard",
         ctaUrl: `${publicOrigin}/?tab=seller&order=${encodeURIComponent(orderId)}`,
-        idempotencyKey: `order_received_${orderId}_seller`
+        idempotencyKey: isPaid ? `order_paid_${orderId}_seller` : `order_received_${orderId}_seller`
       })
     );
   }
@@ -367,7 +397,7 @@ export async function notifyOrderPlaced(params: {
         statusMessage: `A new order "${productName}" (x${quantity}) from ${sellerName} to ${buyerName} has been assigned to ${logisticsName}${feeText}. Scheduled Delivery Day (Set by Seller): ${sellerDeliverySchedule}. Pickup: ${pickupAddress || "Check Logistics Hub"} | Dropoff: ${deliveryAddress || "Check Logistics Hub"}. Open your Logistics Hub to review and accept this delivery.`,
         ctaLabel: "Review & Accept Delivery in Hub",
         ctaUrl: `${publicOrigin}/?tab=logistics&order=${encodeURIComponent(orderId)}`,
-        idempotencyKey: `logistics_booked_${orderId}_${logisticsPartner.id}`
+        idempotencyKey: isPaid ? `logistics_paid_${orderId}_${logisticsPartner.id}` : `logistics_booked_${orderId}_${logisticsPartner.id}`
       })
     );
   }
